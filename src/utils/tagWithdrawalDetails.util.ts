@@ -39,6 +39,8 @@ export function validateTagWithdrawalInput(input: unknown) {
       throw new HttpError(400, 'Mobile money payouts require Eswatini, a provider and a mobile number');
     const number = normalizePhone(value.mobileNumber);
     if (!/^\+268[67]\d{7}$/.test(number)) throw new HttpError(400, 'Enter a valid Eswatini mobile money number');
+    if (value.provider === 'MTN MoMo' && !/^\+2687\d{7}$/.test(number))
+      throw new HttpError(400, 'Enter an Eswatini MTN MoMo number starting with +2687');
     details.mobileNumber = number;
     details.provider = value.provider;
   } else {

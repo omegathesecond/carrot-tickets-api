@@ -12,4 +12,9 @@ const router = Router();
 router.put('/callback', MomoController.callback);
 router.post('/callback', MomoController.callback);
 
+// Retain Carrot's existing MTN API-user callback host. YeboPay treats this
+// unsigned body as a hint and asks MTN for the authoritative status itself.
+router.post('/disbursements/callback', MomoController.disbursementCallback);
+router.put('/disbursements/callback', MomoController.disbursementCallback);
+
 export default router;

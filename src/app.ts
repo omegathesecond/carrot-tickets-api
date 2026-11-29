@@ -11,7 +11,7 @@ dotenv.config();
 import { initSentry, isSentryInitialised } from '@config/sentry.config';
 initSentry();
 
-import express, { Application, Request, Response } from 'express';
+import express, { Application, Request, Response, NextFunction } from 'express';
 import mongoose from 'mongoose';
 import helmet from 'helmet';
 import compression from 'compression';
@@ -44,6 +44,8 @@ import deltapayRoutes from '@routes/deltapay.route';
 import yocoRoutes from '@routes/yoco.route';
 import { boot } from './boot';
 import yebopayRoutes from '@routes/yebopay.route';
+import { serviceAuth } from '@middleware/serviceAuth.middleware';
+import { TagWithdrawalPayoutService } from '@services/tagWithdrawalPayout.service';
 import resellerRoutes from '@routes/reseller.route';
 import resellerAdminRoutes from '@routes/resellerAdmin.route';
 import eventPayoutRoutes from '@routes/eventPayout.route';
@@ -150,6 +152,13 @@ app.get('/health', (_req: Request, res: Response) => {
     timestamp: new Date().toISOString(),
     version: '1.0.0'
   });
+});
+
+// Cloud Scheduler supplies the existing service key and system actor context.
+// A request-driven sweep also works when Cloud Run idles background timers.
+app.post('/internal/withdrawals/reconcile', serviceAuth, async (_req: Request, res: Response, next: NextFunction) => {
+  try { res.json({ success: true, processed: await TagWithdrawalPayoutService.sweep() }); }
+  catch (error) { next(error); }
 });
 
 // API Documentation — OFF by default, opt in with API_DOCS_ENABLED=true.

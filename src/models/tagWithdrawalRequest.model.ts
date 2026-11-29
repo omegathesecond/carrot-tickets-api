@@ -23,6 +23,14 @@ const schema = new Schema({
   status: { type: String, enum: TAG_WITHDRAWAL_STATUSES, default: 'pending', required: true },
   active: { type: Boolean, required: true, default: true },
   processingBy: String,
+  automation: { type: String, enum: ['yebopay_mtn'] },
+  disbursementId: String,
+  providerStatus: String,
+  processingError: String,
+  nextCheckAt: Date,
+  leaseToken: { type: String, select: false },
+  leaseUntil: Date,
+  attempts: { type: Number, default: 0 },
   paymentReference: String,
   paidAt: Date,
   rejectionReason: String,
@@ -32,4 +40,6 @@ schema.index({ walletId: 1 }, { unique: true, partialFilterExpression: { active:
 schema.index({ walletId: 1, clientTxnId: 1 }, { unique: true });
 schema.index({ status: 1, createdAt: -1 });
 schema.index({ eventId: 1, createdAt: -1 });
+schema.index({ automation: 1, active: 1, nextCheckAt: 1 });
+schema.index({ disbursementId: 1 }, { unique: true, partialFilterExpression: { disbursementId: { $type: 'string' } } });
 export const TagWithdrawalRequest = model('TagWithdrawalRequest', schema);

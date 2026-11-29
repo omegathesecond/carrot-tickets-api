@@ -5,8 +5,9 @@ import { Event } from '@models/event.model';
 import { EventTag } from '@models/eventTag.model';
 import { Wallet } from '@models/wallet.model';
 import { TagWithdrawalRequest, TagWithdrawalStatus } from '@models/tagWithdrawalRequest.model';
-import { WalletService } from '@services/wallet.service';
-import { FloatTag } from '@interfaces/ledger.interface';
+import { completeTagWithdrawal, releaseTagWithdrawal } from './tagWithdrawalSettlement.service';
+import { TagWithdrawalPayoutService, isAutomaticMtnWithdrawal } from './tagWithdrawalPayout.service';
+import { YeboPayClient } from '@services/payments/yebopay.client';
 import { assertValidBandUid } from '@utils/bandUid.util';
 import { HttpError } from '@utils/httpError.util';
 import { encryptOperatorPin, decryptOperatorPin } from '@utils/operatorPinEncryption.util';
@@ -27,7 +28,7 @@ export function publicTagWithdrawal(row: any) {
   return { id: String(row._id), eventName: row.eventName, bandUid: row.bandUid,
     amount: row.amount, feeAmount: row.feeAmount, payoutAmount: row.payoutAmount, currency: row.currency, method: row.method, status: row.status,
     createdAt: row.createdAt, paidAt: row.paidAt, paymentReference: row.paymentReference,
-    rejectionReason: row.rejectionReason };
+    rejectionReason: row.rejectionReason, automation: row.automation, processingError: row.processingError };
 }
 
 export class TagWithdrawalService {
@@ -66,6 +67,11 @@ export class TagWithdrawalService {
     };
     const existing = await replay();
     if (existing) return existing;
+    const automatic = isAutomaticMtnWithdrawal(value);
+    if (automatic) {
+      try { await new YeboPayClient().assertWithdrawalsReady(value.details.mobileNumber!); }
+      catch (error) { throw new HttpError(503, error instanceof Error ? error.message : 'Could not verify MTN withdrawal setup'); }
+    }
     const requestId = new mongoose.Types.ObjectId();
     const encrypted = encryptOperatorPin(JSON.stringify(value.details), `tag-withdrawal:${requestId}`);
     // init() retains startup failures even after the connection recovers.
@@ -94,8 +100,9 @@ export class TagWithdrawalService {
         await TagWithdrawalRequest.create([{ _id: requestId, walletId: wallet._id, eventId, eventName: event.name,
           bandUid, amount: wallet.balance, feeAmount: quote.feeAmount, payoutAmount: quote.payoutAmount, currency: wallet.currency, country: value.country, method: value.method,
           detailsEncrypted: encrypted, destinationSummary: summary, clientTxnId: value.clientTxnId,
-          trackingHash, inputHash, status: 'pending', active: true,
-          history: [{ status: 'pending', at: new Date(), by: actor }] }], { session });
+          trackingHash, inputHash, status: automatic ? 'processing' : 'pending', active: true,
+          ...(automatic ? { automation: 'yebopay_mtn', nextCheckAt: new Date(), processingBy: 'yebopay' } : {}),
+          history: [{ status: automatic ? 'processing' : 'pending', at: new Date(), by: actor }] }], { session });
       });
     } catch (error: any) {
       if (error.code === 11000 || error instanceof HttpError && error.statusCode === 409) {
@@ -105,6 +112,9 @@ export class TagWithdrawalService {
       if (error.code === 11000) throw new HttpError(409, 'This tag already has a withdrawal request in progress');
       throw error;
     } finally { await session.endSession(); }
+    // The durable row is committed before any external transfer. A crash or a
+    // lost HTTP response is recovered by the sweep with the SAME reference.
+    if (automatic) await TagWithdrawalPayoutService.process(String(requestId));
     return publicTagWithdrawal(await TagWithdrawalRequest.findById(requestId));
   }
 
@@ -140,6 +150,7 @@ export class TagWithdrawalService {
         if (!row) throw new HttpError(404, 'Withdrawal request not found');
         const event = await Event.findOne({ _id: row.eventId, ...(vendorId !== null ? { vendorId: oid(vendorId) } : {}) }).session(session);
         if (!event) throw new HttpError(404, 'Withdrawal request not found');
+        if (row.automation) throw new HttpError(409, 'This withdrawal is managed by YeboPay. Check the transfer status before taking any action.');
         // Replaying the same payment reference is safe; conflicting decisions are not.
         if (row.status === 'paid' && status === 'paid' && row.paymentReference === reference) return;
         if (status === 'processing' && row.status === 'processing' && row.processingBy === actor) return;
@@ -149,18 +160,9 @@ export class TagWithdrawalService {
           : !['pending', 'processing'].includes(row.status) || row.status === 'processing' && row.processingBy !== actor)
           throw new HttpError(409, 'This request changed or is assigned to another person; refresh it');
         if (status === 'paid') {
-          const wallet = await Wallet.findOne({ _id: row.walletId, eventId: row.eventId, status: 'frozen', balance: row.amount, currency: row.currency }).session(session);
-          if (!wallet || !event || event.endTime.getTime() >= Date.now())
-            throw new HttpError(409, 'Reserved balance or event settings changed; reconcile before confirming payment');
-          await WalletService.recordWithdrawal({ walletId: String(row.walletId), eventId: String(row.eventId),
-            amount: row.amount, feeAmount: row.feeAmount, recordedBy: actor, recordedByType: 'Vendor', method: row.method as 'mobile_money' | 'bank_transfer',
-            floatTag: FloatTag.OFFICE, clientTxnId: `tag-request:${row._id}`, requiredStatus: 'frozen', closeWallet: true, session });
-          row.paidAt = new Date(); row.paymentReference = reference!;
+          await completeTagWithdrawal(row, reference!, actor, false, session);
         } else if (status === 'rejected') {
-          const released = await Wallet.updateOne({ _id: row.walletId, eventId: row.eventId, status: 'frozen', balance: row.amount },
-            { $set: { status: 'active' } }, { session });
-          if (released.modifiedCount !== 1) throw new HttpError(409, 'Reserved balance changed; reconcile before releasing it');
-          row.rejectionReason = reason!;
+          await releaseTagWithdrawal(row, reason!, session);
         } else { row.processingBy = actor; }
         row.status = status;
         row.active = status === 'pending' || status === 'processing';
