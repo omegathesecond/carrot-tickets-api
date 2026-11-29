@@ -44,3 +44,7 @@ that original ledger currency while requesting the Eswatini operator payout in S
 
 No real-money test is included in the automated suite. Providers are mocked and
 wallet transactions run against an isolated local MongoDB replica set.
+
+YeboPay disbursement processing is free at launch. That platform tariff is
+configurable in YeboPay Admin → Settings → Mobile-money disbursement fees; it
+is independent of the Carrot withdrawal-fee snapshot above.
