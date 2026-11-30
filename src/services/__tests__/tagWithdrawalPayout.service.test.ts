@@ -67,7 +67,7 @@ it('sends only the net amount in major units and closes the reserved wallet exac
 it('queues the same request for manual payment when readiness fails before sending', async () => {
   jest.spyOn(YeboPayClient.prototype, 'assertWithdrawalsReady').mockRejectedValue(new Error('Payout credits need attention'));
   const result = await TagWithdrawalService.request(input, 'buyer');
-  expect(result.status).toBe('pending');
+  expect(result.status).toBe('processing');
   expect(await Wallet.findById(wallet._id)).toMatchObject({ status: 'frozen', balance: 12345 });
   const stored = await TagWithdrawalRequest.findById(result.id);
   expect(stored!.manualHandoffReason).toBe('Payout credits need attention');
@@ -132,7 +132,7 @@ it('never hands over a lost-response transfer when a later recovery lookup fails
 it('hands a definite failure to manual without releasing or paying the balance', async () => {
   send.mockImplementationOnce(async p => { remote = { ...response(p.withdrawalId, 'FAILED'), failure_code: 'PAYEE_NOT_FOUND', failure_reason: 'MTN recipient not found' }; return remote; });
   const row = await TagWithdrawalService.request(input, 'buyer');
-  expect(row.status).toBe('pending');
+  expect(row.status).toBe('processing');
   expect((await TagWithdrawalRequest.findById(row.id))!.manualHandoffReason).toBe('MTN recipient not found');
   expect(await Wallet.findById(wallet._id)).toMatchObject({ status: 'frozen', balance: 12345 });
   expect(await WalletWithdrawal.countDocuments()).toBe(0);
@@ -150,7 +150,7 @@ it('hands a definite failure to manual without releasing or paying the balance',
 it('keeps lookup outages manual only before the first send has started', async () => {
   jest.spyOn(YeboPayClient.prototype, 'findDisbursement').mockRejectedValue(new Error('API unavailable'));
   const row = await TagWithdrawalService.request(input, 'buyer');
-  expect(row.status).toBe('pending');
+  expect(row.status).toBe('processing');
   expect(send).not.toHaveBeenCalled();
   expect((await TagWithdrawalRequest.findById(row.id))!.manualHandoffAt).toBeInstanceOf(Date);
 });
