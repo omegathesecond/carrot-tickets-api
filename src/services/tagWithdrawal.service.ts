@@ -28,7 +28,10 @@ export function publicTagWithdrawal(row: any) {
   return { id: String(row._id), eventName: row.eventName, bandUid: row.bandUid,
     amount: row.amount, feeAmount: row.feeAmount, payoutAmount: row.payoutAmount, currency: row.currency, method: row.method, status: row.status,
     createdAt: row.createdAt, paidAt: row.paidAt, paymentReference: row.paymentReference,
-    rejectionReason: row.rejectionReason, automation: row.automation, processingError: row.processingError };
+    rejectionReason: row.rejectionReason, automation: row.automation,
+    statusMessage: row.status === 'processing' && row.processingError
+      ? 'This is taking a little longer. We’re checking your withdrawal. You don’t need to submit it again.'
+      : undefined };
 }
 
 export class TagWithdrawalService {
@@ -70,7 +73,10 @@ export class TagWithdrawalService {
     const automatic = isAutomaticMtnWithdrawal(value);
     if (automatic) {
       try { await new YeboPayClient().assertWithdrawalsReady(value.details.mobileNumber!); }
-      catch (error) { throw new HttpError(503, error instanceof Error ? error.message : 'Could not verify MTN withdrawal setup'); }
+      catch (error) {
+        console.error('[tag-withdrawal] payout readiness failed', { error: error instanceof Error ? error.message : String(error) });
+        throw new HttpError(503, 'Withdrawals are temporarily unavailable. Please try again later. Your balance has not been deducted.');
+      }
     }
     const requestId = new mongoose.Types.ObjectId();
     const encrypted = encryptOperatorPin(JSON.stringify(value.details), `tag-withdrawal:${requestId}`);
