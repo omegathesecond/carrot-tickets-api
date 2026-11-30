@@ -116,7 +116,8 @@ it('keeps a timeout reserved and settles a later success without minting a fresh
 it('releases the wallet only on a definite provider failure', async () => {
   send.mockImplementationOnce(async p => { remote = { ...response(p.withdrawalId, 'FAILED'), failure_code: 'PAYEE_NOT_FOUND', failure_reason: 'MTN recipient not found' }; return remote; });
   const row = await TagWithdrawalService.request(input, 'buyer');
-  expect(row).toMatchObject({ status: 'rejected', rejectionReason: 'MTN recipient not found' });
+  expect(row).toMatchObject({ status: 'rejected', rejectionReason: 'We couldn’t complete this withdrawal. Your balance is available to try again.' });
+  expect((await TagWithdrawalRequest.findById(row.id))!.rejectionReason).toBe('MTN recipient not found');
   expect(await Wallet.findById(wallet._id)).toMatchObject({ status: 'active', balance: 12345 });
   expect(await WalletWithdrawal.countDocuments()).toBe(0);
 });
