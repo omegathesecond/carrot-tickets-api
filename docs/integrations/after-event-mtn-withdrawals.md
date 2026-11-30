@@ -45,6 +45,12 @@ that original ledger currency while requesting the Eswatini operator payout in S
 No real-money test is included in the automated suite. Providers are mocked and
 wallet transactions run against an isolated local MongoDB replica set.
 
-YeboPay disbursement processing is free at launch. That platform tariff is
-configurable in YeboPay Admin → Settings → Mobile-money disbursement fees; it
-is independent of the Carrot withdrawal-fee snapshot above.
+Carrot alone receives its first 1,000 successful YeboPay disbursements free.
+YeboPay reserves a free slot for each submitted payout, consumes it on confirmed
+success, and returns it on definite failure. An uncertain result retains its slot.
+The allowance is managed under the merchant's Disbursement billing tab in
+YeboPay Admin. Configure the paid tariff in Settings → Mobile-money disbursement
+fees and arrange paid billing before the allowance ends. No paid tariff is
+invented if one is missing; new payouts then fail preflight explicitly. Other
+clients retain their own pricing. This is independent of Carrot's attendee
+withdrawal fee and does not fund the recipient amount in Carrot's MTN account.
