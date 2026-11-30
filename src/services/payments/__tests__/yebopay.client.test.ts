@@ -147,3 +147,47 @@ describe('verifyWebhook', () => {
     expect(new YeboPayClient().verifyWebhook({ rawBody: body, signatureHeader: forged })).toBe(false);
   });
 });
+
+describe('after-event disbursement API client', () => {
+  const env = { ...process.env };
+  const result = { id: 'disb-1', status: 'PENDING', amount: '120.95', currency: 'SZL', channel: 'SZ.MTN_MOMO',
+    payee_msisdn: '+26878422613', livemode: true, metadata: {}, failure_code: null };
+  let http: jest.SpyInstance;
+  const response = (status: number, body: unknown) => ({ ok: status < 400, status, json: async () => body }) as Response;
+  beforeEach(() => {
+    process.env['YEBOPAY_API_KEY'] = LIVE_KEY;
+    process.env['YEBOPAY_WITHDRAWALS_ENABLED'] = 'true';
+    process.env['MTN_MOMO_CALLBACK_URL'] = 'https://api.carrottickets.com/api/momo/callback';
+    process.env['YEBOPAY_MTN_CHANNEL_ID'] = 'carrot-channel';
+    http = jest.spyOn(global, 'fetch');
+  });
+  afterEach(() => { process.env = { ...env }; jest.restoreAllMocks(); });
+  it('sends the agreed net amount, own-account requirement and stable reference as a standard API request', async () => {
+    http.mockResolvedValue(response(201, { success: true, data: result }));
+    await new YeboPayClient().sendWithdrawal({ withdrawalId: 'withdrawal-1', eventId: 'event-1', amount: 120.95, msisdn: '+26878422613', reference: 'carrot-tag-withdrawal:withdrawal-1' });
+    const [url, options] = http.mock.calls[0]!;
+    expect(url).toBe('https://api.yebopay.app/v1/disbursements');
+    expect(options.headers).toMatchObject({ 'Idempotency-Key': 'carrot-tag-withdrawal:withdrawal-1', 'x-api-key': LIVE_KEY });
+    const body = JSON.parse(options.body);
+    expect(body).toMatchObject({ amount: 120.95, currency: 'SZL', own_channel_only: true, operator_callback_url: 'https://api.carrottickets.com/api/momo/disbursements/callback' });
+    expect(body).not.toHaveProperty('feeAmount');
+    expect(body).not.toHaveProperty('walletBalance');
+  });
+  it('accepts only an authoritative missing-reference response as an unsent transfer', async () => {
+    http.mockResolvedValueOnce(response(404, { success: false, error: 'Not found' }));
+    await expect(new YeboPayClient().findDisbursement('test')).rejects.toThrow();
+    http.mockResolvedValueOnce(response(404, { success: false, code: 'DISBURSEMENT_NOT_FOUND' }));
+    expect(await new YeboPayClient().findDisbursement('test')).toBeNull();
+  });
+  it('refuses a live payout if a sandbox key is bound', async () => {
+    process.env['YEBOPAY_API_KEY'] = TEST_KEY;
+    await expect(new YeboPayClient().sendWithdrawal({ withdrawalId: 'w', eventId: 'e', amount: 1, msisdn: '+26878422613', reference: 'r' })).rejects.toThrow('not configured');
+    expect(http).not.toHaveBeenCalled();
+  });
+  it('refuses missing fee credit before reserving a balance', async () => {
+    http.mockResolvedValueOnce(response(200, { success: true, data: [{ channel: 'SZ.MTN_MOMO', mode: 'PRODUCTION', disbursements: true, currency: 'SZL' }] }));
+    http.mockResolvedValueOnce(response(402, { success: false, code: 'INSUFFICIENT_CREDIT' }));
+    await expect(new YeboPayClient().assertWithdrawalsReady('+26878422613')).rejects.toThrow('transaction credits');
+    expect(http).toHaveBeenCalledTimes(2);
+  });
+});

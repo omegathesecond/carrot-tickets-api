@@ -10,6 +10,7 @@ import { VoteNotificationService } from '@services/voteNotification.service';
 import { WeekendReminderService } from '@services/weekendReminder.service';
 import { WeekendService } from '@services/weekend.service';
 import { ShareEarnService } from '@services/shareEarn.service';
+import { TagWithdrawalPayoutService } from '@services/tagWithdrawalPayout.service';
 import { startBackgroundTasks } from '@/tasks/backgroundTasks';
 
 /**
@@ -18,6 +19,7 @@ import { startBackgroundTasks } from '@/tasks/backgroundTasks';
  */
 function mockAllSweeps() {
   return {
+    tagWithdrawal: jest.spyOn(TagWithdrawalPayoutService, 'sweep').mockResolvedValue(0),
     cardReconcile: jest.spyOn(cardSvc.TicketService, 'reconcilePendingCardSales').mockResolvedValue(undefined as any),
     deltapayReconcile: jest.spyOn(cardSvc.TicketService, 'reconcilePendingDeltapaySales').mockResolvedValue(0),
     momoReconcile: jest.spyOn(cardSvc.TicketService, 'reconcilePendingMomoSales').mockResolvedValue(0),

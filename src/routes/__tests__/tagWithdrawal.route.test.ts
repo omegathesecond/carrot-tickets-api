@@ -192,9 +192,9 @@ it('releases the balance on rejection and permits corrected details on a new req
   expect((await post({ ...input, clientTxnId: randomUUID(), trackingToken: randomBytes(32).toString('hex') })).status).toBe(200);
 });
 
-it('supports Eswatini mobile money and bank accounts, but refuses South Africa mobile money', async () => {
+it('supports manual Eswatini Mobile and bank accounts, but refuses South Africa mobile money', async () => {
   const { bank: _bank, ...base } = input;
-  const momo = { ...base, country: 'SZ', method: 'mobile_money', mobileNumber: '+26878422613', provider: 'MTN MoMo' };
+  const momo = { ...base, country: 'SZ', method: 'mobile_money', mobileNumber: '+26868123456', provider: 'Eswatini Mobile' };
   expect((await post({ ...momo, country: 'ZA' })).status).toBe(400);
   expect((await post({ ...momo, mobileNumber: '+27712345678' })).status).toBe(400);
   const row = await post(momo); expect(row.status).toBe(200);
