@@ -7,7 +7,6 @@ import { Wallet } from '@models/wallet.model';
 import { TagWithdrawalRequest, TagWithdrawalStatus } from '@models/tagWithdrawalRequest.model';
 import { completeTagWithdrawal, releaseTagWithdrawal } from './tagWithdrawalSettlement.service';
 import { TagWithdrawalPayoutService, isAutomaticMtnWithdrawal } from './tagWithdrawalPayout.service';
-import { YeboPayClient } from '@services/payments/yebopay.client';
 import { assertValidBandUid } from '@utils/bandUid.util';
 import { HttpError } from '@utils/httpError.util';
 import { encryptOperatorPin, decryptOperatorPin } from '@utils/operatorPinEncryption.util';
@@ -29,10 +28,12 @@ export function publicTagWithdrawal(row: any) {
     amount: row.amount, feeAmount: row.feeAmount, payoutAmount: row.payoutAmount, currency: row.currency, method: row.method, status: row.status,
     createdAt: row.createdAt, paidAt: row.paidAt, paymentReference: row.paymentReference,
     rejectionReason: row.automation && row.status === 'rejected'
-      ? 'We couldn’t complete this withdrawal. Your balance is available to try again.' : row.rejectionReason,
+      ? 'We couldn’t complete this withdrawal. Please contact Carrot support using your tracking link.' : row.rejectionReason,
     automation: row.automation,
     statusMessage: row.status === 'processing' && row.processingError
       ? 'This is taking a little longer. We’re checking your withdrawal. You don’t need to submit it again.'
+      : row.manualHandoffAt && row.status !== 'paid' && row.status !== 'rejected'
+      ? 'Your withdrawal is being processed. We’ll update this page when it’s complete.'
       : undefined };
 }
 
@@ -40,14 +41,16 @@ export class TagWithdrawalService {
   static async lookup(rawCode: string, eventId: string) {
     const bandUid = uid(rawCode);
     const id = oid(eventId);
-    const [wallet, event, registered] = await Promise.all([
+    const [wallet, event, registered, requested] = await Promise.all([
       Wallet.findOne({ bandUid, eventId: id }).lean(),
       Event.findOne({ _id: id, cashless: true }).select('name endTime currency tagWithdrawalsEnabled withdrawalFee').lean(),
       EventTag.exists({ bandUid, eventId: id, status: 'active' }),
+      TagWithdrawalRequest.exists({ bandUid, eventId: id }),
     ]);
     if (!wallet || !event || !registered) throw new HttpError(404, 'No registered wallet was found for that tag code in this event');
     const ended = event.endTime.getTime() < Date.now();
-    const reason = !event.tagWithdrawalsEnabled ? 'Tag withdrawals are disabled for this event' : !ended ? 'Withdrawals open after this event ends' : wallet.status !== 'active'
+    const reason = requested ? 'A withdrawal has already been requested for this tag. Use your tracking link or contact Carrot support.'
+      : !event.tagWithdrawalsEnabled ? 'Tag withdrawals are disabled for this event' : !ended ? 'Withdrawals open after this event ends' : wallet.status !== 'active'
       ? 'This tag is unavailable or already has a withdrawal in progress'
       : wallet.balance <= 0 ? 'There is no remaining balance to withdraw'
       : !['SZL', 'ZAR'].includes(wallet.currency) ? 'This wallet currency is not supported; contact Carrot support' : null;
@@ -72,14 +75,9 @@ export class TagWithdrawalService {
     };
     const existing = await replay();
     if (existing) return existing;
+    if (await TagWithdrawalRequest.exists({ eventId, bandUid }))
+      throw new HttpError(409, 'A withdrawal has already been requested for this tag. Use your tracking link or contact Carrot support.');
     const automatic = isAutomaticMtnWithdrawal(value);
-    if (automatic) {
-      try { await new YeboPayClient().assertWithdrawalsReady(value.details.mobileNumber!); }
-      catch (error) {
-        console.error('[tag-withdrawal] payout readiness failed', { error: error instanceof Error ? error.message : String(error) });
-        throw new HttpError(503, 'Withdrawals are temporarily unavailable. Please try again later. Your balance has not been deducted.');
-      }
-    }
     const requestId = new mongoose.Types.ObjectId();
     const encrypted = encryptOperatorPin(JSON.stringify(value.details), `tag-withdrawal:${requestId}`);
     // init() retains startup failures even after the connection recovers.
@@ -89,6 +87,8 @@ export class TagWithdrawalService {
     const session = await mongoose.startSession();
     try {
       await session.withTransaction(async () => {
+        if (await TagWithdrawalRequest.exists({ eventId, bandUid }).session(session))
+          throw new HttpError(409, 'A withdrawal has already been requested for this tag. Use your tracking link or contact Carrot support.');
         const event = await Event.findOneAndUpdate({ _id: eventId, cashless: true, tagWithdrawalsEnabled: true }, { $inc: { __v: 1 } }, { new: true, session });
         if (!event) {
           if (!await Event.exists({ _id: eventId, cashless: true }).session(session)) throw new HttpError(404, 'Cashless event not found');
@@ -158,7 +158,8 @@ export class TagWithdrawalService {
         if (!row) throw new HttpError(404, 'Withdrawal request not found');
         const event = await Event.findOne({ _id: row.eventId, ...(vendorId !== null ? { vendorId: oid(vendorId) } : {}) }).session(session);
         if (!event) throw new HttpError(404, 'Withdrawal request not found');
-        if (row.automation) throw new HttpError(409, 'This withdrawal is managed by YeboPay. Check the transfer status before taking any action.');
+        if (!row.canonical) throw new HttpError(409, 'This duplicate request was merged into the original withdrawal. Open the original request.');
+        if (row.automation && !row.manualHandoffAt) throw new HttpError(409, 'This withdrawal is managed by YeboPay. Check the transfer status before taking any action.');
         // Replaying the same payment reference is safe; conflicting decisions are not.
         if (row.status === 'paid' && status === 'paid' && row.paymentReference === reference) return;
         if (status === 'processing' && row.status === 'processing' && row.processingBy === actor) return;
