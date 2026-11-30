@@ -25,7 +25,8 @@ function uid(value: string) {
 /** Public responses never contain destinations, contact details, ciphertext or staff identities. */
 export function publicTagWithdrawal(row: any) {
   return { id: String(row._id), eventName: row.eventName, bandUid: row.bandUid,
-    amount: row.amount, feeAmount: row.feeAmount, payoutAmount: row.payoutAmount, currency: row.currency, method: row.method, status: row.status,
+    amount: row.amount, feeAmount: row.feeAmount, payoutAmount: row.payoutAmount, currency: row.currency, method: row.method,
+    status: row.manualHandoffAt && row.status === 'pending' ? 'processing' : row.status,
     createdAt: row.createdAt, paidAt: row.paidAt, paymentReference: row.paymentReference,
     rejectionReason: row.automation && row.status === 'rejected'
       ? 'We couldn’t complete this withdrawal. Please contact Carrot support using your tracking link.' : row.rejectionReason,
