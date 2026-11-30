@@ -66,7 +66,7 @@ it('sends only the net amount in major units and closes the reserved wallet exac
 
 it('never sends or reserves when the live channel or fee credit is unavailable', async () => {
   jest.spyOn(YeboPayClient.prototype, 'assertWithdrawalsReady').mockRejectedValue(new Error('Payout credits need attention'));
-  await expect(TagWithdrawalService.request(input, 'buyer')).rejects.toThrow('Payout credits');
+  await expect(TagWithdrawalService.request(input, 'buyer')).rejects.toThrow('Withdrawals are temporarily unavailable');
   expect(await Wallet.findById(wallet._id)).toMatchObject({ status: 'active', balance: 12345 });
   expect(await TagWithdrawalRequest.countDocuments()).toBe(0);
   expect(send).not.toHaveBeenCalled();
@@ -91,7 +91,7 @@ it('recovers an accepted transfer after a lost POST response without sending aga
   send.mockImplementationOnce(async p => { remote = response(p.withdrawalId); throw new Error('Connection lost after MTN accepted'); });
   const row = await TagWithdrawalService.request(input, 'buyer');
   expect(row.status).toBe('processing');
-  expect(row.processingError).toMatch(/Connection lost/);
+  expect(row.statusMessage).toMatch(/taking a little longer/);
   expect(await Wallet.findById(wallet._id)).toMatchObject({ status: 'frozen', balance: 12345 });
   await due(row.id);
   await TagWithdrawalPayoutService.process(row.id);
@@ -103,7 +103,7 @@ it('keeps a timeout reserved and settles a later success without minting a fresh
   send.mockImplementationOnce(async p => { remote = { ...response(p.withdrawalId, 'FAILED'), failure_code: 'PAYER_TIMEOUT' }; return remote; });
   const row = await TagWithdrawalService.request(input, 'buyer');
   expect(row.status).toBe('processing');
-  expect(row.processingError).toMatch(/not confirmed/);
+  expect(row.statusMessage).toMatch(/taking a little longer/);
   await expect(TagWithdrawalService.transition(row.id, 'rejected', 'admin', { rejectionReason: 'try again' }, null)).rejects.toThrow('managed by YeboPay');
   expect(await WalletWithdrawal.countDocuments()).toBe(0);
   remote = { ...remote!, status: 'SUCCEEDED', failure_code: null };
@@ -116,7 +116,8 @@ it('keeps a timeout reserved and settles a later success without minting a fresh
 it('releases the wallet only on a definite provider failure', async () => {
   send.mockImplementationOnce(async p => { remote = { ...response(p.withdrawalId, 'FAILED'), failure_code: 'PAYEE_NOT_FOUND', failure_reason: 'MTN recipient not found' }; return remote; });
   const row = await TagWithdrawalService.request(input, 'buyer');
-  expect(row).toMatchObject({ status: 'rejected', rejectionReason: 'MTN recipient not found' });
+  expect(row).toMatchObject({ status: 'rejected', rejectionReason: 'We couldn’t complete this withdrawal. Your balance is available to try again.' });
+  expect((await TagWithdrawalRequest.findById(row.id))!.rejectionReason).toBe('MTN recipient not found');
   expect(await Wallet.findById(wallet._id)).toMatchObject({ status: 'active', balance: 12345 });
   expect(await WalletWithdrawal.countDocuments()).toBe(0);
 });
@@ -127,4 +128,14 @@ it.each([
 ])('rejects mismatched transfer details %j', async patch => {
   const row = { _id: 'withdrawal', eventId: event._id, payoutAmount: 12095 };
   expect(() => assertWithdrawalResult(row, { ...response('withdrawal'), ...patch }, '+26878422613')).toThrow('do not match');
+});
+
+it('keeps provider diagnostics out of the attendee response but available to staff', async () => {
+  send.mockImplementation(async p => { remote = { ...response(p.withdrawalId, 'FAILED'), failure_code: 'UNKNOWN', failure_reason: 'HTTP 403' }; return remote; });
+  const result = await TagWithdrawalService.request(input, 'buyer');
+  expect(result.status).toBe('processing');
+  expect(result).not.toHaveProperty('processingError');
+  expect(result.statusMessage).toMatch(/taking a little longer/);
+  const stored = await TagWithdrawalRequest.findById(result.id);
+  expect(stored!.processingError).toMatch(/not confirmed/);
 });
