@@ -11,6 +11,7 @@ import { EventTag } from '@models/eventTag.model';
 import { Wallet } from '@models/wallet.model';
 import { WalletWithdrawal } from '@models/walletWithdrawal.model';
 import { TagWithdrawalRequest } from '@models/tagWithdrawalRequest.model';
+import { migrateTagWithdrawalDedup } from '../../scripts/migrate-tag-withdrawal-dedup';
 import { LedgerEntry } from '@models/ledgerEntry.model';
 import { WalletService } from '@services/wallet.service';
 import { ReconciliationService } from '@services/reconciliation.service';
@@ -184,12 +185,13 @@ it('claims a payout, records payment once and updates the attendee tracking stat
   expect(tracked.body.data).toMatchObject({ status: 'paid', paymentReference: 'BANK-123' });
 });
 
-it('releases the balance on rejection and permits corrected details on a new request', async () => {
+it('releases a rejected balance but keeps the original request as the only request', async () => {
   const { body } = await post();
   expect((await decision(body.data.id, { status: 'rejected', rejectionReason: 'Account details could not be used' })).status).toBe(200);
   expect((await Wallet.findById(wallet._id))).toMatchObject({ status: 'active', balance: 12345 });
   expect(await WalletWithdrawal.countDocuments()).toBe(0);
-  expect((await post({ ...input, clientTxnId: randomUUID(), trackingToken: randomBytes(32).toString('hex') })).status).toBe(200);
+  expect((await post({ ...input, clientTxnId: randomUUID(), trackingToken: randomBytes(32).toString('hex') })).status).toBe(409);
+  expect(await TagWithdrawalRequest.countDocuments()).toBe(1);
 });
 
 it('supports manual Eswatini Mobile and bank accounts, but refuses South Africa mobile money', async () => {
@@ -199,7 +201,10 @@ it('supports manual Eswatini Mobile and bank accounts, but refuses South Africa 
   expect((await post({ ...momo, mobileNumber: '+27712345678' })).status).toBe(400);
   const row = await post(momo); expect(row.status).toBe(200);
   await decision(row.body.data.id, { status: 'rejected', rejectionReason: 'Fixture restart' });
-  const szBank = await post({ ...input, country: 'SZ', bank: { ...bank, country: 'Eswatini' }, clientTxnId: randomUUID() });
+  await EventTag.create({ eventId: event._id, bandUid: '0ae98d37' });
+  const otherWallet = await Wallet.create({ eventId: event._id, bandUid: '0ae98d37', currency: 'ZAR' });
+  await WalletService.topUpAtDesk({ walletId: String(otherWallet._id), eventId: String(event._id), amount: 12345, method: 'cash', recordedBy: 'test-fixture', clientTxnId: randomUUID() });
+  const szBank = await post({ ...input, bandUid: '0ae98d37', country: 'SZ', bank: { ...bank, country: 'Eswatini' }, clientTxnId: randomUUID() });
   expect(szBank.status).toBe(200);
 });
 
@@ -354,7 +359,7 @@ it('disables new requests for one event while preserving existing tracking', asy
   expect((await request(app).put(`/admin/events/${event._id}/setting`).set(auth()).send({ enabled: false })).status).toBe(200);
   expect((await request(app).get(`/events/${event._id}`)).body.data.tagWithdrawalsEnabled).toBe(false);
   const lookup = await request(app).post('/public/lookup').set(auth(customer)).send({ bandUid: input.bandUid, eventId: input.eventId });
-  expect(lookup.body.data).toMatchObject({ eligible: false, reason: 'Tag withdrawals are disabled for this event' });
+  expect(lookup.body.data).toMatchObject({ eligible: false, reason: 'A withdrawal has already been requested for this tag. Use your tracking link or contact Carrot support.' });
   expect((await post({ ...input, clientTxnId: randomUUID() })).status).toBe(409);
   expect((await request(app).post(`/public/${created.body.data.id}/track`).set(auth(customer)).send({ token: input.trackingToken, eventId: input.eventId })).status).toBe(200);
 });
@@ -385,4 +390,22 @@ it('refuses a withdrawal whose fee consumes the balance, without freezing it', a
   expect(quote.body.data).toMatchObject({ eligible: false, payoutAmount: 0 });
   expect((await post()).status).toBe(400);
   expect((await Wallet.findById(wallet._id))!.status).toBe('active');
+});
+
+it('archives historical duplicates without losing evidence and enforces one payable request in the database', async () => {
+  const created = await post();
+  await decision(created.body.data.id, { status: 'rejected', rejectionReason: 'Fixture rejection' });
+  const source = await TagWithdrawalRequest.collection.findOne({ _id: new mongoose.Types.ObjectId(created.body.data.id) });
+  const legacy: any = { ...source, _id: new mongoose.Types.ObjectId(), clientTxnId: randomUUID(), createdAt: new Date(Date.now() + 1000) };
+  delete legacy.canonical;
+  await TagWithdrawalRequest.collection.insertOne(legacy);
+  expect(await migrateTagWithdrawalDedup()).toMatchObject({ wallets: 1, archived: 1 });
+  const archived = await TagWithdrawalRequest.findById(legacy._id);
+  expect(archived).toMatchObject({ canonical: false, active: false });
+  expect(String(archived!.duplicateOf)).toBe(created.body.data.id);
+  expect((await request(app).get('/admin').set(auth())).body.data.total).toBe(1);
+  expect((await decision(String(legacy._id), { status: 'processing' })).status).toBe(409);
+  await expect(TagWithdrawalRequest.create({ ...legacy, _id: new mongoose.Types.ObjectId(), clientTxnId: randomUUID(), canonical: true })).rejects.toMatchObject({ code: 11000 });
+  expect((await migrateTagWithdrawalDedup()).archived).toBe(0);
+  expect(await TagWithdrawalRequest.countDocuments()).toBe(2);
 });

@@ -5,6 +5,25 @@ import { WalletService } from '@services/wallet.service';
 import { FloatTag } from '@interfaces/ledger.interface';
 import { HttpError } from '@utils/httpError.util';
 
+/** Only called after a definite decline, or before the first send began. */
+export async function handoffTagWithdrawalToManual(row: any, reason: string, session: mongoose.ClientSession) {
+  if (!await Event.exists({ _id: row.eventId, cashless: true, endTime: { $lt: new Date() } }).session(session))
+    throw new HttpError(409, 'Event changed; reconcile before handing over payment');
+  if (!await Wallet.exists({ _id: row.walletId, eventId: row.eventId, status: 'frozen', balance: row.amount, currency: row.currency }).session(session))
+    throw new HttpError(409, 'Reserved balance changed; reconcile before handing over payment');
+  row.status = 'pending';
+  row.active = true;
+  row.manualHandoffAt = new Date();
+  row.manualHandoffReason = reason;
+  row.processingBy = undefined;
+  row.processingError = undefined;
+  row.rejectionReason = undefined;
+  row.nextCheckAt = undefined;
+  row.leaseUntil = undefined;
+  row.leaseToken = undefined;
+  row.history.push({ status: 'pending', at: row.manualHandoffAt, by: 'yebopay', note: 'Automatic payout did not complete. Awaiting manual payment; the balance remains reserved.' });
+}
+
 /** The manual and automatic paths close the same reserved wallet and ledger. */
 export async function completeTagWithdrawal(row: any, reference: string, actor: string, automated: boolean, session: mongoose.ClientSession) {
   const wallet = await Wallet.findOne({ _id: row.walletId, eventId: row.eventId, status: 'frozen', balance: row.amount, currency: row.currency }).session(session);

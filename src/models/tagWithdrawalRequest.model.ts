@@ -24,6 +24,10 @@ const schema = new Schema({
   active: { type: Boolean, required: true, default: true },
   processingBy: String,
   automation: { type: String, enum: ['yebopay_mtn'] },
+  manualHandoffAt: Date,
+  manualHandoffReason: String,
+  canonical: { type: Boolean, required: true, default: true },
+  duplicateOf: { type: Schema.Types.ObjectId, ref: 'TagWithdrawalRequest' },
   disbursementId: String,
   providerStatus: String,
   processingError: String,
@@ -37,6 +41,7 @@ const schema = new Schema({
   history: [{ status: { type: String, enum: TAG_WITHDRAWAL_STATUSES, required: true }, at: { type: Date, required: true }, by: { type: String, required: true }, note: String }],
 }, { timestamps: true });
 schema.index({ walletId: 1 }, { unique: true, partialFilterExpression: { active: true } });
+schema.index({ walletId: 1 }, { name: 'one_tag_withdrawal_per_wallet', unique: true, partialFilterExpression: { canonical: true } });
 schema.index({ walletId: 1, clientTxnId: 1 }, { unique: true });
 schema.index({ status: 1, createdAt: -1 });
 schema.index({ eventId: 1, createdAt: -1 });

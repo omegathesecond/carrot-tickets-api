@@ -64,11 +64,14 @@ it('sends only the net amount in major units and closes the reserved wallet exac
   expect(await WalletWithdrawal.countDocuments()).toBe(1);
 });
 
-it('never sends or reserves when the live channel or fee credit is unavailable', async () => {
+it('queues the same request for manual payment when readiness fails before sending', async () => {
   jest.spyOn(YeboPayClient.prototype, 'assertWithdrawalsReady').mockRejectedValue(new Error('Payout credits need attention'));
-  await expect(TagWithdrawalService.request(input, 'buyer')).rejects.toThrow('Withdrawals are temporarily unavailable');
-  expect(await Wallet.findById(wallet._id)).toMatchObject({ status: 'active', balance: 12345 });
-  expect(await TagWithdrawalRequest.countDocuments()).toBe(0);
+  const result = await TagWithdrawalService.request(input, 'buyer');
+  expect(result.status).toBe('pending');
+  expect(await Wallet.findById(wallet._id)).toMatchObject({ status: 'frozen', balance: 12345 });
+  const stored = await TagWithdrawalRequest.findById(result.id);
+  expect(stored!.manualHandoffReason).toBe('Payout credits need attention');
+  expect(stored!.manualHandoffAt).toBeInstanceOf(Date);
   expect(send).not.toHaveBeenCalled();
 });
 
@@ -113,13 +116,53 @@ it('keeps a timeout reserved and settles a later success without minting a fresh
   expect(send).toHaveBeenCalledTimes(1);
 });
 
-it('releases the wallet only on a definite provider failure', async () => {
+it('never hands over a lost-response transfer when a later recovery lookup fails', async () => {
+  send.mockImplementationOnce(async () => { throw new Error('Send outcome unknown'); });
+  const row = await TagWithdrawalService.request(input, 'buyer');
+  jest.spyOn(YeboPayClient.prototype, 'findDisbursement').mockRejectedValue(new Error('Recovery lookup unavailable'));
+  await due(row.id);
+  await TagWithdrawalPayoutService.process(row.id);
+  const stored = await TagWithdrawalRequest.findById(row.id);
+  expect(stored!.status).toBe('processing');
+  expect(stored!.manualHandoffAt).toBeUndefined();
+  expect(await Wallet.findById(wallet._id)).toMatchObject({ status: 'frozen', balance: 12345 });
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('hands a definite failure to manual without releasing or paying the balance', async () => {
   send.mockImplementationOnce(async p => { remote = { ...response(p.withdrawalId, 'FAILED'), failure_code: 'PAYEE_NOT_FOUND', failure_reason: 'MTN recipient not found' }; return remote; });
   const row = await TagWithdrawalService.request(input, 'buyer');
-  expect(row).toMatchObject({ status: 'rejected', rejectionReason: 'We couldn’t complete this withdrawal. Your balance is available to try again.' });
-  expect((await TagWithdrawalRequest.findById(row.id))!.rejectionReason).toBe('MTN recipient not found');
-  expect(await Wallet.findById(wallet._id)).toMatchObject({ status: 'active', balance: 12345 });
+  expect(row.status).toBe('pending');
+  expect((await TagWithdrawalRequest.findById(row.id))!.manualHandoffReason).toBe('MTN recipient not found');
+  expect(await Wallet.findById(wallet._id)).toMatchObject({ status: 'frozen', balance: 12345 });
   expect(await WalletWithdrawal.countDocuments()).toBe(0);
+  await TagWithdrawalPayoutService.sweep();
+  await TagWithdrawalPayoutService.reconcileNotification({ id: remote!.id, metadata: remote!.metadata });
+  expect(send).toHaveBeenCalledTimes(1);
+  await TagWithdrawalService.transition(row.id, 'processing', 'manual-admin', {}, null);
+  await TagWithdrawalService.transition(row.id, 'paid', 'manual-admin', { paymentCompleted: true, paymentReference: 'manual-confirmed' }, null);
+  await TagWithdrawalService.transition(row.id, 'paid', 'manual-admin', { paymentCompleted: true, paymentReference: 'manual-confirmed' }, null);
+  expect(await WalletWithdrawal.countDocuments()).toBe(1);
+  expect(await Wallet.findById(wallet._id)).toMatchObject({ status: 'closed', balance: 0 });
+  expect((await ReconciliationService.checkWalletBalances(String(event._id))).ok).toBe(true);
+});
+
+it('keeps lookup outages manual only before the first send has started', async () => {
+  jest.spyOn(YeboPayClient.prototype, 'findDisbursement').mockRejectedValue(new Error('API unavailable'));
+  const row = await TagWithdrawalService.request(input, 'buyer');
+  expect(row.status).toBe('pending');
+  expect(send).not.toHaveBeenCalled();
+  expect((await TagWithdrawalRequest.findById(row.id))!.manualHandoffAt).toBeInstanceOf(Date);
+});
+
+it('does not create another request after a manual rejection with a new transaction key', async () => {
+  send.mockImplementationOnce(async p => { remote = { ...response(p.withdrawalId, 'FAILED'), failure_code: 'OPERATOR_UNAVAILABLE' }; return remote; });
+  const row = await TagWithdrawalService.request(input, 'buyer');
+  await TagWithdrawalService.transition(row.id, 'rejected', 'manual-admin', { rejectionReason: 'Invalid payout details' }, null);
+  expect(await Wallet.findById(wallet._id)).toMatchObject({ status: 'active', balance: 12345 });
+  await expect(TagWithdrawalService.request({ ...input, clientTxnId: randomUUID() }, 'buyer')).rejects.toThrow('already been requested');
+  expect(await TagWithdrawalRequest.countDocuments()).toBe(1);
+  expect(send).toHaveBeenCalledTimes(1);
 });
 
 it.each([
