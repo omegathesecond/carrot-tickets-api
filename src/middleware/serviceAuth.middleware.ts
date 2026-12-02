@@ -7,7 +7,7 @@ import { ApiResponseUtil } from '@utils/apiResponse.util';
  * the shared service key an attacker has guessed via response-timing differences.
  * Returns false on any length mismatch (timingSafeEqual requires equal lengths).
  */
-const safeEqual = (a: string, b: string): boolean => {
+export const safeEqual = (a: string, b: string): boolean => {
   const bufA = Buffer.from(a);
   const bufB = Buffer.from(b);
   return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);

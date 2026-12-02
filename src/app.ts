@@ -1,3 +1,4 @@
+import mtnDisbursementRelayRoutes from '@routes/mtnDisbursementRelay.route';
 import { enforceOnboarding } from '@middleware/onboarding.middleware';
 import { publicTagWithdrawalRoutes, adminTagWithdrawalRoutes } from '@routes/tagWithdrawal.route';
 import dotenv from 'dotenv';
@@ -156,6 +157,7 @@ app.get('/health', (_req: Request, res: Response) => {
 
 // Cloud Scheduler supplies the existing service key and system actor context.
 // A request-driven sweep also works when Cloud Run idles background timers.
+app.use('/internal/mtn/disbursements/relay', mtnDisbursementRelayRoutes);
 app.post('/internal/withdrawals/reconcile', serviceAuth, async (_req: Request, res: Response, next: NextFunction) => {
   try { res.json({ success: true, processed: await TagWithdrawalPayoutService.sweep() }); }
   catch (error) { next(error); }
