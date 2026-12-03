@@ -29,6 +29,7 @@ export interface ResolvedLine {
  * covers instead of the buyer (netted out of their proceeds, never charged).
  */
 export interface ResolvedCart {
+  registrations?: Array<import("../registration/form").TicketRegistration | null>;
   coupon?: CouponSnapshot;
   event: IEvent;
   lines: ResolvedLine[];

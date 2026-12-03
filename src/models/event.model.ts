@@ -60,6 +60,7 @@ const cashlessFeeField = {
 };
 
 const eventSchema = new Schema<IEvent>({
+  registrationForm: { type: Schema.Types.Mixed, default: undefined },
   // Event Identification
   eventId: {
     type: String,

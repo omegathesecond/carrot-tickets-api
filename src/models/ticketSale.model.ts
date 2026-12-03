@@ -2,6 +2,7 @@ import mongoose, { Schema } from 'mongoose';
 import { ITicketSale, PaymentMethod, PaymentStatus, SalesChannel } from '@interfaces/ticket.interface';
 
 const ticketSaleSchema = new Schema<ITicketSale>({
+  registrations: { type: [Schema.Types.Mixed], default: undefined },
   coupon: {
     type: new Schema({
       redeemedAt: Date,

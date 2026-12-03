@@ -40,6 +40,7 @@ export interface ITicketType {
 }
 
 export interface IEvent extends Document {
+  registrationForm?: import("../registration/form").RegistrationForm;
   _id: Types.ObjectId;
 
   // Event Identification

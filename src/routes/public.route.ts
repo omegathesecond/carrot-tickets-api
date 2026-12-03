@@ -1,3 +1,4 @@
+import { RegistrationController } from '@controllers/registration.controller';
 import { ProfileVisitController } from '@controllers/profileVisit.controller';
 import { PreparationController } from '@controllers/preparation.controller';
 import { EventCouponController } from '@controllers/eventCoupon.controller';
@@ -24,6 +25,8 @@ import { WeekendRecapController } from '@controllers/weekendRecap.controller';
 import { ShareEarnController } from '@controllers/shareEarn.controller';
 
 const router = Router();
+router.get('/tickets/:ticketId/registration', authenticateBuyer, RegistrationController.buyer('get'));
+router.post('/tickets/:ticketId/registration', authenticateBuyer, RegistrationController.buyer('submit'));
 
 /**
  * Public Routes - No authentication required
