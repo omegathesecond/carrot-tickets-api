@@ -1,3 +1,4 @@
+import {registrationInputSchema} from './checkout.validator';
 import { purchaseChargeSchema } from '@utils/purchaseCharge.util';
 import Joi from 'joi';
 import { TicketsRole, TicketsPermission } from '@interfaces/ticketsPermission.interface';
@@ -428,6 +429,7 @@ export const eventQuerySchema = Joi.object({
  * Ticket Sales Validators
  */
 export const sellTicketSchema = Joi.object({
+  registration: registrationInputSchema,
   eventId: Joi.string()
     .required()
     .regex(/^[0-9a-fA-F]{24}$/)

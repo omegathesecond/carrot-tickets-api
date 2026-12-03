@@ -516,7 +516,7 @@ export class ExportService {
   /**
    * Helper: Convert 2D array to CSV string
    */
-  private static arrayToCSV(data: any[][]): string {
+  static arrayToCSV(data: any[][]): string {
     return data
       .map(row =>
         row

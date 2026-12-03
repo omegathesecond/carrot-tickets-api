@@ -1,3 +1,4 @@
+import { RegistrationController } from '@controllers/registration.controller';
 import { PreparationController } from '@controllers/preparation.controller';
 import { EventCouponController } from '@controllers/eventCoupon.controller';
 import { requireSuperAdminOrAnyPermission } from '@middleware/ticketsAuth.middleware';
@@ -82,6 +83,10 @@ router.post('/auth/handoff/exchange', TicketsController.socialHandoffExchange);
  * - Service key (x-service-key header) for proxied app requests from main Keshless API
  */
 router.use(dualAuth);
+router.get('/events/:eventId/registration-form', requireTicketsPermission(TicketsPermission.EDIT_EVENT), RegistrationController.organizer('get'));
+router.put('/events/:eventId/registration-form', requireTicketsPermission(TicketsPermission.EDIT_EVENT), RegistrationController.organizer('save'));
+router.get('/events/:eventId/registrations', requireTicketsPermission(TicketsPermission.EDIT_EVENT), RegistrationController.organizer('records'));
+router.get('/events/:eventId/registrations/export', requireTicketsPermission(TicketsPermission.EDIT_EVENT), RegistrationController.organizer('export'));
 
 router.get('/preparation/events', requireTicketsPermission(TicketsPermission.EDIT_EVENT), PreparationController.handle('organizer:events'));
 // Organizer preparation shares provider delivery and offer handling with attendee requests.

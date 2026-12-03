@@ -3,6 +3,7 @@ import { ITicket, TicketStatus, TicketPdfStatus } from '@interfaces/ticket.inter
 import { generateTicketCode } from '@utils/ticketCode.util';
 
 const ticketSchema = new Schema<ITicket>({
+  registration: { type: Schema.Types.Mixed, default: undefined },
   // Ticket Identification
   ticketId: {
     type: String,
