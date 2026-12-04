@@ -5,10 +5,12 @@ import { TicketsAuthService } from '@services/ticketsAuth.service';
 import { resolveActorFromRequest } from '@utils/socialActor.util';
 import { Update } from '@models/update.model';
 import { OnboardingService } from '@services/onboarding.service';
+import { Vendor } from '@models/vendor.model';
 
 jest.mock('@utils/socialActor.util', () => ({ ...jest.requireActual('@utils/socialActor.util'), resolveActorFromRequest: jest.fn() }));
 jest.mock('@services/onboarding.service', () => ({ OnboardingService: { status: jest.fn() } }));
 jest.mock('@models/update.model', () => ({ Update: { findById: jest.fn() } }));
+jest.mock('@models/vendor.model', () => ({ Vendor: { findById: jest.fn() } }));
 const app = express();
 app.use(enforceOnboarding);
 app.use((_req, res) => { res.json({ reached: true }); });
@@ -37,8 +39,21 @@ describe.each(['buyer', 'vendor'] as const)('%s server onboarding', (type) => {
   it('does not exempt event social votes from the follow requirement', async () => {
     expect((await request(app).get('/api/public/events/event-id/vote').set('Authorization', 'Bearer valid')).status).toBe(403);
   });
-  it.each([`${social}/users/other`, '/api/public/organizers/other', '/api/public/services/other', '/api/public/services/other/reviews', '/api/public/updates/by/buyer/other'])('blocks profile/media read %s', async (path) => {
+  it.each([`${social}/users/other`, '/api/public/services/other', '/api/public/services/other/reviews', '/api/public/updates/by/buyer/other'])('blocks profile/media read %s', async (path) => {
     const res = await request(app).get(path).set('Authorization', 'Bearer valid');
+    expect(res.status).toBe(403); expect(res.body.error).toBe('MEDIA_REQUIRED');
+  });
+  it('allows organizer profiles without media', async () => {
+    expect((await request(app).get('/api/public/organizers/other').set('Authorization', 'Bearer valid')).status).toBe(200);
+  });
+  it.each([undefined, null, 'events', 'both'])('allows organizer posts with operatorType %s without media', async (operatorType) => {
+    jest.mocked(Vendor.findById).mockReturnValue({ select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue({ operatorType }) }) } as never);
+    expect((await request(app).get('/api/public/updates/by/vendor/111111111111111111111111').set('Authorization', 'Bearer valid')).status).toBe(200);
+    expect(status).not.toHaveBeenCalled();
+  });
+  it.each([{ operatorType: 'services' }, null])('keeps service or missing vendor posts gated: %j', async (vendor) => {
+    jest.mocked(Vendor.findById).mockReturnValue({ select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue(vendor) }) } as never);
+    const res = await request(app).get('/api/public/updates/by/vendor/111111111111111111111111').set('Authorization', 'Bearer valid');
     expect(res.status).toBe(403); expect(res.body.error).toBe('MEDIA_REQUIRED');
   });
   it('unlocks browse independently of media and checks again after counts change', async () => {

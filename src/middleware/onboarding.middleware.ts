@@ -41,7 +41,7 @@ export async function enforceOnboarding(req: Request, res: Response, next: NextF
       // Organizer posts are part of the public organizer profile.
       if (author?.[1] === 'vendor' && HEX24.test(author[2]!)) {
         const vendor = await Vendor.findById(author[2]).select('operatorType').lean();
-        if (vendor && [OperatorType.EVENTS, OperatorType.BOTH].includes(vendor.operatorType)) return next();
+        if (vendor && [OperatorType.EVENTS, OperatorType.BOTH].includes(vendor.operatorType ?? OperatorType.EVENTS)) return next();
       }
       const status = await OnboardingService.status(actor);
       if (userProfile || author) {
