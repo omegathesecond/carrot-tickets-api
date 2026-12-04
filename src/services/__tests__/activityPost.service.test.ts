@@ -103,9 +103,9 @@ describe('Home activity posts use the existing post rails', () => {
     const activity = await Update.findOne({ 'activitySource.type': 'like_post' });
     const ids = async () => (await getFeed({ tab: 'for-you', surface: 'home', limit: 30 })).items.map(i => i.id);
     expect(await ids()).toContain(activity!.id);
-    await Update.updateOne({ _id: post.id }, { $set: { hiddenFromDiscoverAt: new Date() } });
+    await Update.updateOne({ _id: post.id }, { $set: { hiddenFromHomeAt: new Date() } });
     expect(await ids()).not.toContain(activity!.id);
-    await Update.updateOne({ _id: post.id }, { $set: { hiddenFromDiscoverAt: null, status: 'removed' } });
+    await Update.updateOne({ _id: post.id }, { $set: { hiddenFromHomeAt: null, status: 'removed' } });
     expect(await ids()).not.toContain(activity!.id);
     await Update.deleteOne({ _id: post.id });
     expect(await ids()).not.toContain(activity!.id);

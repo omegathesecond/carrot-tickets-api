@@ -35,7 +35,7 @@ export class FeedController {
         // mirror viewerIsAuthor's shape.
         const staff = (req as any).ticketsUser;
         const canModerate =
-          !!staff?.isSuperAdmin || (staff?.permissions || []).includes(TicketsPermission.MODERATE_SOCIAL);
+          !!staff?.isSuperAdmin || (staff?.permissions || []).includes(TicketsPermission.HIDE_FEED_POSTS);
 
         const updateIds = items.filter((i) => i.type === 'update').map((i) => i.id);
         if (updateIds.length) {
@@ -65,6 +65,10 @@ export class FeedController {
           }
         }
 
+        for (const i of items as any[]) {
+          if (i.type === 'weekendRecap') for (const post of i.posts) post.viewerCanModerate = canModerate;
+        }
+
         // A 'hot' slide's real posts are each item inside its `items` array,
         // not the slide itself (the slide's own `id` is a synthetic
         // `hot-<firstItemId>` key) — same viewerReactions treatment as the
@@ -74,7 +78,7 @@ export class FeedController {
           const rx = await getViewerReactions(hotItemIds, actor);
           for (const i of items as FeedSlide[]) {
             if (i.type !== 'hot') continue;
-            for (const it of (i as any).items) it.viewerReactions = rx[it.id] ?? null;
+            for (const it of (i as any).items) { it.viewerReactions = rx[it.id] ?? null; it.viewerCanModerate = canModerate; }
           }
         }
       }

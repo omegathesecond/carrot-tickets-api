@@ -75,6 +75,8 @@ export enum TicketsPermission {
   // get the platform-wide queue.
   MODERATE_SOCIAL = 'tickets:moderate_social',
 
+  HIDE_FEED_POSTS = 'tickets:hide_feed_posts',
+
   // Brand identity (logo/bio) — deliberately vertical-neutral: a bus
   // company's brand is not an events concept, so this belongs to NEITHER
   // EVENT_PERMISSIONS nor TRANSPORT_PERMISSIONS below. That absence from
@@ -103,7 +105,8 @@ export const TICKETS_ROLE_PERMISSIONS: Record<TicketsRole, TicketsPermission[]> 
     (p) =>
       p !== TicketsPermission.VIEW_USERS &&
       p !== TicketsPermission.PRINT_WRISTBANDS &&
-      p !== TicketsPermission.MODERATE_SOCIAL
+      p !== TicketsPermission.MODERATE_SOCIAL &&
+      p !== TicketsPermission.HIDE_FEED_POSTS
   ),
 
   [TicketsRole.MANAGER]: [

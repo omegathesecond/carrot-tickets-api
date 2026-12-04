@@ -47,7 +47,7 @@ describe('weekendRecap.service', () => {
     it('only returns visible weekend_recap posts, never general ones', async () => {
       await seedRecap('r1');
       await seedGeneralPost('g1');
-      const docs = await weekendRecapCandidates(10, [], false);
+      const docs = await weekendRecapCandidates(10, [], 'home');
       expect(docs).toHaveLength(1);
       expect(docs[0]?.caption).toBe('r1');
     });
@@ -55,14 +55,14 @@ describe('weekendRecap.service', () => {
     it('excludes ids already served this session', async () => {
       const r1 = await seedRecap('r1');
       await seedRecap('r2');
-      const docs = await weekendRecapCandidates(10, [String(r1._id)], false);
+      const docs = await weekendRecapCandidates(10, [String(r1._id)], 'home');
       expect(docs.map((d) => d.caption)).toEqual(['r2']);
     });
 
-    it('hides admin-moderated posts only when forYou is true', async () => {
+    it('applies each feed visibility stamp independently', async () => {
       await seedRecap('hidden', { hiddenFromDiscoverAt: new Date() });
-      const forYou = await weekendRecapCandidates(10, [], true);
-      const following = await weekendRecapCandidates(10, [], false);
+      const forYou = await weekendRecapCandidates(10, [], 'discover');
+      const following = await weekendRecapCandidates(10, [], 'home');
       expect(forYou).toHaveLength(0);
       expect(following).toHaveLength(1);
     });
