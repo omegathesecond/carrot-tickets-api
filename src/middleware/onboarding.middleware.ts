@@ -4,6 +4,8 @@ import { resolveActorFromRequest, isActorAuthorOf } from '@utils/socialActor.uti
 import { OnboardingService } from '@services/onboarding.service';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
 import { Update } from '@models/update.model';
+import { Vendor } from '@models/vendor.model';
+import { OperatorType } from '@interfaces/vendor.interface';
 import { HEX24 } from '@utils/controllerHelpers.util';
 
 /** Applied before API routers so public/optional-auth reads cannot bypass the
@@ -18,7 +20,8 @@ export async function enforceOnboarding(req: Request, res: Response, next: NextF
   catch (error) { next(error); return; }
   const profile = path.match(/^\/api\/(?:tickets\/social\/users|social\/users|public\/organizers|public\/services)\/([^/]+)(?:\/reviews)?$/);
   const author = path.match(/^\/api\/public\/updates\/by\/(buyer|vendor)\/([^/]+)$/);
-  const userProfile = profile && !['search'].includes(profile[1]!);
+  const organizerProfile = /^\/api\/public\/organizers\/[^/]+(?:\/reviews)?$/.test(path);
+  const userProfile = profile && !organizerProfile && !['search'].includes(profile[1]!);
   const browse = /^\/api\/public\/(events|calendar|activity|activity-feed|trending|topics|question-events|questions|feed|updates|weekend-recaps|whats-hot|services)(\/|$)/.test(path)
     || /^\/api\/(?:tickets\/)?social\/(recommendations|nearby|stories|users\/search|me\/following\/events|plans|weekend)(\/|$)/.test(path)
     || /^\/api\/(marketplace|community)(\/|$)/.test(path);
@@ -35,6 +38,11 @@ export async function enforceOnboarding(req: Request, res: Response, next: NextF
     try {
       const actor = await resolveActorFromRequest(req);
       if (!actor) { ApiResponseUtil.unauthorized(res, 'Please sign in first'); return; }
+      // Organizer posts are part of the public organizer profile.
+      if (author?.[1] === 'vendor' && HEX24.test(author[2]!)) {
+        const vendor = await Vendor.findById(author[2]).select('operatorType').lean();
+        if (vendor && [OperatorType.EVENTS, OperatorType.BOTH].includes(vendor.operatorType)) return next();
+      }
       const status = await OnboardingService.status(actor);
       if (userProfile || author) {
         const target = decodeURIComponent((profile?.[1] ?? author?.[2])!);
