@@ -1,3 +1,4 @@
+import { FeedModeratorController } from '@controllers/feedModerator.controller';
 import { RegistrationController } from '@controllers/registration.controller';
 import { PreparationController } from '@controllers/preparation.controller';
 import { EventCouponController } from '@controllers/eventCoupon.controller';
@@ -101,6 +102,8 @@ router.get('/events/:eventId/cash-collections', requireSuperAdminOrPermission(Ti
 /**
  * Admin-only settings routes (super admin only)
  */
+router.get('/admin/feed-moderators', requireSuperAdmin, FeedModeratorController.list);
+router.patch('/admin/feed-moderators/:id', requireSuperAdmin, FeedModeratorController.set);
 router.get('/settings/payment-methods', requireSuperAdmin, SettingsController.getPaymentMethods);
 router.put('/settings/payment-methods', requireSuperAdmin, SettingsController.updatePaymentMethods);
 
@@ -185,13 +188,13 @@ router.post(
  * feed.service). Same MODERATE_SOCIAL gate as the report queue above.
  */
 router.post(
-  '/updates/:id/hide-from-discover',
-  requireSuperAdminOrPermission(TicketsPermission.MODERATE_SOCIAL),
-  UpdateController.hideFromDiscover
+  '/updates/:id/feed-visibility',
+  requireSuperAdminOrPermission(TicketsPermission.HIDE_FEED_POSTS),
+  UpdateController.hideFromFeeds
 );
 router.delete(
   '/updates/:id/hide-from-discover',
-  requireSuperAdminOrPermission(TicketsPermission.MODERATE_SOCIAL),
+  requireSuperAdminOrPermission(TicketsPermission.HIDE_FEED_POSTS),
   UpdateController.unhideFromDiscover
 );
 

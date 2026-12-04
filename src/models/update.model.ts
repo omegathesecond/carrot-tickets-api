@@ -34,6 +34,8 @@ export interface IUpdate extends Document {
   hiddenFromDiscoverAt?: Date | null;
   /** The moderator (vendor/sub-user id) who hid it — audit trail for the above. */
   hiddenFromDiscoverBy?: string | null;
+  hiddenFromHomeAt?: Date | null;
+  hiddenFromHomeBy?: string | null;
   /** "What's Hot This Weekend" section membership — see UpdateFeature's doc
    *  comment. `null`/absent for every ordinary post. */
   feature?: UpdateFeature | null;
@@ -94,6 +96,8 @@ const updateSchema = new Schema<IUpdate>({
   // satisfies for posts predating this field). A Date takes it off Discover.
   hiddenFromDiscoverAt: { type: Date, default: null },
   hiddenFromDiscoverBy: { type: String, default: null },
+  hiddenFromHomeAt: { type: Date, default: null },
+  hiddenFromHomeBy: { type: String, default: null },
   // `null` included in both enum arrays: Mongoose's enum validator runs
   // against the stored value even when the field's own `default` is null,
   // so an ordinary post (which never sets either field, relying purely on
