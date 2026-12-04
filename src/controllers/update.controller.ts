@@ -323,6 +323,18 @@ export class UpdateController {
     return ApiResponseUtil.success(res, { ok: true });
   }
 
+  /** Restore Discover visibility without changing Home visibility or engagement. */
+  static async unhideFromDiscover(req: Request, res: Response): Promise<any> {
+    const id = String(req.params['id'] || '');
+    if (!HEX24.test(id)) return ApiResponseUtil.error(res, 'Invalid update id', 400);
+    const update = await Update.findById(id);
+    if (!update) return ApiResponseUtil.notFound(res, 'Update not found');
+    update.hiddenFromDiscoverAt = null;
+    update.hiddenFromDiscoverBy = null;
+    await update.save();
+    return ApiResponseUtil.success(res, { ok: true, hidden: false });
+  }
+
   /** Ownership for an Update document. The rule itself lives in
    *  socialActor.util — the feed shares it through a different vocabulary. */
   static isActorAuthor(update: any, actor: SocialActor | null): boolean {

@@ -77,6 +77,20 @@ describe('Discover moderation — /api/tickets/updates/:id/feed-visibility', () 
       .expect(400);
   });
 
+  it('restores Discover without changing Home and rejects unauthorized unhide', async () => {
+    const u = await seedReadyUpdate();
+    await request(app).post(`/api/tickets/updates/${u.id}/feed-visibility`).set('Authorization', await superAdmin()).send({ home: true, discover: true }).expect(200);
+    await request(app).delete(`/api/tickets/updates/${u.id}/hide-from-discover`).set('Authorization', `Bearer ${await sessionToken('ordinary')}`).expect(403);
+    await request(app).delete(`/api/tickets/updates/${u.id}/hide-from-discover`).set('Authorization', await superAdmin()).expect(200);
+    await request(app).delete(`/api/tickets/updates/${u.id}/hide-from-discover`).set('Authorization', await superAdmin()).expect(200);
+    const restored = await Update.findById(u.id);
+    expect(restored!.hiddenFromDiscoverAt).toBeNull();
+    expect(restored!.hiddenFromDiscoverBy).toBeNull();
+    expect(restored!.hiddenFromHomeAt).toBeTruthy();
+    expect(inForYou((await request(app).get('/api/public/feed?tab=for-you').expect(200)).body, u.id)).toBe(true);
+    expect(inForYou((await request(app).get('/api/public/feed?tab=for-you&surface=home').expect(200)).body, u.id)).toBe(false);
+  });
+
   it('marks feed update slides viewerCanModerate for a moderator only', async () => {
     await seedReadyUpdate();
     const anon = await request(app).get('/api/public/feed?tab=for-you').expect(200);
@@ -101,8 +115,12 @@ describe('feed moderation assignment', () => {
     await request(app).patch(endpoint).set('Authorization', staffToken).send({ enabled: false }).expect(403);
     await request(app).patch(endpoint).set('Authorization', await superAdmin()).send({ enabled: false }).expect(200);
     expect((await TicketsUserAccess.findById(access!.id))!.permissions).not.toContain(TicketsPermission.HIDE_FEED_POSTS);
+    const post = await seedReadyUpdate();
+    await request(app).post(`/api/tickets/updates/${post.id}/feed-visibility`).set('Authorization', staffToken).send({ home: true, discover: false }).expect(403);
+    await request(app).delete(`/api/tickets/updates/${post.id}/hide-from-discover`).set('Authorization', staffToken).expect(403);
     await request(app).patch(endpoint).set('Authorization', await superAdmin()).send({ enabled: true }).expect(200);
     expect((await TicketsUserAccess.findById(access!.id))!.permissions).toContain(TicketsPermission.HIDE_FEED_POSTS);
+    await request(app).post(`/api/tickets/updates/${post.id}/feed-visibility`).set('Authorization', staffToken).send({ home: true, discover: false }).expect(200);
     await request(app).patch(endpoint).set('Authorization', await superAdmin()).send({ enabled: 'true' }).expect(400);
   });
 });

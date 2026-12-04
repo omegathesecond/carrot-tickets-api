@@ -192,6 +192,11 @@ router.post(
   requireSuperAdminOrPermission(TicketsPermission.HIDE_FEED_POSTS),
   UpdateController.hideFromFeeds
 );
+router.delete(
+  '/updates/:id/hide-from-discover',
+  requireSuperAdminOrPermission(TicketsPermission.HIDE_FEED_POSTS),
+  UpdateController.unhideFromDiscover
+);
 
 // Auth management
 router.post('/auth/logout', TicketsController.logout);
