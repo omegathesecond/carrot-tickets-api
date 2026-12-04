@@ -27,3 +27,11 @@ export const cartItemsSchema = Joi.array()
   })
   .optional();
 
+
+export const registrationInputSchema = Joi.object({
+  version: Joi.number().integer().min(1).required(),
+  attendees: Joi.array().max(100).items(Joi.object({
+    ticketTypeId: Joi.string().hex().length(24).required(),
+    answers: Joi.object().pattern(/^[a-z][a-z0-9_]{0,63}$/, Joi.alternatives().try(Joi.string().max(5000).allow(''), Joi.number(), Joi.boolean())).max(50).required(),
+  })).required(),
+}).optional();

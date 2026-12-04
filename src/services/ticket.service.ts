@@ -1,3 +1,5 @@
+import {prepareRegistrations} from '@services/registrationValidation';
+import { type RegistrationInput, type TicketRegistration } from '../registration/form';
 import { Ticket } from '@models/ticket.model';
 import { TicketSale } from '@models/ticketSale.model';
 import { Event } from '@models/event.model';
@@ -35,6 +37,7 @@ import { ShareEarnService } from '@services/shareEarn.service';
 import mongoose from 'mongoose';
 
 export interface SellTicketsParams {
+  registration?: RegistrationInput;
   eventId: string;
   vendorId: string;
   /**
@@ -154,13 +157,15 @@ export class TicketService {
     buyerId?: any;
     saleId?: any;
     currency?: EventCurrency;
+    registration?: TicketRegistration | null;
   }) {
     return new Ticket({
+      ...(p.registration ? { registration: p.registration } : {}),
       eventId: p.eventId,
       vendorId: p.vendorId,
       ticketType: p.ticketType,
       price: p.price,
-      customerName: p.customerName,
+      customerName: p.registration?.form.attendeeNameFieldId && typeof p.registration.answers[p.registration.form.attendeeNameFieldId]==='string' ? p.registration.answers[p.registration.form.attendeeNameFieldId] : p.customerName,
       // Store the phone in the SAME normalized form findTicketsByCustomerPhone
       // looks tickets up by — otherwise a POS sale typed as "78422613" never
       // matches a "My Tickets" login that normalizes to "+26878422613".
@@ -319,6 +324,7 @@ export class TicketService {
       mappedSoldByType: 'Vendor', displayCurrency: event.currency ?? 'SZL',
       absorbedServiceFeeAmount: cart.absorbedServiceFeeAmount });
     const sale = new TicketSale({
+      registrations: cart.registrations,
       eventId: event._id, vendorId: event.vendorId, ticketIds: [], quantity: cart.totalQuantity,
       lines: cart.lines.map(l => ({ ticketTypeId: l.ticketTypeId, ticketTypeName: l.ticketType.name, unitPrice: l.unitPrice, quantity: l.quantity })),
       customerName, customerPhone, customerEmail: p.customerEmail, buyerId: p.buyerId,
@@ -351,7 +357,7 @@ export class TicketService {
     const tickets = await this.fulfilClaimedSale(sale, sale);
     await this.autoFollowOrganizerForSale(sale);
     this.sendTicketConfirmations(event, tickets, customerPhone, p.customerEmail);
-    return { tickets: tickets.map(t => ({ ticketId: t.ticketId, eventName: event.name,
+    return { tickets: tickets.map(t => ({ customerName:t.customerName, ticketId: t.ticketId, eventName: event.name,
       ticketType: t.ticketType, eventDate: event.eventDate, startTime: event.startTime, venue: event.venue })),
       transactionId: sale.walletTransactionId, totalAmount: cart.faceTotal, quantity: cart.totalQuantity,
       event: { name: event.name, date: event.eventDate, venue: event.venue } };
@@ -375,6 +381,9 @@ export class TicketService {
    * money is far worse than a loud failure an operator can act on.
    */
   private static async mintSettledSaleTickets(sale: ITicketSale): Promise<ITicket[]> {
+    if (sale.registrations && sale.registrations.length !== sale.quantity) {
+      throw new Error('Sale registration count does not match its tickets; fulfilment requires repair');
+    }
     const lines = sale.lines;
     if (!lines || lines.length === 0) {
       throw new Error(
@@ -388,6 +397,7 @@ export class TicketService {
     for (const line of lines) {
       for (let i = 0; i < line.quantity; i++) {
         const t = this.buildTicket({
+          registration: sale.registrations?.[tickets.length],
           eventId: sale.eventId,
           vendorId: sale.vendorId,
           ticketType: line.ticketTypeName,
@@ -538,11 +548,12 @@ export class TicketService {
       // event in scope, so this is the ONLY place those paths get checked.
       // A missing event is left for checkTicketAvailability below to report —
       // guarding only when the event is found keeps this a no-op for that case.
-      const eventForGuard = await Event.findById(eventId).select('ticketing currency');
+      const eventForGuard = await Event.findById(eventId).select('ticketing currency registrationForm');
       if (eventForGuard) assertCarrotTicketing(eventForGuard);
       // Legacy-doc default only — every current event carries `currency`.
       const displayCurrency: EventCurrency = eventForGuard?.currency ?? 'SZL';
 
+      const registrations = prepareRegistrations(eventForGuard?.registrationForm, lines, params.registration, buyerId || soldBy);
       const quantity = lines.reduce((sum, l) => sum + l.quantity, 0);
 
       // Availability is re-checked per line even though resolveCart already
@@ -676,7 +687,7 @@ export class TicketService {
           recipient: line.recipients?.[i],
         }))
       );
-      for (const entry of flattened) {
+      for (const [registrationIndex, entry] of flattened.entries()) {
         const ticket = this.buildTicket({
           eventId,
           vendorId,
@@ -686,6 +697,7 @@ export class TicketService {
           customerPhone: entry.recipient?.phone ?? customerPhone,
           customerEmail: entry.recipient?.email ?? customerEmail,
           buyerId,
+          registration: registrations?.[registrationIndex],
           currency: displayCurrency,
         });
 
@@ -703,7 +715,7 @@ export class TicketService {
             // or this fallback would silently mint the wrong tiers (and drop
             // every recipient).
             const ticketsWithoutSession: ITicket[] = [];
-            for (const retryEntry of flattened) {
+            for (const [retryIndex, retryEntry] of flattened.entries()) {
               const t = this.buildTicket({
                 eventId,
                 vendorId,
@@ -713,6 +725,7 @@ export class TicketService {
                 customerPhone: retryEntry.recipient?.phone ?? customerPhone,
                 customerEmail: retryEntry.recipient?.email ?? customerEmail,
                 buyerId,
+                registration: registrations?.[retryIndex],
                 currency: displayCurrency,
               });
               await t.save();
@@ -725,6 +738,7 @@ export class TicketService {
               vendorId,
               ticketIds: ticketsWithoutSession.map(t => t._id),
               quantity,
+              registrations,
               lines: saleLines,
               customerName,
               customerPhone,
@@ -788,6 +802,7 @@ export class TicketService {
         vendorId,
         ticketIds: tickets.map(t => t._id),
         quantity,
+        registrations,
         lines: saleLines,
         customerName,
         customerPhone,
@@ -1226,12 +1241,13 @@ export class TicketService {
     }
     const ticketTypeData = availabilityCheck.ticketTypeData!;
 
-    const event = await Event.findById(eventId).select('vendorId ticketing currency').lean();
+    const event = await Event.findById(eventId).select('vendorId ticketing currency registrationForm').lean();
     if (!event) throw new Error('Event not found');
     // Guard: an externally-sold event shouldn't get Carrot-issued admission
     // either — this batch mints real, scannable tickets. Does NOT route
     // through sellTickets, so it needs its own check.
     assertCarrotTicketing(event as any);
+    const registrations = prepareRegistrations(event.registrationForm, [{ticketTypeId,quantity}], undefined, params.issuedBy);
     const vendorId = (event as any).vendorId;
     const soldBy = params.issuedBy ?? vendorId;
     // Legacy-doc default only — every current event carries `currency`.
@@ -1251,6 +1267,7 @@ export class TicketService {
         vendorId,
         ticketType: ticketTypeData.name,
         price: 0,
+        registration: registrations?.[i],
         currency: displayCurrency,
       });
       await ticket.save();
@@ -1291,6 +1308,7 @@ export class TicketService {
    * price x quantity — there is no separate add-on fee.
    */
   static async purchaseForCustomer(params: {
+    registration?: RegistrationInput;
     couponCode?: string;
     eventId: string;
     /** One entry per tier. A single-tier purchase is a one-element array. */
@@ -1307,6 +1325,7 @@ export class TicketService {
     referralCode?: string;
   }): Promise<{
     tickets: Array<{
+      customerName?: string;
       ticketId: string;
       eventName: string;
       ticketType: string;
@@ -1339,6 +1358,8 @@ export class TicketService {
     // adds the per-account cap across the whole cart. Every rail shares it, so
     // none of them can drift from another.
     const cart = await resolveCart({
+      enforceRegistration: true,
+      registration: params.registration,
       eventId,
       couponCode: params.couponCode,
       items,
@@ -1362,6 +1383,7 @@ export class TicketService {
 
     // sellTickets debits the wallet (face + service fee) and mints tickets.
     const result = await TicketService.sellTickets({
+      registration: params.registration,
       vendorId: event.vendorId!.toString(),
       eventId,
       lines: cart.lines.map((l) => ({ ticketTypeId: l.ticketTypeId, quantity: l.quantity })),
@@ -1386,6 +1408,7 @@ export class TicketService {
       // Each ticket reports ITS OWN tier — a mixed cart has more than one, so
       // naming a single tier here would mislabel every ticket but the first's.
       tickets: result.tickets.map(ticket => ({
+        customerName: ticket.customerName,
         ticketId: ticket.ticketId,
         eventName: event.name,
         ticketType: ticket.ticketType,
@@ -1433,7 +1456,7 @@ export class TicketService {
    * Claim a FREE ticket — the buyer-checkout path for a tier priced at 0.
    * No payment method, no gateway: a free ticket has nothing to charge, so the
    * buyer never sees a payment picker (see PurchaseModal). Mints through the
-   * same choke point as every other sale (sellTickets → CashProcessor, which
+   * same choke point as every other sale (sellTickets → ManualPaymentProcessor, which
    * moves no money) so the ticket, ledger snapshot and auto-follow behave
    * exactly like a paid online sale, just at amount 0.
    *
@@ -1443,6 +1466,7 @@ export class TicketService {
    * for free.
    */
   static async claimFreeTicket(params: {
+    registration?: RegistrationInput;
     couponCode?: string;
     eventId: string;
     /** One entry per tier. Every line must be genuinely free. */
@@ -1453,6 +1477,7 @@ export class TicketService {
     buyerId?: string;
   }): Promise<{
     tickets: Array<{
+      customerName?: string;
       ticketId: string;
       eventName: string;
       ticketType: string;
@@ -1474,6 +1499,8 @@ export class TicketService {
     const customerName = params.customerName?.trim() || customerPhone || params.customerEmail || 'Guest';
 
     const cart = await resolveCart({
+      enforceRegistration: true,
+      registration: params.registration,
       eventId,
       couponCode: params.couponCode,
       items,
@@ -1497,8 +1524,9 @@ export class TicketService {
       return this.purchaseCouponCart(cart, params, PaymentMethod.CASH);
     }
 
-    // sellTickets mints via the CashProcessor (no money moves) at face 0.
+    // sellTickets mints via the ManualPaymentProcessor (no money moves) at face 0.
     const result = await TicketService.sellTickets({
+      registration: params.registration,
       vendorId: event.vendorId!.toString(),
       eventId,
       lines: cart.lines.map((l) => ({ ticketTypeId: l.ticketTypeId, quantity: l.quantity })),
@@ -1519,6 +1547,7 @@ export class TicketService {
       // Each ticket reports ITS OWN tier — a mixed cart has more than one, so
       // naming a single tier here would mislabel every ticket but the first's.
       tickets: result.tickets.map(ticket => ({
+        customerName: ticket.customerName,
         ticketId: ticket.ticketId,
         eventName: event.name,
         ticketType: ticket.ticketType,
@@ -1580,7 +1609,15 @@ export class TicketService {
         .populate('eventId', 'name venue eventDate startTime endTime posterUrl')
         .sort({ createdAt: -1 })
         .lean();
-      return tickets;
+      // A delivery contact may view the ticket, but an account-owned ticket's
+      // private registration belongs only to its authenticated purchaser.
+      return tickets.map(ticket => {
+        if (ticket.registration && ticket.buyerId && String(ticket.buyerId) !== String(buyer._id)) {
+          const { registration, ...deliveryTicket } = ticket;
+          return deliveryTicket;
+        }
+        return ticket;
+      });
     } catch (error: any) {
       console.error('[my-tickets] find for buyer error:', error);
       throw new Error(error.message || 'Failed to fetch tickets');
@@ -1638,6 +1675,7 @@ export class TicketService {
    * 3) Call requestToPay on MTN — on failure, release reservation + fail sale + rethrow.
    */
   static async initiateMomoPurchase(p: {
+    registration?: RegistrationInput;
     couponCode?: string;
     eventId: string;
     /** One entry per tier. A single-tier purchase is a one-element array. */
@@ -1678,6 +1716,8 @@ export class TicketService {
     // ticketing guard, restrictToMethod guard and fee computation this rail
     // used to carry itself — and adds the per-account cap across the cart.
     const cart = await resolveCart({
+      enforceRegistration: true,
+      registration: p.registration,
       eventId: p.eventId,
       couponCode: p.couponCode,
       items: p.items,
@@ -1739,6 +1779,7 @@ export class TicketService {
       vendorId,
       ticketIds: [],
       quantity: cart.totalQuantity,
+      registrations: cart.registrations,
       lines: saleLines,
       customerName: p.customerName,
       customerPhone: p.customerPhone,
@@ -1810,6 +1851,7 @@ export class TicketService {
    * paymentMethod = PaymentMethod.PEACH_CARD, provider call is peachClient.createPayment.
    */
   static async initiateCardPurchase(p: {
+    registration?: RegistrationInput;
     couponCode?: string;
     eventId: string;
     /** One entry per tier. A single-tier purchase is a one-element array. */
@@ -1846,6 +1888,8 @@ export class TicketService {
     // ticketing guard, restrictToMethod guard and fee computation this rail
     // used to carry itself — and adds the per-account cap across the cart.
     const cart = await resolveCart({
+      enforceRegistration: true,
+      registration: p.registration,
       eventId: p.eventId,
       couponCode: p.couponCode,
       items: p.items,
@@ -1903,6 +1947,7 @@ export class TicketService {
       vendorId,
       ticketIds: [],
       quantity: cart.totalQuantity,
+      registrations: cart.registrations,
       lines: saleLines,
       customerName: p.customerName,
       customerPhone: p.customerPhone,
@@ -1961,6 +2006,7 @@ export class TicketService {
    * offered upfront as the payer identifier to skip a step on DeltaPay's page.
    */
   static async initiateDeltapayPurchase(p: {
+    registration?: RegistrationInput;
     couponCode?: string;
     eventId: string;
     /** One entry per tier. A single-tier purchase is a one-element array. */
@@ -2001,6 +2047,8 @@ export class TicketService {
     // ticketing guard, restrictToMethod guard and fee computation this rail
     // used to carry itself — and adds the per-account cap across the cart.
     const cart = await resolveCart({
+      enforceRegistration: true,
+      registration: p.registration,
       eventId: p.eventId,
       couponCode: p.couponCode,
       items: p.items,
@@ -2057,6 +2105,7 @@ export class TicketService {
       vendorId,
       ticketIds: [],
       quantity: cart.totalQuantity,
+      registrations: cart.registrations,
       lines: saleLines,
       customerName: p.customerName,
       customerPhone: p.customerPhone,
@@ -2718,6 +2767,7 @@ export class TicketService {
    * return URLs (success / cancel / failure) rather than one.
    */
   static async initiateYocoPurchase(p: {
+    registration?: RegistrationInput;
     couponCode?: string;
     eventId: string;
     /** One entry per tier. A single-tier purchase is a one-element array. */
@@ -2758,6 +2808,8 @@ export class TicketService {
     // ticketing guard, restrictToMethod guard and fee computation this rail
     // used to carry itself — and adds the per-account cap across the cart.
     const cart = await resolveCart({
+      enforceRegistration: true,
+      registration: p.registration,
       eventId: p.eventId,
       couponCode: p.couponCode,
       items: p.items,
@@ -2811,6 +2863,7 @@ export class TicketService {
       vendorId,
       ticketIds: [],
       quantity: cart.totalQuantity,
+      registrations: cart.registrations,
       lines: saleLines,
       customerName: p.customerName,
       customerPhone: p.customerPhone,
@@ -3047,6 +3100,7 @@ export class TicketService {
    * return URLs (success / cancel / failure) rather than one.
    */
   static async initiateYeboPayPurchase(p: {
+    registration?: RegistrationInput;
     couponCode?: string;
     eventId: string;
     /** One entry per tier. A single-tier purchase is a one-element array. */
@@ -3087,6 +3141,8 @@ export class TicketService {
     // ticketing guard, restrictToMethod guard and fee computation this rail
     // used to carry itself — and adds the per-account cap across the cart.
     const cart = await resolveCart({
+      enforceRegistration: true,
+      registration: p.registration,
       eventId: p.eventId,
       couponCode: p.couponCode,
       items: p.items,
@@ -3140,6 +3196,7 @@ export class TicketService {
       vendorId,
       ticketIds: [],
       quantity: cart.totalQuantity,
+      registrations: cart.registrations,
       lines: saleLines,
       customerName: p.customerName,
       customerPhone: p.customerPhone,

@@ -10,6 +10,7 @@ import { VoteNotificationService } from '@services/voteNotification.service';
 import { WeekendReminderService } from '@services/weekendReminder.service';
 import { WeekendService } from '@services/weekend.service';
 import { ShareEarnService } from '@services/shareEarn.service';
+import { TagWithdrawalPayoutService } from '@services/tagWithdrawalPayout.service';
 
 // Start the reservation expiry sweep
 const RESERVATION_SWEEP_MS = 60_000;
@@ -124,6 +125,10 @@ const SHARE_EARN_SWEEP_MS = 600_000;
  */
 export function startBackgroundTasks(): NodeJS.Timeout[] {
   const handles: NodeJS.Timeout[] = [];
+
+  handles.push(setInterval(() => {
+    TagWithdrawalPayoutService.sweep().catch(err => console.error('[tag-withdrawal-payout] sweep failed', err));
+  }, YEBOPAY_RECONCILE_MS));
 
   handles.push(setInterval(() => {
     ReservationService.sweepExpired().catch(err => console.error('[reservation-sweep] error', err));

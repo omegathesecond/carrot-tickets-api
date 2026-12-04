@@ -1,3 +1,5 @@
+import {prepareRegistrations} from '@services/registrationValidation';
+import { type RegistrationInput } from '../registration/form';
 import { Event } from '@models/event.model';
 import { EventStatus, type ITicketType } from '@interfaces/event.interface';
 import { PaymentMethod, TicketStatus, SalesChannel } from '@interfaces/ticket.interface';
@@ -125,6 +127,8 @@ async function assertWithinAccountCap(p: {
  * be satisfied in full throws, naming the tier at fault.
  */
 export async function resolveCart(input: {
+  registration?: RegistrationInput;
+  enforceRegistration?: boolean;
   couponCode?: string;
   eventId: string;
   items: CartLine[];
@@ -211,6 +215,7 @@ export async function resolveCart(input: {
   }
 
   return {
+    ...(input.enforceRegistration ? { registrations: prepareRegistrations(event.registrationForm, lines, input.registration, input.buyerId) } : {}),
     ...(coupon ? { coupon } : {}),
     event,
     lines,

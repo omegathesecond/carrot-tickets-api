@@ -1,4 +1,4 @@
-import { Request, Response } from 'express';
+import { Request, Response, NextFunction } from 'express';
 import { TicketService } from '@services/ticket.service';
 import { BookingService } from '@services/transport/booking.service';
 import { MenuOrderService } from '@services/menuOrder.service';
@@ -20,6 +20,19 @@ const MOMO_FINALIZERS: ReadonlyArray<{ label: string; run: (referenceId: string)
 ];
 
 export class MomoController {
+  static async disbursementCallback(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const channel = process.env['YEBOPAY_MTN_CHANNEL_ID'];
+      const base = process.env['YEBOPAY_BASE_URL'];
+      if (!channel || !base) throw new Error('YeboPay MTN callback forwarding is not configured');
+      const response = await fetch(`${base.replace(/\/+$/, '')}/webhooks/operators/mtn-momo/${encodeURIComponent(channel)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req.body), signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok) throw new Error(`YeboPay could not accept MTN notification (HTTP ${response.status})`);
+      res.json({ ok: true });
+    } catch (error) { next(error); }
+  }
+
   /**
    * MTN MoMo callback: MTN PUTs/POSTs the requesttopay result to X-Callback-Url.
    * Body contains referenceId/externalId. Always returns 200 so MTN doesn't retry-storm.

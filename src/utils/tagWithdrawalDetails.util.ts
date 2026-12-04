@@ -16,6 +16,7 @@ export function validateTagWithdrawalInput(input: unknown) {
   const result = Joi.object({
     bandUid: Joi.string().trim().max(64).required(),
     eventId: Joi.string().hex().length(24).required(),
+    expectedPayoutAmount: Joi.number().integer().min(1).max(10_000_000).required(),
     expectedAmount: Joi.number().integer().min(1).max(10_000_000).required(),
     country: Joi.string().valid('SZ', 'ZA').required(),
     method: Joi.string().valid('mobile_money', 'bank_transfer').required(),
@@ -38,6 +39,8 @@ export function validateTagWithdrawalInput(input: unknown) {
       throw new HttpError(400, 'Mobile money payouts require Eswatini, a provider and a mobile number');
     const number = normalizePhone(value.mobileNumber);
     if (!/^\+268[67]\d{7}$/.test(number)) throw new HttpError(400, 'Enter a valid Eswatini mobile money number');
+    if (value.provider === 'MTN MoMo' && !/^\+2687\d{7}$/.test(number))
+      throw new HttpError(400, 'Enter an Eswatini MTN MoMo number starting with +2687');
     details.mobileNumber = number;
     details.provider = value.provider;
   } else {

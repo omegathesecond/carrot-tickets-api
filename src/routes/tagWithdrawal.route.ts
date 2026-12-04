@@ -84,7 +84,7 @@ adminTagWithdrawalRoutes.get('/', handle(async (req, res) => {
     page: Joi.number().integer().min(1).default(1),
   }).unknown(false).validate(req.query);
   if (error) throw new HttpError(400, 'Invalid withdrawal filters');
-  const query: any = await eventScope(req, value.eventId);
+  const query: any = { ...await eventScope(req, value.eventId), canonical: true };
   if (value.status) query.status = value.status;
   if (value.search) {
     const text = escapeSearch(value.search);
@@ -103,7 +103,7 @@ adminTagWithdrawalRoutes.get('/events', handle(async (req, res) => {
   // Return only events with withdrawal requests visible to this caller.
   // Search/group/limit happen in MongoDB; no client-side event scan is needed.
   const events = await TagWithdrawalRequest.aggregate([
-    { $match: { ...scope, ...(value.search ? { eventName: { $regex: escapeSearch(value.search), $options: 'i' } } : {}) } },
+    { $match: { ...scope, canonical: true, ...(value.search ? { eventName: { $regex: escapeSearch(value.search), $options: 'i' } } : {}) } },
     { $group: { _id: '$eventId', name: { $first: '$eventName' } } },
     { $sort: { name: 1, _id: 1 } },
     { $limit: 20 },

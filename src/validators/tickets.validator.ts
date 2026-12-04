@@ -1,3 +1,4 @@
+import {registrationInputSchema} from './checkout.validator';
 import { purchaseChargeSchema } from '@utils/purchaseCharge.util';
 import Joi from 'joi';
 import { TicketsRole, TicketsPermission } from '@interfaces/ticketsPermission.interface';
@@ -345,6 +346,7 @@ export const createEventSchema = Joi.object({
 export const updateEventSchema = Joi.object({
   eventLocation: eventLocationSchema.optional(),
   purchaseCharge: purchaseChargeSchema,
+  withdrawalFee: purchaseChargeSchema,
   name: Joi.string().trim().max(200).optional(),
   description: Joi.string().max(2000).optional(),
   venue: Joi.string().trim().max(200).optional(),
@@ -427,6 +429,7 @@ export const eventQuerySchema = Joi.object({
  * Ticket Sales Validators
  */
 export const sellTicketSchema = Joi.object({
+  registration: registrationInputSchema,
   eventId: Joi.string()
     .required()
     .regex(/^[0-9a-fA-F]{24}$/)

@@ -1,11 +1,12 @@
+import { withdrawalQuote } from '@utils/purchaseCharge.util';
 import { createHash, timingSafeEqual } from 'crypto';
 import mongoose from 'mongoose';
 import { Event } from '@models/event.model';
 import { EventTag } from '@models/eventTag.model';
 import { Wallet } from '@models/wallet.model';
 import { TagWithdrawalRequest, TagWithdrawalStatus } from '@models/tagWithdrawalRequest.model';
-import { WalletService } from '@services/wallet.service';
-import { FloatTag } from '@interfaces/ledger.interface';
+import { completeTagWithdrawal, releaseTagWithdrawal } from './tagWithdrawalSettlement.service';
+import { TagWithdrawalPayoutService, isAutomaticMtnWithdrawal } from './tagWithdrawalPayout.service';
 import { assertValidBandUid } from '@utils/bandUid.util';
 import { HttpError } from '@utils/httpError.util';
 import { encryptOperatorPin, decryptOperatorPin } from '@utils/operatorPinEncryption.util';
@@ -24,28 +25,40 @@ function uid(value: string) {
 /** Public responses never contain destinations, contact details, ciphertext or staff identities. */
 export function publicTagWithdrawal(row: any) {
   return { id: String(row._id), eventName: row.eventName, bandUid: row.bandUid,
-    amount: row.amount, currency: row.currency, method: row.method, status: row.status,
+    amount: row.amount, feeAmount: row.feeAmount, payoutAmount: row.payoutAmount, currency: row.currency, method: row.method,
+    status: row.manualHandoffAt && row.status === 'pending' ? 'processing' : row.status,
     createdAt: row.createdAt, paidAt: row.paidAt, paymentReference: row.paymentReference,
-    rejectionReason: row.rejectionReason };
+    rejectionReason: row.automation && row.status === 'rejected'
+      ? 'We couldn’t complete this withdrawal. Please contact Carrot support using your tracking link.' : row.rejectionReason,
+    automation: row.automation,
+    statusMessage: row.status === 'processing' && row.processingError
+      ? 'This is taking a little longer. We’re checking your withdrawal. You don’t need to submit it again.'
+      : row.manualHandoffAt && row.status !== 'paid' && row.status !== 'rejected'
+      ? 'Your withdrawal is being processed. We’ll update this page when it’s complete.'
+      : undefined };
 }
 
 export class TagWithdrawalService {
   static async lookup(rawCode: string, eventId: string) {
     const bandUid = uid(rawCode);
     const id = oid(eventId);
-    const [wallet, event, registered] = await Promise.all([
+    const [wallet, event, registered, requested] = await Promise.all([
       Wallet.findOne({ bandUid, eventId: id }).lean(),
-      Event.findOne({ _id: id, cashless: true }).select('name endTime currency tagWithdrawalsEnabled').lean(),
+      Event.findOne({ _id: id, cashless: true }).select('name endTime currency tagWithdrawalsEnabled withdrawalFee').lean(),
       EventTag.exists({ bandUid, eventId: id, status: 'active' }),
+      TagWithdrawalRequest.exists({ bandUid, eventId: id }),
     ]);
     if (!wallet || !event || !registered) throw new HttpError(404, 'No registered wallet was found for that tag code in this event');
     const ended = event.endTime.getTime() < Date.now();
-    const reason = !event.tagWithdrawalsEnabled ? 'Tag withdrawals are disabled for this event' : !ended ? 'Withdrawals open after this event ends' : wallet.status !== 'active'
+    const reason = requested ? 'A withdrawal has already been requested for this tag. Use your tracking link or contact Carrot support.'
+      : !event.tagWithdrawalsEnabled ? 'Tag withdrawals are disabled for this event' : !ended ? 'Withdrawals open after this event ends' : wallet.status !== 'active'
       ? 'This tag is unavailable or already has a withdrawal in progress'
       : wallet.balance <= 0 ? 'There is no remaining balance to withdraw'
       : !['SZL', 'ZAR'].includes(wallet.currency) ? 'This wallet currency is not supported; contact Carrot support' : null;
-    return { walletId: String(wallet._id), eventId, eventName: event.name,
-      endTime: event.endTime, currency: wallet.currency, balance: wallet.balance, eligible: reason === null, reason };
+    const quote = wallet.balance > 0 ? withdrawalQuote(wallet.balance, event.withdrawalFee) : { feeAmount: 0, payoutAmount: 0 };
+    const feeReason = quote.payoutAmount <= 0 ? 'The balance must exceed the withdrawal fee' : null;
+    return { feeAmount: quote.feeAmount, payoutAmount: quote.payoutAmount, walletId: String(wallet._id), eventId, eventName: event.name,
+      endTime: event.endTime, currency: wallet.currency, balance: wallet.balance, eligible: reason === null && feeReason === null, reason: reason || feeReason };
   }
 
   static async request(input: unknown, actor: string) {
@@ -53,7 +66,7 @@ export class TagWithdrawalService {
     const bandUid = uid(value.bandUid);
     const eventId = oid(value.eventId);
     const trackingHash = hash(value.trackingToken);
-    const inputHash = hash(JSON.stringify({ bandUid, eventId: String(eventId), amount: value.expectedAmount,
+    const inputHash = hash(JSON.stringify({ bandUid, eventId: String(eventId), amount: value.expectedAmount, expectedPayoutAmount: value.expectedPayoutAmount,
       country: value.country, method: value.method, details: value.details, trackingHash }));
     const replay = async () => {
       const row = await TagWithdrawalRequest.findOne({ eventId, bandUid, clientTxnId: value.clientTxnId }).select('+inputHash');
@@ -63,6 +76,9 @@ export class TagWithdrawalService {
     };
     const existing = await replay();
     if (existing) return existing;
+    if (await TagWithdrawalRequest.exists({ eventId, bandUid }))
+      throw new HttpError(409, 'A withdrawal has already been requested for this tag. Use your tracking link or contact Carrot support.');
+    const automatic = isAutomaticMtnWithdrawal(value);
     const requestId = new mongoose.Types.ObjectId();
     const encrypted = encryptOperatorPin(JSON.stringify(value.details), `tag-withdrawal:${requestId}`);
     // init() retains startup failures even after the connection recovers.
@@ -72,6 +88,8 @@ export class TagWithdrawalService {
     const session = await mongoose.startSession();
     try {
       await session.withTransaction(async () => {
+        if (await TagWithdrawalRequest.exists({ eventId, bandUid }).session(session))
+          throw new HttpError(409, 'A withdrawal has already been requested for this tag. Use your tracking link or contact Carrot support.');
         const event = await Event.findOneAndUpdate({ _id: eventId, cashless: true, tagWithdrawalsEnabled: true }, { $inc: { __v: 1 } }, { new: true, session });
         if (!event) {
           if (!await Event.exists({ _id: eventId, cashless: true }).session(session)) throw new HttpError(404, 'Cashless event not found');
@@ -83,13 +101,17 @@ export class TagWithdrawalService {
         const wallet = await Wallet.findOneAndUpdate({ eventId, bandUid, status: 'active',
           currency: { $in: ['SZL', 'ZAR'] }, balance: value.expectedAmount }, { $set: { status: 'frozen' } }, { new: true, session });
         if (!wallet) throw new HttpError(409, 'The balance or tag availability changed. Check the code again before requesting');
+        const quote = withdrawalQuote(wallet.balance, event.withdrawalFee);
+        if (quote.payoutAmount <= 0) throw new HttpError(400, 'The balance must exceed the withdrawal fee');
+        if (quote.payoutAmount !== value.expectedPayoutAmount) throw new HttpError(409, 'Withdrawal fee changed. Check your tag again before requesting');
         const summary = value.details.bank ? `${value.details.bank.bank} ••••${value.details.bank.accountNumber.slice(-4)}`
           : `${value.details.provider} ••••${value.details.mobileNumber!.slice(-4)}`;
         await TagWithdrawalRequest.create([{ _id: requestId, walletId: wallet._id, eventId, eventName: event.name,
-          bandUid, amount: wallet.balance, currency: wallet.currency, country: value.country, method: value.method,
+          bandUid, amount: wallet.balance, feeAmount: quote.feeAmount, payoutAmount: quote.payoutAmount, currency: wallet.currency, country: value.country, method: value.method,
           detailsEncrypted: encrypted, destinationSummary: summary, clientTxnId: value.clientTxnId,
-          trackingHash, inputHash, status: 'pending', active: true,
-          history: [{ status: 'pending', at: new Date(), by: actor }] }], { session });
+          trackingHash, inputHash, status: automatic ? 'processing' : 'pending', active: true,
+          ...(automatic ? { automation: 'yebopay_mtn', nextCheckAt: new Date(), processingBy: 'yebopay' } : {}),
+          history: [{ status: automatic ? 'processing' : 'pending', at: new Date(), by: actor }] }], { session });
       });
     } catch (error: any) {
       if (error.code === 11000 || error instanceof HttpError && error.statusCode === 409) {
@@ -99,6 +121,9 @@ export class TagWithdrawalService {
       if (error.code === 11000) throw new HttpError(409, 'This tag already has a withdrawal request in progress');
       throw error;
     } finally { await session.endSession(); }
+    // The durable row is committed before any external transfer. A crash or a
+    // lost HTTP response is recovered by the sweep with the SAME reference.
+    if (automatic) await TagWithdrawalPayoutService.process(String(requestId));
     return publicTagWithdrawal(await TagWithdrawalRequest.findById(requestId));
   }
 
@@ -134,6 +159,8 @@ export class TagWithdrawalService {
         if (!row) throw new HttpError(404, 'Withdrawal request not found');
         const event = await Event.findOne({ _id: row.eventId, ...(vendorId !== null ? { vendorId: oid(vendorId) } : {}) }).session(session);
         if (!event) throw new HttpError(404, 'Withdrawal request not found');
+        if (!row.canonical) throw new HttpError(409, 'This duplicate request was merged into the original withdrawal. Open the original request.');
+        if (row.automation && !row.manualHandoffAt) throw new HttpError(409, 'This withdrawal is managed by YeboPay. Check the transfer status before taking any action.');
         // Replaying the same payment reference is safe; conflicting decisions are not.
         if (row.status === 'paid' && status === 'paid' && row.paymentReference === reference) return;
         if (status === 'processing' && row.status === 'processing' && row.processingBy === actor) return;
@@ -143,18 +170,9 @@ export class TagWithdrawalService {
           : !['pending', 'processing'].includes(row.status) || row.status === 'processing' && row.processingBy !== actor)
           throw new HttpError(409, 'This request changed or is assigned to another person; refresh it');
         if (status === 'paid') {
-          const wallet = await Wallet.findOne({ _id: row.walletId, eventId: row.eventId, status: 'frozen', balance: row.amount, currency: row.currency }).session(session);
-          if (!wallet || !event || event.endTime.getTime() >= Date.now())
-            throw new HttpError(409, 'Reserved balance or event settings changed; reconcile before confirming payment');
-          await WalletService.recordWithdrawal({ walletId: String(row.walletId), eventId: String(row.eventId),
-            amount: row.amount, recordedBy: actor, recordedByType: 'Vendor', method: row.method as 'mobile_money' | 'bank_transfer',
-            floatTag: FloatTag.OFFICE, clientTxnId: `tag-request:${row._id}`, requiredStatus: 'frozen', closeWallet: true, session });
-          row.paidAt = new Date(); row.paymentReference = reference!;
+          await completeTagWithdrawal(row, reference!, actor, false, session);
         } else if (status === 'rejected') {
-          const released = await Wallet.updateOne({ _id: row.walletId, eventId: row.eventId, status: 'frozen', balance: row.amount },
-            { $set: { status: 'active' } }, { session });
-          if (released.modifiedCount !== 1) throw new HttpError(409, 'Reserved balance changed; reconcile before releasing it');
-          row.rejectionReason = reason!;
+          await releaseTagWithdrawal(row, reason!, session);
         } else { row.processingBy = actor; }
         row.status = status;
         row.active = status === 'pending' || status === 'processing';

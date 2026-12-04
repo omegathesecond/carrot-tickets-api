@@ -1,3 +1,4 @@
+import { registrationInputSchema } from '@validators/checkout.validator';
 import { cartItemsSchema, couponCodeSchema } from '@validators/checkout.validator';
 import { requireRouteParam } from '@utils/controllerHelpers.util';
 import { Request, Response } from 'express';
@@ -181,6 +182,7 @@ const cardInitiateSchema = Joi.object({
   items: cartItemsSchema,
   ...legacyTierFields,
   ...shareEarnFields,
+  registration: registrationInputSchema,
   customerName: Joi.string().max(100).optional(),
 }).or('items', 'ticketTypeId');
 
@@ -191,6 +193,7 @@ const deltapayInitiateSchema = Joi.object({
   items: cartItemsSchema,
   ...legacyTierFields,
   ...shareEarnFields,
+  registration: registrationInputSchema,
   customerName: Joi.string().max(100).optional(),
 }).or('items', 'ticketTypeId');
 
@@ -201,6 +204,7 @@ const yocoInitiateSchema = Joi.object({
   items: cartItemsSchema,
   ...legacyTierFields,
   ...shareEarnFields,
+  registration: registrationInputSchema,
   customerName: Joi.string().max(100).optional(),
 }).or('items', 'ticketTypeId');
 
@@ -212,6 +216,7 @@ const yebopayInitiateSchema = Joi.object({
   items: cartItemsSchema,
   ...legacyTierFields,
   ...shareEarnFields,
+  registration: registrationInputSchema,
   customerName: Joi.string().max(100).optional(),
 }).or('items', 'ticketTypeId');
 
@@ -221,6 +226,7 @@ const momoInitiateSchema = Joi.object({
   items: cartItemsSchema,
   ...legacyTierFields,
   ...shareEarnFields,
+  registration: registrationInputSchema,
   customerName: Joi.string().max(100).optional(),
   momoPhone: Joi.string().pattern(/^[0-9]{8,15}$/).required(),
 }).or('items', 'ticketTypeId');
@@ -234,6 +240,7 @@ const freeClaimSchema = Joi.object({
   eventId: Joi.string().hex().length(24).required(),
   items: cartItemsSchema,
   ...legacyTierFields,
+  registration: registrationInputSchema,
   customerName: Joi.string().max(100).optional().allow(''),
 }).or('items', 'ticketTypeId');
 
@@ -277,6 +284,7 @@ const publicPurchaseSchema = Joi.object({
   // every ticket is tied to a phone the buyer actually controls, so it always
   // surfaces under "My Tickets" for that number. Name stays optional for
   // personalising the printed ticket.
+  registration: registrationInputSchema,
   customerName: Joi.string().optional().max(100).trim().allow(''),
   keshlessCardNumber: Joi.string().required().length(8).alphanum().uppercase(),
   keshlessPin: Joi.string().optional().length(4).pattern(/^\d{4}$/)
@@ -826,6 +834,7 @@ export class PublicController {
         // still server-authoritative in checkTicketAvailability — this is purely
         // to inform the buyer up front.
         maxTicketsPerAccount: event.maxTicketsPerAccount,
+        registrationForm: event.registrationForm ?? null,
       };
 
       return ApiResponseUtil.success(res, publicEvent);
@@ -873,6 +882,7 @@ export class PublicController {
         keshlessCardNumber,
         keshlessPin,
         referralCode: typeof value.referralCode === 'string' ? value.referralCode : undefined,
+        registration: value.registration,
         couponCode: value.couponCode,
       });
 
@@ -905,6 +915,7 @@ export class PublicController {
       }
 
       const result = await TicketService.claimFreeTicket({
+        registration: value.registration,
         couponCode: value.couponCode,
         eventId: value.eventId,
         items: cartItemsFrom(value),

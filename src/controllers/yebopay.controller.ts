@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { YeboPayClient, classifyEventType } from '@services/payments/yebopay.client';
 import { TicketService } from '@services/ticket.service';
 import { paymentResultPageUrl } from '@utils/paymentResult.util';
+import { TagWithdrawalPayoutService } from '@services/tagWithdrawalPayout.service';
 
 export class YeboPayController {
   /**
@@ -41,6 +42,10 @@ export class YeboPayController {
       // Envelope: { id, type, created, data: { ... } }
       const type = String(req.body?.type || '');
       const data = req.body?.data || {};
+      if (type === 'disbursement.succeeded' || type === 'disbursement.failed') {
+        await TagWithdrawalPayoutService.reconcileNotification(data);
+        return res.status(200).json({ ok: true });
+      }
       // checkout.* events carry the checkout itself, so data.id IS the checkout id.
       const checkoutId: string | undefined = data?.id;
 
@@ -63,6 +68,7 @@ export class YeboPayController {
       }
     } catch (e) {
       console.error('[yebopay webhook]', e);
+      return res.status(500).json({ error: 'Could not process YeboPay notification' });
     }
 
     return res.status(200).json({ ok: true });
