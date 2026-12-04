@@ -62,7 +62,7 @@ describe('feed.service getFeed', () => {
     expect(ids).not.toContain(String(hidden._id));
   });
 
-  it('keeps admin-hidden posts in the following feed — hiding is Discover-only', async () => {
+  it('excludes Discover-hidden posts from the Discover following feed', async () => {
     const vendor = await Vendor.create({ businessName: 'Followed Org H', password: 'password123', slug: 'followed-org-h' });
     const buyer = await Buyer.create({ phone: '+26878422613', password: 'password123' });
     const orgUpdate = await Update.create({
@@ -73,7 +73,7 @@ describe('feed.service getFeed', () => {
     await Follow.create({ followerId: buyer._id, targetType: 'organizer', targetId: vendor._id });
 
     const { items } = await getFeed({ tab: 'following', actor: { type: 'buyer', id: String(buyer._id) }, limit: 8 });
-    expect(items.some((i) => i.id === String(orgUpdate._id))).toBe(true);
+    expect(items.some((i) => i.id === String(orgUpdate._id))).toBe(false);
   });
 
   it('events tab returns only event slides', async () => {

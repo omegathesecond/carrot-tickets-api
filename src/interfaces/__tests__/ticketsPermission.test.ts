@@ -5,6 +5,7 @@ const PLATFORM_ONLY = [
   TicketsPermission.VIEW_USERS,
   TicketsPermission.PRINT_WRISTBANDS,
   TicketsPermission.MODERATE_SOCIAL,
+  TicketsPermission.HIDE_FEED_POSTS,
 ];
 
 // Regression: organizers (OWNER) must never receive the platform-staff-only

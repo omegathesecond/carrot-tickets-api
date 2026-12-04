@@ -182,9 +182,9 @@ async function hydrate(updates: any[], now: Date): Promise<WhatsHotCard[]> {
  * nothing qualifies, so feed.service can treat it as a dry slot exactly
  * like an empty Vote/Plan bucket.
  */
-export async function getFeedSlide(excludeIds: string[], limit: number = FEED_SLIDE_SIZE, now: Date = new Date()): Promise<{ items: WhatsHotCard[] } | null> {
+export async function getFeedSlide(excludeIds: string[], limit: number = FEED_SLIDE_SIZE, now: Date = new Date(), surface: 'home' | 'discover' = 'home'): Promise<{ items: WhatsHotCard[] } | null> {
   if (limit <= 0) return null;
-  const query: any = baseQuery(now);
+  const query: any = { ...baseQuery(now), [surface === 'home' ? 'hiddenFromHomeAt' : 'hiddenFromDiscoverAt']: null };
   if (excludeIds.length) query._id = { $nin: excludeIds.filter((id) => HEX24.test(id)).map((id) => new Types.ObjectId(id)) };
 
   const candidates = await Update.find(query).sort({ createdAt: -1 }).limit(limit * 3).lean();

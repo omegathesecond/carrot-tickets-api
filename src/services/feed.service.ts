@@ -260,10 +260,9 @@ export async function getFeed(opts: FeedOpts): Promise<{ items: FeedSlide[]; nex
     ];
   }
   if (opts.tab === 'following') updateQuery.authorId = { $in: [...followedAuthorIds, ...followedOrgIds] };
-  // Discover ('for-you') hides admin-moderated posts; `: null` also matches
-  // posts predating the field (Mongo null-equality). The 'following' tab and
-  // profile grids deliberately keep them — hiding is Discover-only.
-  if (opts.tab === 'for-you') updateQuery.hiddenFromDiscoverAt = null;
+  // Each feed excludes its own moderation stamp; profiles stay untouched.
+  if (opts.surface === 'home') updateQuery.hiddenFromHomeAt = null;
+  else updateQuery.hiddenFromDiscoverAt = null;
   if (categoryEventIds) updateQuery.eventId = { $in: categoryEventIds };
 
   let updates: any[];
@@ -283,7 +282,7 @@ export async function getFeed(opts: FeedOpts): Promise<{ items: FeedSlide[]; nex
     const seenIds = (cur.s ?? []).map((id) => new Types.ObjectId(id));
     if (seenIds.length) updateQuery._id = { $nin: seenIds };
     const sourceVisibility = { status: 'active', 'media.status': 'ready',
-      ...(opts.tab === 'for-you' ? { hiddenFromDiscoverAt: null } : {}) };
+      ...(opts.surface === 'home' ? { hiddenFromHomeAt: null } : { hiddenFromDiscoverAt: null }) };
     updates = await Update.aggregate([
       { $match: opts.surface === 'home'
         ? { ...updateQuery, 'activitySource.id': { $exists: false }, 'media.status': 'ready' }
@@ -422,7 +421,7 @@ export async function getFeed(opts: FeedOpts): Promise<{ items: FeedSlide[]; nex
   // often the slot itself appears.
   const wrSlides: FeedSlide[] = [];
   if (opts.tab === 'for-you' || opts.tab === 'following') {
-    const raw = await weekendRecapCandidates(WEEKEND_RECAP_SECTION_SIZE, cur.wr ?? [], opts.tab === 'for-you');
+    const raw = await weekendRecapCandidates(WEEKEND_RECAP_SECTION_SIZE, cur.wr ?? [], opts.surface === 'home' ? 'home' : 'discover');
     const ranked = rankWeekendRecapCandidates(raw, WEEKEND_RECAP_SECTION_SIZE);
     const section = await buildWeekendRecapSectionSlide(ranked, opts.actor ?? null);
     if (section) wrSlides.push(section as FeedSlide);
@@ -450,7 +449,7 @@ export async function getFeed(opts: FeedOpts): Promise<{ items: FeedSlide[]; nex
     const hotSlideBudget = Math.max(1, Math.ceil(limit / (opts.promoteHot ? 6 : 12)));
     let hotSeen = cur.h ?? [];
     for (let i = 0; i < hotSlideBudget; i++) {
-      const slide = await getWhatsHotFeedSlide(hotSeen);
+      const slide = await getWhatsHotFeedSlide(hotSeen, undefined, undefined, opts.surface === 'home' ? 'home' : 'discover');
       if (!slide) break;
       const ids = slide.items.map((it: any) => it.id);
       hotSlides.push({ type: 'hot', id: `hot-${ids[0]}`, sortAt: new Date().toISOString(), items: slide.items });
