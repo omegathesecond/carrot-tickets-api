@@ -315,14 +315,18 @@ export async function getFeed(opts: FeedOpts): Promise<{ items: FeedSlide[]; nex
         // Rank within each author first, then take one from each author before
         // taking their second. Recent posts get a modest weight; older posts
         // remain eligible. Previous top posts are deferred, not discarded.
+        // Sort only ranking keys, not full posts with potentially large media
+        // metadata. Retrieve the selected documents after the ranking limit.
+        { $project: { authorType: 1, authorId: 1, createdAt: 1 } },
         { $set: { _feedScore: { $add: [ { $rand: {} }, { $cond: [{ $gte: ['$createdAt', new Date(Date.now() - 7 * 86400000)] }, 0.5, 0] } ] },
           _previousTop: { $cond: [{ $in: ['$_id', (opts.previousTop ?? []).map(id => new Types.ObjectId(id))] }, 1, 0] } } },
         { $setWindowFields: { partitionBy: { type: '$authorType', id: '$authorId' }, sortBy: { _feedScore: -1 as const }, output: { _authorRank: { $documentNumber: {} } } } },
         { $sort: { _previousTop: 1 as const, _authorRank: 1 as const, _feedScore: -1 as const } },
         { $limit: limit },
-        { $unset: ['_feedScore', '_previousTop', '_authorRank'] },
+        { $lookup: { from: Update.collection.name, localField: '_id', foreignField: '_id', as: '_feedPost' } },
+        { $replaceWith: { $arrayElemAt: ['$_feedPost', 0] } },
       ] : [{ $sample: { size: limit } }]),
-    ]);
+    ]).allowDiskUse(true);
   }
 
   const eventSkip = cur.e ?? 0;

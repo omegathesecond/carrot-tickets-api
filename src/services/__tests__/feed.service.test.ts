@@ -56,6 +56,31 @@ describe('feed.service getFeed', () => {
     expect(next.items.some(i => i.id === String(previous._id))).toBe(true);
   });
 
+  it('ranks a wide Home post pool and returns complete selected posts', async () => {
+    const now = new Date();
+    const padding = 'x'.repeat(256 * 1024);
+    const ids = Array.from({ length: 140 }, () => new mongoose.Types.ObjectId());
+    await Update.collection.insertMany(ids.map((_id, i) => ({
+      _id, authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'image',
+      caption: `wide-${i}`, status: 'active', createdAt: now, updatedAt: now,
+      media: [{ rawKey: 'k', status: 'ready', image: { url: 'u', width: 1, height: 1 } }],
+      unusedMetadata: padding,
+    })));
+    const result = await getFeed({ tab: 'for-you', surface: 'home', limit: 5 });
+    const posts = result.items.filter(i => i.type === 'update');
+    expect(result.items.length).toBeGreaterThanOrEqual(4);
+    expect(result.items.length).toBeLessThanOrEqual(5);
+    expect(posts.length).toBeGreaterThanOrEqual(4);
+    for (const post of posts) {
+      const index = ids.findIndex(id => String(id) === post.id);
+      expect(index).toBeGreaterThanOrEqual(0);
+      expect(post['caption']).toBe(`wide-${index}`);
+      expect(post['media']).toEqual(expect.arrayContaining([expect.objectContaining({
+        rawKey: 'k', status: 'ready', image: expect.objectContaining({ url: 'u', width: 1, height: 1 }),
+      })]));
+    }
+  });
+
   it('excludes non-ready updates from the feed', async () => {
     await Update.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', caption: 'processing', media: [{ rawKey: 'k', status: 'processing' }] });
     const { items } = await getFeed({ tab: 'for-you', limit: 8 });
