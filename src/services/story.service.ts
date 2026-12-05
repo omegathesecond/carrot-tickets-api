@@ -1,3 +1,4 @@
+import { ensureUsername } from '@utils/username.util';
 import { BuyerPresence } from '@models/buyerPresence.model';
 import { PRESENCE_STALE_MS } from '@utils/buyerOnline.util';
 import { Story, IStory } from '@models/story.model';
@@ -558,4 +559,20 @@ export async function listOnlineForViewer(actor: SocialActor) {
   const visible = ids.filter((id) => !excluded.has(String(id)));
   const buyers = await Buyer.find({ _id: { $in: visible } }).select('name username avatarUrl').lean();
   return buyers.map((buyer) => ({ type: 'buyer' as const, id: String(buyer._id), name: buyer.name ?? null, username: buyer.username ?? null, avatarUrl: buyer.avatarUrl ?? null }));
+}
+
+/** Buyers who joined today (UTC), visible to the current actor. */
+export async function listNewForViewer(actor: SocialActor) {
+  const [blocked, blockers] = await Promise.all([
+    BlockService.listBlockedIds(actor.id), BlockService.listBlockerIds(actor.id),
+  ]);
+  const now = new Date();
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+  const excluded = [...blocked, ...blockers, ...(actor.type === 'buyer' ? [actor.id] : [])];
+  const buyers = await Buyer.find({ createdAt: { $gte: start, $lt: end }, _id: { $nin: excluded }, sourceVendorId: { $exists: false } }).sort({ createdAt: -1 }).limit(100);
+  return Promise.all(buyers.map(async (buyer) => {
+    await ensureUsername(buyer);
+    return { type: 'buyer' as const, id: String(buyer._id), name: buyer.name ?? null, username: buyer.username ?? null, avatarUrl: buyer.avatarUrl ?? null };
+  }));
 }
