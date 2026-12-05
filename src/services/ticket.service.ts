@@ -112,6 +112,7 @@ export function deriveChannel(mappedSoldByType: SaleSoldByType): SalesChannel {
 }
 
 export interface GetSalesQuery {
+  generatedHistory?: boolean;
   vendorId: string;
   eventId?: string;
   paymentMethod?: PaymentMethod;
@@ -1018,7 +1019,8 @@ export class TicketService {
         endDate,
         page = 1,
         limit = 20,
-        isSuperAdmin = false
+        isSuperAdmin = false,
+        generatedHistory = false
       } = query;
 
       // Build query — superadmins see sales across every vendor's events.
@@ -1030,12 +1032,15 @@ export class TicketService {
       // Organizers only ever see paid sales — failed/pending online payment
       // attempts are platform noise reserved for Carrot super-admins, and this
       // must hold even if the client passes an explicit paymentStatus filter.
-      if (isSuperAdmin) {
+      if (generatedHistory) {
+        filter.channel = SalesChannel.BOX_OFFICE;
+        filter.paymentStatus = { $in: [PaymentStatus.COMPLETED, PaymentStatus.REFUNDED] };
+      } else if (isSuperAdmin) {
         if (paymentStatus) filter.paymentStatus = paymentStatus;
       } else {
         filter.paymentStatus = PaymentStatus.COMPLETED;
       }
-      if (channel) filter.channel = channel;
+      if (channel && !generatedHistory) filter.channel = channel;
 
       if (startDate || endDate) {
         filter.soldAt = {};
@@ -1050,7 +1055,7 @@ export class TicketService {
           .populate('eventId', 'name venue eventDate')
           // Populate the individual tickets so the dashboard can show the
           // ticket type and the scannable ticket code(s) in sales tables.
-          .populate('ticketIds', 'ticketId ticketType status')
+          .populate('ticketIds', 'ticketId ticketType status customerName customerPhone customerEmail createdAt')
           .populate('soldBy')
           .populate('resellerId', 'name')
           .populate('hubId', 'name')
