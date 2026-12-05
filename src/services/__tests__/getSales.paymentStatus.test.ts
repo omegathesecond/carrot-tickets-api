@@ -8,7 +8,7 @@ beforeAll(connectTestDb);
 afterEach(clearTestDb);
 afterAll(disconnectTestDb);
 
-async function sale(vendorId: mongoose.Types.ObjectId, paymentStatus: PaymentStatus) {
+async function sale(vendorId: mongoose.Types.ObjectId, paymentStatus: PaymentStatus, channel = SalesChannel.ONLINE) {
   await TicketSale.create({
     eventId: new mongoose.Types.ObjectId(),
     vendorId,
@@ -19,7 +19,7 @@ async function sale(vendorId: mongoose.Types.ObjectId, paymentStatus: PaymentSta
     paymentStatus,
     soldBy: new mongoose.Types.ObjectId(),
     soldByType: 'Vendor',
-    channel: SalesChannel.ONLINE,
+    channel,
     soldAt: new Date(),
   });
 }
@@ -66,4 +66,15 @@ describe('getSales paymentStatus visibility', () => {
     expect(failed.data).toHaveLength(1);
     expect(failed.data[0]!.paymentStatus).toBe('failed');
   });
+});
+
+it('generated history includes refunded box-office transactions while respecting vendor ownership', async () => {
+  const vendorId = new mongoose.Types.ObjectId();
+  await sale(vendorId, PaymentStatus.COMPLETED, SalesChannel.BOX_OFFICE);
+  await sale(vendorId, PaymentStatus.REFUNDED, SalesChannel.BOX_OFFICE);
+  await sale(vendorId, PaymentStatus.FAILED, SalesChannel.BOX_OFFICE);
+  await sale(vendorId, PaymentStatus.COMPLETED, SalesChannel.ONLINE);
+  await sale(new mongoose.Types.ObjectId(), PaymentStatus.COMPLETED, SalesChannel.BOX_OFFICE);
+  const result = await TicketService.getSales({ vendorId: vendorId.toString(), generatedHistory: true });
+  expect(result.data.map(s => s.paymentStatus).sort()).toEqual(['completed', 'refunded']);
 });

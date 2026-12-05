@@ -41,6 +41,7 @@ export interface IBuyer extends Document {
   /** Internal participant profile for a services brand; has no buyer login. */
   sourceVendorId?: Types.ObjectId;
   authVersion: number;
+  canHideFeedPosts?: boolean;
   phone?: string; // normalised, e.g. +26878422613 (optional — email-only buyers have none)
   email?: string; // lowercased, unique among buyers with an email
   emailVerifiedAt?: Date;
@@ -95,6 +96,7 @@ const buyerSchema = new Schema<IBuyer>(
     // with `E11000 { phone: null }`. The partial `$type: 'string'` filter indexes
     // only real string values, ignoring null/absent entirely.
     sourceVendorId: { type: Schema.Types.ObjectId, ref: 'Vendor' },
+    canHideFeedPosts: { type: Boolean, default: false },
     phone: { type: String, trim: true },
     email: {
       type: String,
