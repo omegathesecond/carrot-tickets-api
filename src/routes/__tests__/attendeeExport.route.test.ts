@@ -36,5 +36,6 @@ it('exports issued tickets sold from a reseller allocation tier', async () => {
   const response = await request(app).get(`/api/tickets/events/${event._id}/attendees.csv`).set('Authorization', `Bearer ${await signAdminSessionToken()}`);
   expect(response.status).toBe(200);
   expect(response.text).toContain('Designated attendee phone,Order contact phone,Ticket contact phone');
-  expect(response.text).toContain('Allocation Attendee,,attendee@example.test,,,,Reseller,1,');
+  expect(response.text).toContain('Attendee name (registration),Recorded ticket contact name,Order contact name');
+  expect(response.text).toContain(',Allocation Attendee,,,attendee@example.test,,,,Reseller,1,');
 });

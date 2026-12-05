@@ -26,7 +26,7 @@ function contactAnswers(registration: Registration): string {
 
 export function attendeeCsv(sales: readonly Partial<ITicketSale>[], tickets: readonly Partial<ITicket>[]): string {
   const rows: unknown[][] = [[
-    'Attendee name (as recorded)', 'Order contact name', 'Ticket/order contact email',
+    'Attendee name (registration)', 'Recorded ticket contact name', 'Order contact name', 'Order contact email', 'Ticket contact email',
     'Designated attendee phone', 'Order contact phone', 'Ticket contact phone',
     'Ticket type', 'Quantity', 'Order number', 'Purchase date', 'Payment status', 'Check-in status',
     'Registration contact answers', 'Order registration contact answers',
@@ -45,9 +45,8 @@ export function attendeeCsv(sales: readonly Partial<ITicketSale>[], tickets: rea
     }).join('\n');
     const append = (registration: Registration, ticket: Partial<ITicket> | null, ticketType: unknown, quantity: unknown, checkIn: string) => {
       rows.push([
-        attendeeName(registration) ?? ticket?.customerName,
-        sale.customerName,
-        ticket ? ticket.customerEmail : sale.customerEmail,
+        attendeeName(registration), ticket?.customerName, sale.customerName,
+        sale.customerEmail, ticket?.customerEmail,
         attendeePhone(registration), sale.customerPhone, ticket?.customerPhone,
         ticketType, quantity, sale.saleId, sale.soldAt ? new Date(sale.soldAt).toISOString() : '',
         sale.paymentStatus, checkIn, contactAnswers(registration), orderAnswers,
