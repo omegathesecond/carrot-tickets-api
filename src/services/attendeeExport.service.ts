@@ -2,6 +2,12 @@ import type { ITicket, ITicketSale } from '@interfaces/ticket.interface';
 
 import { ExportService } from '@services/export.service';
 
+function attendeePhone(registration: ITicket['registration'] | null): unknown {
+  const id = registration?.form.attendeePhoneFieldId;
+  return id && registration?.form.fields.some(field => field.id === id && field.type === 'phone')
+    ? registration.answers[id] : undefined;
+}
+
 export function attendeeCsv(sales: readonly Partial<ITicketSale>[], tickets: readonly Partial<ITicket>[]): string {
   const rows: unknown[][] = [['Attendee name', 'Email address', 'Phone number', 'Ticket type', 'Quantity', 'Order number', 'Purchase date', 'Payment status', 'Check-in status']];
   const bySale = new Map<string, Partial<ITicket>[]>();
@@ -15,8 +21,7 @@ export function attendeeCsv(sales: readonly Partial<ITicketSale>[], tickets: rea
     if (issued.length) {
       for (const ticket of issued) {
         const registration = ticket.registration;
-        const phoneField = registration?.form.fields.find(field => field.type === 'phone');
-        const phone = phoneField && registration?.answers[phoneField.id];
+        const phone = attendeePhone(registration);
         rows.push([ticket.customerName, ticket.customerEmail, phone || ticket.customerPhone, ticket.ticketType, 1, ...common, ticket.checkedInAt ? 'Checked in' : 'Not checked in']);
       }
     } else {
@@ -25,9 +30,8 @@ export function attendeeCsv(sales: readonly Partial<ITicketSale>[], tickets: rea
         for (const line of sale.lines) for (let i = 0; i < line.quantity; i++) {
           const registration = sale.registrations[index++];
           const nameId = registration?.form.attendeeNameFieldId;
-          const phoneField = registration?.form.fields.find(field => field.type === 'phone');
           rows.push([nameId ? registration?.answers[nameId] || sale.customerName : sale.customerName,
-            sale.customerEmail, (phoneField && registration?.answers[phoneField.id]) || sale.customerPhone,
+            sale.customerEmail, attendeePhone(registration) || sale.customerPhone,
             line.ticketTypeName, 1, ...common, 'Not issued']);
         }
       } else {

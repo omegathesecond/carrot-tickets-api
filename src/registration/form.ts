@@ -18,6 +18,7 @@ export interface RegistrationField {
 }
 export interface RegistrationForm {
     attendeeNameFieldId?: string;
+    attendeePhoneFieldId?: string;
     enabled: boolean;
     version: number;
     title: string;
@@ -65,6 +66,8 @@ export function validateForm(form: RegistrationForm): void {
         throw new Error('Add between 1 and 50 fields');
     if (form.attendeeNameFieldId && !form.fields.some(f => f.id === form.attendeeNameFieldId && f.type === 'text'))
         throw new Error('Choose a text field for the attendee name');
+    if (form.attendeePhoneFieldId && !form.fields.some(f => f.id === form.attendeePhoneFieldId && f.type === 'phone'))
+        throw new Error('Choose a phone field for the attendee phone');
     const ids = new Set<string>();
     for (const field of form.fields) {
         if (!field || typeof field.id !== 'string' || !/^[a-z][a-z0-9_]{0,63}$/.test(field.id) || ids.has(field.id))
@@ -168,7 +171,7 @@ export function prepareRegistrations(form: RegistrationForm | null | undefined, 
 }
 export const emptyForm = (): RegistrationForm => ({ enabled: false, version: 0, title: 'Attendee registration', description: '', timing: 'before_payment', ticketTypeIds: [], fields: [] });
 export const usutuForm = (): RegistrationForm => ({
-    ...emptyForm(), enabled: true, attendeeNameFieldId: 'runner_name', title: 'Usutu Half Marathon 2027 registration',
+    ...emptyForm(), enabled: true, attendeeNameFieldId: 'runner_name', attendeePhoneFieldId: 'runner_phone', title: 'Usutu Half Marathon 2027 registration',
     description: 'Saturday, 16 January 2027 · Mhlambanyatsi. Complete one form for each runner. Registration and collection: 03 December 2026 – 15 January 2027. Your race is the ticket selected above.',
     fields: [
         { id: 'runner_name', type: 'text', label: 'Name and surname', required: true },
