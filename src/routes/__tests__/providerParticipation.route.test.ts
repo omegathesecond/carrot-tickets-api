@@ -104,8 +104,21 @@ describe('Service-provider plans and Share&Earn', () => {
     }
   });
 
+
+  it.each([OperatorType.EVENTS, OperatorType.BOTH])('allows %s organizers to use plans and Share & Earn as their brand', async operatorType => {
+    const vendor = await Vendor.create({ email: `${operatorType}@example.com`, password: 'secret123', businessName: 'Organizer', operatorType, logoUrl: 'https://example.com/photo.jpg' });
+    await seedBuyerFollows('vendor', vendor.id);
+    const auth = { Authorization: `Bearer ${signVendorToken(String(vendor._id), { authVersion: vendor.authVersion })}` };
+    await request(app).get('/api/social/plans/mine').set(auth).expect(200);
+    await request(app).get('/api/public/my-share-earn').set(auth).expect(200);
+    const created = await request(app).post('/api/social/plans').set(auth).send({ name: 'Organizer trip', manualEvent: { name: 'Trip' }, visibility: 'private' }).expect(201);
+    const mine = await request(app).get('/api/social/plans/mine').set(auth).expect(200);
+    expect(mine.body.data.plans.map((plan: { id: string }) => plan.id)).toContain(created.body.data.id);
+    expect(await Buyer.countDocuments({ sourceVendorId: vendor._id })).toBe(1);
+  });
+
   it('does not grant participation to other vendor verticals', async () => {
-    const vendor = await Vendor.create({ email: 'events@example.com', password: 'secret123', businessName: 'Events', operatorType: OperatorType.EVENTS });
+    const vendor = await Vendor.create({ email: 'transport@example.com', password: 'secret123', businessName: 'Transport', operatorType: OperatorType.TRANSPORT });
     const token = signVendorToken(String(vendor._id), { authVersion: vendor.authVersion });
     for (const path of ['/api/social/plans/mine', '/api/public/my-share-earn']) {
       await request(app).get(path).set('Authorization', `Bearer ${token}`).expect(403);
