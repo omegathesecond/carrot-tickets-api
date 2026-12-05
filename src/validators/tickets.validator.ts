@@ -495,6 +495,7 @@ export const sellTicketSchema = Joi.object({
     .messages({
       'string.max': 'Customer phone cannot exceed 20 characters'
     }),
+  customerEmail: Joi.string().trim().email().max(254).optional(),
   paymentMethod: Joi.string()
     .required()
     .valid(...Object.values(PaymentMethod))
@@ -563,6 +564,7 @@ export const ticketSalesExportQuerySchema = Joi.object({
 });
 
 export const ticketSalesQuerySchema = Joi.object({
+  generatedHistory: Joi.boolean().optional(),
   page: Joi.number().integer().min(1).default(1),
   limit: Joi.number().integer().min(1).max(100).default(20),
   eventId: Joi.string().regex(/^[0-9a-fA-F]{24}$/).optional(),
