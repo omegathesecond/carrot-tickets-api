@@ -1,3 +1,4 @@
+import { OrganizerViewerDashboardController } from '@controllers/organizerViewerDashboard.controller';
 import { OrganizerViewerRecipientController } from '@controllers/organizerViewerRecipient.controller';
 import { RegistrationController } from '@controllers/registration.controller';
 import { ProfileVisitController } from '@controllers/profileVisit.controller';
@@ -29,6 +30,7 @@ const router = Router();
 router.get('/dashboard-invitations', authenticateBuyer, OrganizerViewerRecipientController.invitations);
 router.post('/dashboard-invitations/:grantId/accept', authenticateBuyer, OrganizerViewerRecipientController.accept);
 router.get('/shared-dashboards', authenticateBuyer, OrganizerViewerRecipientController.dashboards);
+router.get('/shared-dashboards/:grantId/events', authenticateBuyer, OrganizerViewerDashboardController.events);
 router.get('/tickets/:ticketId/registration', authenticateBuyer, RegistrationController.buyer('get'));
 router.post('/tickets/:ticketId/registration', authenticateBuyer, RegistrationController.buyer('submit'));
 
