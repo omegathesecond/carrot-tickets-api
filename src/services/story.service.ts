@@ -561,7 +561,7 @@ export async function listOnlineForViewer(actor: SocialActor) {
   return buyers.map((buyer) => ({ type: 'buyer' as const, id: String(buyer._id), name: buyer.name ?? null, username: buyer.username ?? null, avatarUrl: buyer.avatarUrl ?? null }));
 }
 
-/** Buyers who joined today (UTC), visible to the current actor. */
+/** Today’s visible buyers, or yesterday’s if none joined today (UTC). */
 export async function listNewForViewer(actor: SocialActor) {
   const [blocked, blockers] = await Promise.all([
     BlockService.listBlockedIds(actor.id), BlockService.listBlockerIds(actor.id),
@@ -570,7 +570,11 @@ export async function listNewForViewer(actor: SocialActor) {
   const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
   const excluded = [...blocked, ...blockers, ...(actor.type === 'buyer' ? [actor.id] : [])];
-  const buyers = await Buyer.find({ createdAt: { $gte: start, $lt: end }, _id: { $nin: excluded }, sourceVendorId: { $exists: false } }).sort({ createdAt: -1 }).limit(100);
+  const findForDay = (from: Date, to: Date) => Buyer.find({ createdAt: { $gte: from, $lt: to }, _id: { $nin: excluded }, sourceVendorId: { $exists: false } }).sort({ createdAt: -1 });
+  let buyers = await findForDay(start, end);
+  if (buyers.length === 0) {
+    buyers = await findForDay(new Date(start.getTime() - 24 * 60 * 60 * 1000), start);
+  }
   return Promise.all(buyers.map(async (buyer) => {
     await ensureUsername(buyer);
     return { type: 'buyer' as const, id: String(buyer._id), name: buyer.name ?? null, username: buyer.username ?? null, avatarUrl: buyer.avatarUrl ?? null };
