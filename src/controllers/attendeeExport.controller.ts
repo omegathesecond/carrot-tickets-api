@@ -13,7 +13,7 @@ export class AttendeeExportController {
       if (!HEX24.test(eventId)) { ApiResponseUtil.badRequest(res, 'Invalid event ID'); return; }
       if (!await loadOwnedEvent(req, res, eventId)) return;
       const [sales, tickets] = await Promise.all([
-        TicketSale.find({ eventId, isAllocation: { $ne: true } }).lean(),
+        TicketSale.find({ eventId }).lean(),
         Ticket.find({ eventId, saleId: { $exists: true } }).lean(),
       ]);
       res.set('Cache-Control', 'no-store').type('text/csv').attachment(`attendees-${eventId}.csv`).send(attendeeCsv(sales, tickets));

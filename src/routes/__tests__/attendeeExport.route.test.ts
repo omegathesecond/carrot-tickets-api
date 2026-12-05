@@ -5,6 +5,8 @@ import { seedVendorSessionToken, signAdminSessionToken } from '@/__tests__/helpe
 import { connectTestDb, clearTestDb, disconnectTestDb } from '@/__tests__/helpers/mongo';
 import { Event } from '@models/event.model';
 import { EventStatus } from '@interfaces/event.interface';
+import { TicketSale } from '@models/ticketSale.model';
+import { Ticket } from '@models/ticket.model';
 
 const owner = '64c000000000000000000a01';
 const other = '64c000000000000000000b02';
@@ -24,4 +26,14 @@ it('requires the dedicated grant and enforces event ownership, while allowing ad
   expect(allowed.headers['cache-control']).toBe('no-store');
   expect(allowed.text).toContain('Attendee name');
   expect((await request(app).get(url).set('Authorization', `Bearer ${await signAdminSessionToken()}`)).status).toBe(200);
+});
+
+it('exports issued tickets sold from a reseller allocation tier', async () => {
+  const date = new Date(Date.now() + 86400000);
+  const event = await Event.create({ vendorId: new mongoose.Types.ObjectId(owner), name: 'Fest', venue: 'V', eventDate: date, startTime: date, endTime: date, status: EventStatus.PUBLISHED, ticketTypes: [] });
+  const sale = await TicketSale.create({ eventId: event._id, vendorId: owner, quantity: 1, soldBy: owner, soldByType: 'Vendor', paymentMethod: 'cash', paymentStatus: 'completed', totalAmount: 100, isAllocation: true });
+  await Ticket.create({ eventId: event._id, vendorId: owner, saleId: sale._id, ticketType: 'Reseller', price: 100, customerName: 'Allocation Attendee', customerEmail: 'attendee@example.test' });
+  const response = await request(app).get(`/api/tickets/events/${event._id}/attendees.csv`).set('Authorization', `Bearer ${await signAdminSessionToken()}`);
+  expect(response.status).toBe(200);
+  expect(response.text).toContain('Allocation Attendee,attendee@example.test,,Reseller,1,');
 });
