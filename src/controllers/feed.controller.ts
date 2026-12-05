@@ -24,9 +24,11 @@ export class FeedController {
     // derived server-side.
     const promoteHot = req.query['promoteHot'] === 'true';
     if (req.query['surface'] !== undefined && req.query['surface'] !== 'home') return ApiResponseUtil.validationError(res, 'Invalid feed surface');
+    const previousTop = typeof req.query['previousTop'] === 'string' ? req.query['previousTop'].split(',') : [];
+    if (previousTop.length > 5 || previousTop.some(id => !/^[a-f\d]{24}$/i.test(id))) return ApiResponseUtil.validationError(res, 'Invalid previous top posts');
     const actor = await resolveActorFromRequest(req).catch(() => null);
     try {
-      const { items, nextCursor } = await getFeed({ tab, cursor, actor: actor ?? undefined, category, promoteHot, surface: req.query['surface'] === 'home' ? 'home' : undefined });
+      const { items, nextCursor } = await getFeed({ tab, cursor, actor: actor ?? undefined, category, promoteHot, previousTop, surface: req.query['surface'] === 'home' ? 'home' : undefined });
       if (actor) {
         // Platform-staff moderator? Same rule as requireSuperAdminOrPermission
         // (MODERATE_SOCIAL) — computed once from the token, identical for every
