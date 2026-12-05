@@ -61,6 +61,20 @@ describe('POST /api/social/presence', () => {
     expect(res.body.data.users).toEqual([expect.objectContaining({ id: online.id, username: 'onlineperson' })]);
   });
 
+  it('lists today’s real buyers with navigable handles and excludes self and blocks', async () => {
+    const me = await seedBuyer(PHONE);
+    await seedBuyerFollows('buyer', me.id);
+    const fresh = await seedBuyer('+26878000051', { name: 'New Person', avatarUrl: 'https://example.com/a.jpg' });
+    const blocked = await seedBuyer('+26878000052');
+    const blocker = await seedBuyer('+26878000053');
+    const old = await seedBuyer('+26878000054');
+    await Buyer.collection.updateOne({ _id: old._id }, { $set: { createdAt: new Date('2020-01-01') } });
+    await Block.create([{ blockerId: me._id, blockedId: blocked._id }, { blockerId: blocker._id, blockedId: me._id }]);
+    const res = await request(app).get('/api/social/stories/new-users').set('Authorization', `Bearer ${await signBuyerSessionToken(PHONE)}`).expect(200);
+    expect(res.body.data.users).toContainEqual(expect.objectContaining({ id: fresh.id, name: 'New Person', avatarUrl: 'https://example.com/a.jpg', username: expect.any(String) }));
+    expect(res.body.data.users.map((user: { id: string }) => user.id)).not.toEqual(expect.arrayContaining([me.id, blocked.id, blocker.id, old.id]));
+  });
+
   it('rejects more than 50 buyerIds', async () => {
     await seedBuyer(PHONE);
     const ids = Array.from({ length: 51 }, (_, i) => i.toString(16).padStart(24, '0'));
