@@ -107,6 +107,8 @@ router.get('/events/:eventId/cash-collections', requireSuperAdminOrPermission(Ti
 /**
  * Admin-only settings routes (super admin only)
  */
+router.get('/admin/feed-moderators/candidates', requireSuperAdmin, FeedModeratorController.searchCandidates);
+router.patch('/admin/feed-moderators/candidates/:id', requireSuperAdmin, FeedModeratorController.setCandidate);
 router.get('/admin/feed-moderators', requireSuperAdmin, FeedModeratorController.list);
 router.patch('/admin/feed-moderators/:id', requireSuperAdmin, FeedModeratorController.set);
 router.get('/settings/payment-methods', requireSuperAdmin, SettingsController.getPaymentMethods);
