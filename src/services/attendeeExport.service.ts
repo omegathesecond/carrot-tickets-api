@@ -1,3 +1,4 @@
+import Joi from 'joi';
 import type { ITicket, ITicketSale } from '@interfaces/ticket.interface';
 import { ExportService } from '@services/export.service';
 
@@ -16,11 +17,17 @@ function attendeeName(registration: Registration): unknown {
 
 /** Report captured answers under their original labels. No historical answer
  * is guessed to be an attendee's own phone/email or mapped to another ticket. */
+const capturedEmail = Joi.string().email({ tlds: { allow: false } });
+
 function contactAnswers(registration: Registration): string {
   if (!registration) return '';
   return registration.form.fields
-    .filter(field => field.type === 'phone' &&
-      registration.answers[field.id] !== undefined && registration.answers[field.id] !== null && registration.answers[field.id] !== '')
+    .filter(field => {
+      const answer = registration.answers[field.id];
+      if (answer === undefined || answer === null || answer === '') return false;
+      return field.type === 'phone' || (['text', 'textarea'].includes(field.type) &&
+        typeof answer === 'string' && !capturedEmail.validate(answer.trim()).error);
+    })
     .map(field => `${field.label}: ${String(registration.answers[field.id])}`).join('\n');
 }
 
