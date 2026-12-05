@@ -8,10 +8,11 @@ import { ApiResponseUtil } from '@utils/apiResponse.util';
 export class FeedModeratorController {
   static async list(_req: Request, res: Response): Promise<any> {
     const rows = await TicketsUserAccess.find({ isActive: true }).populate('userId', 'fullName email phoneNumber isActive').sort({ _id: 1 }).lean();
-    return ApiResponseUtil.success(res, rows.filter((row: any) => row.userId?.isActive).map((row: any) => ({
-      id: String(row._id), name: row.userId.fullName, email: row.userId.email, phone: row.userId.phoneNumber,
+    const buyers = await Buyer.find({ sourceVendorId: { $exists: false }, canHideFeedPosts: true }).select('name username email phone').sort({ name: 1, _id: 1 }).lean();
+    return ApiResponseUtil.success(res, [...rows.filter((row: any) => row.userId?.isActive).map((row: any) => ({
+      kind: 'staff', id: String(row._id), name: row.userId.fullName, email: row.userId.email, phone: row.userId.phoneNumber,
       enabled: row.permissions.includes(TicketsPermission.HIDE_FEED_POSTS),
-    })));
+    })), ...buyers.map(buyer => ({ kind: 'buyer', id: String(buyer._id), name: buyer.name, username: buyer.username, email: buyer.email, phone: buyer.phone, enabled: true }))]);
   }
   static async searchCandidates(req: Request, res: Response): Promise<any> {
     if (typeof req.query['q'] !== 'string') return ApiResponseUtil.badRequest(res, 'A search query is required');
