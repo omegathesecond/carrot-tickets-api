@@ -124,3 +124,33 @@ describe('feed moderation assignment', () => {
     await request(app).patch(endpoint).set('Authorization', await superAdmin()).send({ enabled: 'true' }).expect(400);
   });
 });
+
+describe('registered user feed moderator candidates', () => {
+  beforeAll(connectTestDb);
+  afterEach(clearTestDb);
+  afterAll(disconnectTestDb);
+  it('searches registered buyers and grants and revokes only feed hiding', async () => {
+    const { Buyer } = await import('@models/buyer.model');
+    const { signBuyerSessionToken } = await import('@/__tests__/helpers/auth');
+    const buyer = await Buyer.create({ name: 'Search Person', username: 'find_person', phone: '+26870000001', password: 'secret123' });
+    const token = `Bearer ${await signBuyerSessionToken('+26870000001')}`;
+    const admin = await superAdmin();
+    const base = '/api/tickets/admin/feed-moderators/candidates';
+    await request(app).get(`${base}?q=find_person`).set('Authorization', token).expect(403);
+    for (const q of ['Search', 'find_person', '70000001']) {
+      const result = await request(app).get(base).query({ q }).set('Authorization', admin).expect(200);
+      expect(result.body.data.map((x: any) => x.id)).toContain(buyer.id);
+    }
+    const none = await request(app).get(base).query({ q: '.*' }).set('Authorization', admin).expect(200);
+    expect(none.body.data).toHaveLength(0);
+    await request(app).get(base).query({ q: 'x' }).set('Authorization', admin).expect(400);
+    await request(app).patch(`${base}/${buyer.id}`).set('Authorization', token).send({ enabled: true }).expect(403);
+    const post = await seedReadyUpdate();
+    await request(app).post(`/api/tickets/updates/${post.id}/feed-visibility`).set('Authorization', token).send({ home: true, discover: false }).expect(403);
+    await request(app).patch(`${base}/${buyer.id}`).set('Authorization', admin).send({ enabled: true }).expect(200);
+    await request(app).post(`/api/tickets/updates/${post.id}/feed-visibility`).set('Authorization', token).send({ home: true, discover: false }).expect(200);
+    await request(app).get('/api/tickets/admin/users').set('Authorization', token).expect(403);
+    await request(app).patch(`${base}/${buyer.id}`).set('Authorization', admin).send({ enabled: false }).expect(200);
+    await request(app).post(`/api/tickets/updates/${post.id}/feed-visibility`).set('Authorization', token).send({ home: false, discover: true }).expect(403);
+  });
+});
