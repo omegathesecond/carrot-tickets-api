@@ -35,5 +35,6 @@ it('exports issued tickets sold from a reseller allocation tier', async () => {
   await Ticket.create({ eventId: event._id, vendorId: owner, saleId: sale._id, ticketType: 'Reseller', price: 100, customerName: 'Allocation Attendee', customerEmail: 'attendee@example.test' });
   const response = await request(app).get(`/api/tickets/events/${event._id}/attendees.csv`).set('Authorization', `Bearer ${await signAdminSessionToken()}`);
   expect(response.status).toBe(200);
-  expect(response.text).toContain('Allocation Attendee,attendee@example.test,,Reseller,1,');
+  expect(response.text).toContain('Designated attendee phone,Order contact phone,Ticket contact phone');
+  expect(response.text).toContain('Allocation Attendee,,attendee@example.test,,,,Reseller,1,');
 });
