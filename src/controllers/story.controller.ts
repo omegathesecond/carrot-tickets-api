@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
 import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
 import { failWithHttpError, HEX24 } from '@utils/controllerHelpers.util';
-import { createStory, deleteStory, finalizeStory, listForViewer, listOnlineForViewer, listLikers, listViewers, markSeen, toggleLike } from '@services/story.service';
+import { createStory, deleteStory, finalizeStory, listForViewer, listOnlineForViewer, listNewForViewer, listLikers, listViewers, markSeen, toggleLike } from '@services/story.service';
 import { deleteIfIGoStory } from '@services/ifIGo.service';
 import { Buyer } from '@models/buyer.model';
 import { assertNotSuspended } from '@utils/socialSuspension.util';
@@ -132,6 +132,26 @@ export class StoryController {
     const actor = StoryController.vendorActor(req);
     if (!actor) return ApiResponseUtil.unauthorized(res, 'Vendor sign-in required');
     return StoryController.onlineFor(actor, res);
+  }
+
+  static async newUsers(req: Request, res: Response): Promise<any> {
+    const buyer = await resolveBuyerFromRequest(req);
+    if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in first');
+    return StoryController.newUsersFor({ type: 'buyer', id: String(buyer._id) }, res);
+  }
+
+  static async newUsersAsVendor(req: Request, res: Response): Promise<any> {
+    const actor = StoryController.vendorActor(req);
+    if (!actor) return ApiResponseUtil.unauthorized(res, 'Vendor sign-in required');
+    return StoryController.newUsersFor(actor, res);
+  }
+
+  private static async newUsersFor(actor: SocialActor, res: Response): Promise<any> {
+    try {
+      return ApiResponseUtil.success(res, { users: await listNewForViewer(actor) });
+    } catch (error: any) {
+      return failWithHttpError(res, error, 'Failed to load new users');
+    }
   }
 
   private static async onlineFor(actor: SocialActor, res: Response): Promise<any> {
