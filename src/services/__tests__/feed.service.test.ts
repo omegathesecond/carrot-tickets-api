@@ -56,6 +56,21 @@ describe('feed.service getFeed', () => {
     expect(next.items.some(i => i.id === String(previous._id))).toBe(true);
   });
 
+  it('ranks a wide Home post pool and returns complete selected posts', async () => {
+    const now = new Date();
+    const padding = 'x'.repeat(256 * 1024);
+    await Update.collection.insertMany(Array.from({ length: 140 }, (_, i) => ({
+      authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'image',
+      caption: `wide-${i}`, status: 'active', createdAt: now, updatedAt: now,
+      media: [{ rawKey: 'k', status: 'ready', image: { url: 'u', width: 1, height: 1 } }],
+      unusedMetadata: padding,
+    })));
+    const result = await getFeed({ tab: 'for-you', surface: 'home', limit: 5 });
+    const posts = result.items.filter(i => i.type === 'update');
+    expect(posts).toHaveLength(5);
+    expect(posts.every(i => String(i['caption']).startsWith('wide-'))).toBe(true);
+  });
+
   it('excludes non-ready updates from the feed', async () => {
     await Update.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', caption: 'processing', media: [{ rawKey: 'k', status: 'processing' }] });
     const { items } = await getFeed({ tab: 'for-you', limit: 8 });
