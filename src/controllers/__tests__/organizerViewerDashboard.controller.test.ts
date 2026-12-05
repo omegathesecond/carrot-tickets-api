@@ -1,0 +1,101 @@
+import { OrganizerViewerDashboardController as Controller } from '../organizerViewerDashboard.controller';
+import { OrganizerViewerGrant } from '@models/organizerViewerGrant.model';
+import { OrganizerViewerGrantAudit } from '@models/organizerViewerGrantAudit.model';
+import { Event } from '@models/event.model';
+import { TicketSale } from '@models/ticketSale.model';
+import { Ticket } from '@models/ticket.model';
+import { MarketApplication, MarketOpportunity } from '@/marketplace/models';
+import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
+jest.mock('@utils/buyerRequest.util', () => ({ resolveBuyerFromRequest: jest.fn() }));
+const buyerId = 'aaaaaaaaaaaaaaaaaaaaaaaa';
+const grantId = 'bbbbbbbbbbbbbbbbbbbbbbbb';
+const ownerId = 'cccccccccccccccccccccccc';
+const eventId = 'dddddddddddddddddddddddd';
+const request = (section = 'events') => ({ method: 'GET', query: {}, params: { grantId, section } } as any);
+const response = () => ({ req: { originalUrl: '/' }, setHeader: jest.fn(), status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis() } as any);
+const chain = (rows: unknown[]) => { const q: any = {}; for (const key of ['select', 'sort', 'skip', 'limit']) q[key] = jest.fn(() => q); q.lean = jest.fn(async () => rows); return q; };
+const grant = () => ({ _id: grantId, ownerId, status: 'accepted', allEvents: false, eventIds: [eventId], sections: ['events', 'dashboard', 'applications', 'attendance', 'reports', 'ticket_sales', 'financial'] });
+
+describe('shared dashboard live grant and data scope', () => {
+  beforeEach(() => {
+    jest.restoreAllMocks(); (resolveBuyerFromRequest as jest.Mock).mockResolvedValue({ _id: buyerId });
+    jest.spyOn(OrganizerViewerGrant, 'findOne').mockResolvedValue(grant() as any);
+    jest.spyOn(Event, 'find').mockReturnValue(chain([{ _id: eventId, name: 'Granted event' }]));
+    jest.spyOn(OrganizerViewerGrantAudit, 'create').mockResolvedValue({} as any);
+  });
+  it('resolves the accepted grant for this buyer and checks current event ownership', async () => {
+    const res = response(); await Controller.section(request(), res, jest.fn());
+    expect(OrganizerViewerGrant.findOne).toHaveBeenCalledWith({ _id: grantId, buyerId, status: 'accepted' });
+    expect(Event.find).toHaveBeenCalledWith({ vendorId: ownerId, _id: { $in: [eventId] } });
+    expect(OrganizerViewerGrantAudit.create).toHaveBeenCalledWith(expect.objectContaining({ grantId, ownerId, actorId: buyerId, action: 'view', section: 'events' }));
+  });
+  it('rejects a wrong recipient, unaccepted or revoked grant without reading data', async () => {
+    jest.spyOn(OrganizerViewerGrant, 'findOne').mockResolvedValue(null);
+    const res = response(); await Controller.section(request(), res, jest.fn());
+    expect(res.status).toHaveBeenCalledWith(404); expect(Event.find).not.toHaveBeenCalled();
+  });
+  it('rechecks revocation on the next request with the same identity', async () => {
+    jest.spyOn(OrganizerViewerGrant, 'findOne').mockResolvedValueOnce(grant() as any).mockResolvedValueOnce(null);
+    await Controller.section(request(), response(), jest.fn());
+    const res = response(); await Controller.section(request(), res, jest.fn());
+    expect(res.status).toHaveBeenCalledWith(404); expect(Event.find).toHaveBeenCalledTimes(1);
+  });
+  it('rejects a section that was not granted before any data query', async () => {
+    jest.spyOn(OrganizerViewerGrant, 'findOne').mockResolvedValue({ ...grant(), sections: ['events'] } as any);
+    const res = response(); await Controller.section(request('financial'), res, jest.fn());
+    expect(res.status).toHaveBeenCalledWith(403); expect(Event.find).not.toHaveBeenCalled();
+  });
+  it.each(['ticket_sales', 'financial'])('scopes %s records to owner AND currently owned selected events', async section => {
+    const q = chain([]); const find = jest.spyOn(TicketSale, 'find').mockReturnValue(q);
+    jest.spyOn(TicketSale, 'countDocuments').mockResolvedValue(0 as never);
+    await Controller.section(request(section), response(), jest.fn());
+    expect(find).toHaveBeenCalledWith({ vendorId: ownerId, eventId: { $in: [eventId] } });
+    expect(q.select.mock.calls[0][0]).not.toMatch(/pdf|walletTransaction|Reference|registrations/);
+  });
+  it('does not read data for an event transferred to another owner', async () => {
+    jest.spyOn(Event, 'find').mockReturnValue(chain([]));
+    const find = jest.spyOn(TicketSale, 'find').mockReturnValue(chain([]));
+    jest.spyOn(TicketSale, 'countDocuments').mockResolvedValue(0 as never);
+    await Controller.section(request('financial'), response(), jest.fn());
+    expect(find).toHaveBeenCalledWith({ vendorId: ownerId, eventId: { $in: [] } });
+  });
+  it('scopes attendance and excludes ticket documents and registration attachments', async () => {
+    const q = chain([]); const find = jest.spyOn(Ticket, 'find').mockReturnValue(q);
+    jest.spyOn(Ticket, 'countDocuments').mockResolvedValue(0 as never);
+    await Controller.section(request('attendance'), response(), jest.fn());
+    expect(find).toHaveBeenCalledWith({ vendorId: ownerId, eventId: { $in: [eventId] } });
+    expect(q.select.mock.calls[0][0]).not.toMatch(/pdf|registration/);
+  });
+  it('scopes applications through owner-owned opportunities and omits proof/certificates', async () => {
+    const opportunityId = 'eeeeeeeeeeeeeeeeeeeeeeee';
+    const opportunities = jest.spyOn(MarketOpportunity, 'find').mockReturnValue(chain([{ _id: opportunityId }]));
+    const q = chain([]); const applications = jest.spyOn(MarketApplication, 'find').mockReturnValue(q);
+    jest.spyOn(MarketApplication, 'countDocuments').mockResolvedValue(0 as never);
+    await Controller.section(request('applications'), response(), jest.fn());
+    expect(opportunities).toHaveBeenCalledWith({ organiserId: ownerId, eventId: { $in: [eventId] } });
+    expect(applications).toHaveBeenCalledWith({ organiserId: ownerId, opportunityId: { $in: [opportunityId] } });
+    expect(q.select.mock.calls[0][0]).not.toMatch(/(?:^|\s)(?:paymentProof|certificates|terms|file)(?:[.\s]|$)/);
+  });
+  it('keeps report currencies and payment statuses separate with an owner/event match', async () => {
+    const aggregate = jest.spyOn(TicketSale, 'aggregate').mockResolvedValue([]);
+    await Controller.section(request('reports'), response(), jest.fn());
+    expect(aggregate).toHaveBeenCalledWith(expect.arrayContaining([
+      { $match: { vendorId: ownerId, eventId: { $in: [eventId] } } },
+      expect.objectContaining({ $group: expect.objectContaining({ _id: { eventId: '$eventId', currency: '$currency', paymentStatus: '$paymentStatus' } }) }),
+    ]));
+  });
+  it('propagates audit failures without returning successful data', async () => {
+    const error = new Error('audit failed'); jest.spyOn(OrganizerViewerGrantAudit, 'create').mockRejectedValue(error as never);
+    const next = jest.fn(); const res = response(); await Controller.section(request(), res, next);
+    expect(next).toHaveBeenCalledWith(error); expect(res.json).not.toHaveBeenCalled();
+  });
+  it.each(['downloads', 'settings', 'users', 'withdrawals'])('has no read capability for %s', async section => {
+    const res = response(); await Controller.section(request(section), res, jest.fn());
+    expect(res.status).toHaveBeenCalledWith(400); expect(Event.find).not.toHaveBeenCalled();
+  });
+  it.each(['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'])('rejects %s at the entire viewer namespace', method => {
+    const res = response(); const next = jest.fn(); Controller.readOnly({ method } as any, res, next);
+    expect(res.status).toHaveBeenCalledWith(403); expect(next).not.toHaveBeenCalled();
+    expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'private, no-store');
+  });
+});

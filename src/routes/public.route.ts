@@ -1,3 +1,5 @@
+import { OrganizerViewerDashboardController } from '@controllers/organizerViewerDashboard.controller';
+import { OrganizerViewerRecipientController } from '@controllers/organizerViewerRecipient.controller';
 import { RegistrationController } from '@controllers/registration.controller';
 import { ProfileVisitController } from '@controllers/profileVisit.controller';
 import { PreparationController } from '@controllers/preparation.controller';
@@ -25,6 +27,11 @@ import { WeekendRecapController } from '@controllers/weekendRecap.controller';
 import { ShareEarnController } from '@controllers/shareEarn.controller';
 
 const router = Router();
+router.get('/dashboard-invitations', authenticateBuyer, OrganizerViewerRecipientController.invitations);
+router.post('/dashboard-invitations/:grantId/accept', authenticateBuyer, OrganizerViewerRecipientController.accept);
+router.get('/shared-dashboards', authenticateBuyer, OrganizerViewerRecipientController.dashboards);
+router.use('/shared-dashboards/:grantId', authenticateBuyer, OrganizerViewerDashboardController.readOnly);
+router.get('/shared-dashboards/:grantId/sections/:section', OrganizerViewerDashboardController.section);
 router.get('/tickets/:ticketId/registration', authenticateBuyer, RegistrationController.buyer('get'));
 router.post('/tickets/:ticketId/registration', authenticateBuyer, RegistrationController.buyer('submit'));
 

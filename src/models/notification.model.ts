@@ -1,6 +1,7 @@
 import { Schema, model, Document, Types } from 'mongoose';
 
 export type NotificationType =
+  | 'dashboard_viewer_invite'
   | 'guarantee_status'
   | 'payout_status'
   | 'market_application'
@@ -86,6 +87,7 @@ const notificationSchema = new Schema<INotification>(
     type: {
       type: String,
       enum: [
+        'dashboard_viewer_invite',
         'guarantee_status',
         'payout_status',
         'market_application',

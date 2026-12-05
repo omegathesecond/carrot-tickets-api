@@ -1,3 +1,4 @@
+import { OrganizerViewerGrantController } from '@controllers/organizerViewerGrant.controller';
 import { AttendeeExportController } from '@controllers/attendeeExport.controller';
 import { FeedModeratorController } from '@controllers/feedModerator.controller';
 import { RegistrationController } from '@controllers/registration.controller';
@@ -85,6 +86,10 @@ router.post('/auth/handoff/exchange', TicketsController.socialHandoffExchange);
  * - Service key (x-service-key header) for proxied app requests from main Keshless API
  */
 router.use(dualAuth);
+router.get('/organizers/:ownerId/viewer-events', requireSuperAdminOrPermission(TicketsPermission.MANAGE_ACCESS), OrganizerViewerGrantController.events);
+router.get('/organizers/:ownerId/viewers', requireSuperAdminOrPermission(TicketsPermission.MANAGE_ACCESS), OrganizerViewerGrantController.list);
+router.post('/organizers/:ownerId/viewers', requireSuperAdminOrPermission(TicketsPermission.MANAGE_ACCESS), OrganizerViewerGrantController.invite);
+router.delete('/organizers/:ownerId/viewers/:grantId', requireSuperAdminOrPermission(TicketsPermission.MANAGE_ACCESS), OrganizerViewerGrantController.revoke);
 router.get('/events/:eventId/registration-form', requireTicketsPermission(TicketsPermission.EDIT_EVENT), RegistrationController.organizer('get'));
 router.put('/events/:eventId/registration-form', requireTicketsPermission(TicketsPermission.EDIT_EVENT), RegistrationController.organizer('save'));
 router.get('/events/:eventId/registrations', requireTicketsPermission(TicketsPermission.EDIT_EVENT), RegistrationController.organizer('records'));

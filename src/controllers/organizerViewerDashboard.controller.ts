@@ -1,0 +1,86 @@
+import { NextFunction, Request, Response } from 'express';
+import mongoose from 'mongoose';
+import { Event } from '@models/event.model';
+import { Ticket } from '@models/ticket.model';
+import { TicketSale } from '@models/ticketSale.model';
+import { MarketApplication, MarketOpportunity } from '@/marketplace/models';
+import { OrganizerViewerGrant } from '@models/organizerViewerGrant.model';
+import { OrganizerViewerGrantAudit } from '@models/organizerViewerGrantAudit.model';
+import { VIEWER_SECTIONS } from '@services/organizerViewerScope';
+import { viewerCanRead } from '@services/organizerViewerPolicy';
+import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
+import { ApiResponseUtil } from '@utils/apiResponse.util';
+
+/** Buyer credentials are never converted to vendor/staff credentials. Every
+ * read resolves the current grant and current event ownership in the database. */
+export class OrganizerViewerDashboardController {
+  static readOnly(req: Request, res: Response, next: NextFunction): void {
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (req.method !== 'GET') { ApiResponseUtil.forbidden(res, 'Shared dashboards are read-only'); return; }
+    next();
+  }
+
+  static async section(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const buyer = await resolveBuyerFromRequest(req);
+      if (!buyer) { ApiResponseUtil.unauthorized(res, 'Buyer account not found'); return; }
+      const section = req.params.section;
+      if (typeof req.params.grantId !== 'string' || !mongoose.isValidObjectId(req.params.grantId) || typeof section !== 'string' || !VIEWER_SECTIONS.includes(section as typeof VIEWER_SECTIONS[number])) {
+        ApiResponseUtil.badRequest(res, 'Invalid shared dashboard section'); return;
+      }
+      const page = req.query.page === undefined ? 1 : Number(req.query.page);
+      if (!Number.isSafeInteger(page) || page < 1 || page > 100000) { ApiResponseUtil.badRequest(res, 'Invalid page'); return; }
+      const grant = await OrganizerViewerGrant.findOne({ _id: req.params.grantId, buyerId: buyer._id, status: 'accepted' });
+      if (!grant) { ApiResponseUtil.notFound(res, 'Shared dashboard not found or access revoked'); return; }
+      if (!grant.sections.includes(section)) { ApiResponseUtil.forbidden(res, 'Section access denied'); return; }
+      const filter: Record<string, unknown> = { vendorId: grant.ownerId };
+      if (!grant.allEvents) filter._id = { $in: grant.eventIds };
+      // Resolve from Event, never trust a stored ID after ownership changes.
+      const events = await Event.find(filter).select('_id name venue eventDate status currency capacity totalTicketsSold').lean();
+      const scope = { status: grant.status, allEvents: grant.allEvents, eventIds: grant.eventIds.map(String), sections: grant.sections };
+      const visible = events.filter(event => viewerCanRead(scope, req.method, section, String(event._id)));
+      const eventIds = visible.map(event => event._id);
+      const dataFilter = { vendorId: grant.ownerId, eventId: { $in: eventIds } };
+      const limit = 50;
+      const skip = (page - 1) * limit;
+      let rows: unknown[];
+      let total: number;
+      if (section === 'events' || section === 'dashboard') {
+        rows = visible.slice(skip, skip + limit);
+        total = visible.length;
+      } else if (section === 'applications') {
+        const opportunityFilter: Record<string, unknown> = { organiserId: grant.ownerId };
+        opportunityFilter.eventId = { $in: grant.allEvents ? [...eventIds, null] : eventIds };
+        const opportunities = await MarketOpportunity.find(opportunityFilter).select('_id').lean();
+        const applicationFilter = { organiserId: grant.ownerId, opportunityId: { $in: opportunities.map(item => item._id) } };
+        rows = await MarketApplication.find(applicationFilter)
+          .select('_id opportunityId stallType status paymentStatus profile.businessName profile.contactName profile.email profile.phone createdAt')
+          .sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean();
+        total = await MarketApplication.countDocuments(applicationFilter);
+      } else if (section === 'attendance') {
+        rows = await Ticket.find(dataFilter)
+          .select('_id ticketId eventId ticketType customerName customerEmail customerPhone status checkedInAt')
+          .sort({ _id: -1 }).skip(skip).limit(limit).lean();
+        total = await Ticket.countDocuments(dataFilter);
+      } else if (section === 'reports') {
+        // Keep currencies and payment statuses separate. These are recorded
+        // gross sale amounts, not an invented available/withdrawable balance.
+        const report = await TicketSale.aggregate([
+          { $match: dataFilter },
+          { $group: { _id: { eventId: '$eventId', currency: '$currency', paymentStatus: '$paymentStatus' }, orders: { $sum: 1 }, quantity: { $sum: '$quantity' }, grossAmount: { $sum: '$totalAmount' } } },
+          { $sort: { '_id.eventId': 1, '_id.currency': 1, '_id.paymentStatus': 1 } },
+        ]);
+        rows = report.slice(skip, skip + limit);
+        total = report.length;
+      } else {
+        const projection = section === 'financial'
+          ? '_id saleId eventId quantity totalAmount currency paymentStatus paymentMethod soldAt refundedQuantity refundedAmount organizerProceeds fundsCustody'
+          : '_id saleId eventId customerName customerEmail customerPhone quantity totalAmount currency paymentStatus paymentMethod soldAt';
+        rows = await TicketSale.find(dataFilter).select(projection).sort({ soldAt: -1, _id: -1 }).skip(skip).limit(limit).lean();
+        total = await TicketSale.countDocuments(dataFilter);
+      }
+      await OrganizerViewerGrantAudit.create({ grantId: grant._id, ownerId: grant.ownerId, actorId: String(buyer._id), actorType: 'buyer', action: 'view', section, occurredAt: new Date() });
+      ApiResponseUtil.success(res, { section, rows, total, page, limit, events: visible.map(event => ({ _id: event._id, name: event.name })) });
+    } catch (error) { next(error); }
+  }
+}

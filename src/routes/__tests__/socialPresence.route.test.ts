@@ -75,6 +75,22 @@ describe('POST /api/social/presence', () => {
     expect(res.body.data.users.map((user: { id: string }) => user.id)).not.toEqual(expect.arrayContaining([me.id, blocked.id, blocker.id, old.id]));
   });
 
+  it('shows all yesterday’s visible buyers when today has none, then prefers today', async () => {
+    const me = await seedBuyer(PHONE);
+    await seedBuyerFollows('buyer', me.id);
+    await Buyer.collection.updateMany({ _id: { $ne: me._id } }, { $set: { createdAt: new Date('2020-01-01') } });
+    const yesterday = await seedBuyer('+26878000055', { username: 'yesterday' });
+    const start = new Date();
+    start.setUTCHours(0, 0, 0, 0);
+    await Buyer.collection.updateOne({ _id: yesterday._id }, { $set: { createdAt: new Date(start.getTime() - 1) } });
+    const token = await signBuyerSessionToken(PHONE);
+    const fallback = await request(app).get('/api/social/stories/new-users').set('Authorization', `Bearer ${token}`).expect(200);
+    expect(fallback.body.data.users.map((user: { id: string }) => user.id)).toEqual([yesterday.id]);
+    const today = await seedBuyer('+26878000056', { username: 'today' });
+    const current = await request(app).get('/api/social/stories/new-users').set('Authorization', `Bearer ${token}`).expect(200);
+    expect(current.body.data.users.map((user: { id: string }) => user.id)).toEqual([today.id]);
+  });
+
   it('rejects more than 50 buyerIds', async () => {
     await seedBuyer(PHONE);
     const ids = Array.from({ length: 51 }, (_, i) => i.toString(16).padStart(24, '0'));
