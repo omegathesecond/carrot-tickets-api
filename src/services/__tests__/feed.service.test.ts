@@ -42,6 +42,45 @@ describe('feed.service getFeed', () => {
     expect(updateSlide?.['viewCount']).toBe(0);
   });
 
+  it('balances Home authors and defers the previous top without losing it', async () => {
+    const author = new mongoose.Types.ObjectId();
+    const media = [{ rawKey: 'k', status: 'ready', image: { url: 'u', width: 1, height: 1 } }];
+    for (let i = 0; i < 12; i++) await Update.create({ authorType: 'buyer', authorId: author, kind: 'image', caption: 'frequent', media });
+    const other = await seedReadyUpdate('other');
+    const previous = await seedReadyUpdate('previous');
+    const first = await getFeed({ tab: 'for-you', surface: 'home', limit: 3, previousTop: [String(previous._id)] });
+    const posts = first.items.filter(i => i.type === 'update');
+    expect(posts.some(i => i.id === String(other._id))).toBe(true);
+    expect(posts.some(i => i.id === String(previous._id))).toBe(false);
+    const next = await getFeed({ tab: 'for-you', surface: 'home', limit: 30, cursor: first.nextCursor!, previousTop: [String(previous._id)] });
+    expect(next.items.some(i => i.id === String(previous._id))).toBe(true);
+  });
+
+  it('ranks a wide Home post pool and returns complete selected posts', async () => {
+    const now = new Date();
+    const padding = 'x'.repeat(256 * 1024);
+    const ids = Array.from({ length: 140 }, () => new mongoose.Types.ObjectId());
+    await Update.collection.insertMany(ids.map((_id, i) => ({
+      _id, authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'image',
+      caption: `wide-${i}`, status: 'active', createdAt: now, updatedAt: now,
+      media: [{ rawKey: 'k', status: 'ready', image: { url: 'u', width: 1, height: 1 } }],
+      unusedMetadata: padding,
+    })));
+    const result = await getFeed({ tab: 'for-you', surface: 'home', limit: 5 });
+    const posts = result.items.filter(i => i.type === 'update');
+    expect(result.items.length).toBeGreaterThanOrEqual(4);
+    expect(result.items.length).toBeLessThanOrEqual(5);
+    expect(posts.length).toBeGreaterThanOrEqual(4);
+    for (const post of posts) {
+      const index = ids.findIndex(id => String(id) === post.id);
+      expect(index).toBeGreaterThanOrEqual(0);
+      expect(post['caption']).toBe(`wide-${index}`);
+      expect(post['media']).toEqual(expect.arrayContaining([expect.objectContaining({
+        rawKey: 'k', status: 'ready', image: expect.objectContaining({ url: 'u', width: 1, height: 1 }),
+      })]));
+    }
+  });
+
   it('excludes non-ready updates from the feed', async () => {
     await Update.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', caption: 'processing', media: [{ rawKey: 'k', status: 'processing' }] });
     const { items } = await getFeed({ tab: 'for-you', limit: 8 });
