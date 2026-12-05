@@ -42,6 +42,20 @@ describe('feed.service getFeed', () => {
     expect(updateSlide?.['viewCount']).toBe(0);
   });
 
+  it('balances Home authors and defers the previous top without losing it', async () => {
+    const author = new mongoose.Types.ObjectId();
+    const media = [{ rawKey: 'k', status: 'ready', image: { url: 'u', width: 1, height: 1 } }];
+    for (let i = 0; i < 12; i++) await Update.create({ authorType: 'buyer', authorId: author, kind: 'image', caption: 'frequent', media });
+    const other = await seedReadyUpdate('other');
+    const previous = await seedReadyUpdate('previous');
+    const first = await getFeed({ tab: 'for-you', surface: 'home', limit: 3, previousTop: [String(previous._id)] });
+    const posts = first.items.filter(i => i.type === 'update');
+    expect(posts.some(i => i.id === String(other._id))).toBe(true);
+    expect(posts.some(i => i.id === String(previous._id))).toBe(false);
+    const next = await getFeed({ tab: 'for-you', surface: 'home', limit: 30, cursor: first.nextCursor!, previousTop: [String(previous._id)] });
+    expect(next.items.some(i => i.id === String(previous._id))).toBe(true);
+  });
+
   it('excludes non-ready updates from the feed', async () => {
     await Update.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', caption: 'processing', media: [{ rawKey: 'k', status: 'processing' }] });
     const { items } = await getFeed({ tab: 'for-you', limit: 8 });

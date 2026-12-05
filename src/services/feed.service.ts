@@ -48,6 +48,7 @@ interface FeedOpts {
    *  without ever pinning it to a fixed position. */
   promoteHot?: boolean;
   surface?: 'home';
+  previousTop?: string[];
 }
 /** `e` is the $skip-based event cursor. `s` ("seen") covers update ids already
  *  served THIS random walk — every tab with update slides ('for-you' and
@@ -254,12 +255,12 @@ export async function getFeed(opts: FeedOpts): Promise<{ items: FeedSlide[]; nex
   if (opts.surface !== 'home') updateQuery['activitySource.id'] = { $exists: false };
   else if (opts.actor) {
     const blocked = [...await BlockService.listBlockedIds(opts.actor.id), ...await BlockService.listBlockerIds(opts.actor.id)].map(id => new Types.ObjectId(id));
-    if (blocked.length) updateQuery.$or = [
-      { 'activitySource.id': { $exists: false } },
-      { authorId: { $nin: blocked }, 'activitySource.subjectId': { $nin: blocked } },
-    ];
+    if (blocked.length) {
+      updateQuery.authorId = { $nin: blocked };
+      updateQuery['activitySource.subjectId'] = { $nin: blocked };
+    }
   }
-  if (opts.tab === 'following') updateQuery.authorId = { $in: [...followedAuthorIds, ...followedOrgIds] };
+  if (opts.tab === 'following') updateQuery.authorId = { ...updateQuery.authorId, $in: [...followedAuthorIds, ...followedOrgIds] };
   // Each feed excludes its own moderation stamp; profiles stay untouched.
   if (opts.surface === 'home') updateQuery.hiddenFromHomeAt = null;
   else updateQuery.hiddenFromDiscoverAt = null;
@@ -269,16 +270,8 @@ export async function getFeed(opts: FeedOpts): Promise<{ items: FeedSlide[]; nex
   if (opts.tab === 'events') {
     updates = [];
   } else {
-    // Both 'for-you' and 'following' randomize across the ENTIRE matching
-    // pool, not just a recency slice — a plain createdAt sort could only ever
-    // rotate the newest posts into view. `$sample` draws uniformly from every
-    // post the query matches, so a months-old post from someone you follow
-    // lands in the mix exactly as often as yesterday's, and a fresh
-    // mount/reload (no cursor) always re-samples the whole pool from scratch
-    // — a different selection AND ordering every refresh. `s` excludes ids
-    // this random walk already served so paging in never repeats one, and
-    // (since it's keyed per getFeed call, not per tab) covers a session that
-    // hands off from 'following' to 'for-you' too.
+    // Exclude posts already served during this pagination walk. Home ranks
+    // the eligible pool by author and recency; Discover keeps random sampling.
     const seenIds = (cur.s ?? []).map((id) => new Types.ObjectId(id));
     if (seenIds.length) updateQuery._id = { $nin: seenIds };
     const sourceVisibility = { status: 'active', 'media.status': 'ready',
@@ -318,7 +311,17 @@ export async function getFeed(opts: FeedOpts): Promise<{ items: FeedSlide[]; nex
           { $unset: '_visibleActivitySource' },
         ],
       } }] : []),
-      { $sample: { size: limit } },
+      ...(opts.surface === 'home' ? [
+        // Rank within each author first, then take one from each author before
+        // taking their second. Recent posts get a modest weight; older posts
+        // remain eligible. Previous top posts are deferred, not discarded.
+        { $set: { _feedScore: { $add: [ { $rand: {} }, { $cond: [{ $gte: ['$createdAt', new Date(Date.now() - 7 * 86400000)] }, 0.5, 0] } ] },
+          _previousTop: { $cond: [{ $in: ['$_id', (opts.previousTop ?? []).map(id => new Types.ObjectId(id))] }, 1, 0] } } },
+        { $setWindowFields: { partitionBy: { type: '$authorType', id: '$authorId' }, sortBy: { _feedScore: -1 as const }, output: { _authorRank: { $documentNumber: {} } } } },
+        { $sort: { _previousTop: 1 as const, _authorRank: 1 as const, _feedScore: -1 as const } },
+        { $limit: limit },
+        { $unset: ['_feedScore', '_previousTop', '_authorRank'] },
+      ] : [{ $sample: { size: limit } }]),
     ]);
   }
 
