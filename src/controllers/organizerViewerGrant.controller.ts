@@ -23,11 +23,22 @@ function scopedFilter(allowed: string[] | null): Record<string, unknown> {
   return allowed === null ? {} : { allEvents: false, eventIds: { $not: { $elemMatch: { $nin: allowed.map(id => new mongoose.Types.ObjectId(id)) } } } };
 }
 export class OrganizerViewerGrantController {
+  static async events(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const ctx = await context(req, res); if (!ctx) return;
+      const filter: Record<string, unknown> = { vendorId: ctx.ownerId };
+      if (ctx.allowed !== null) filter._id = { $in: ctx.allowed };
+      const events = await Event.find(filter).select('_id name').sort({ name: 1, _id: 1 }).lean();
+      ApiResponseUtil.success(res, events);
+    } catch (error) { next(error); }
+  }
   static async list(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const ctx = await context(req, res); if (!ctx) return;
       const grants = await OrganizerViewerGrant.find({ ownerId: ctx.ownerId, ...scopedFilter(ctx.allowed) }).sort({ createdAt: -1 });
-      ApiResponseUtil.success(res, grants);
+      const buyers = await Buyer.find({ _id: { $in: grants.map(grant => grant.buyerId) } }).select('_id name username').lean();
+      const names = new Map(buyers.map(buyer => [String(buyer._id), { name: buyer.name, username: buyer.username }]));
+      ApiResponseUtil.success(res, grants.map(grant => ({ ...grant.toObject(), buyer: names.get(String(grant.buyerId)) ?? null })));
     } catch (error) { next(error); }
   }
   static async invite(req: Request, res: Response, next: NextFunction): Promise<void> {
