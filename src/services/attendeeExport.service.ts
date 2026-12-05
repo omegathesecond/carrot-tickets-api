@@ -1,46 +1,76 @@
 import type { ITicket, ITicketSale } from '@interfaces/ticket.interface';
-
 import { ExportService } from '@services/export.service';
 
-function attendeePhone(registration: ITicket['registration'] | null): unknown {
+type Registration = ITicket['registration'] | null;
+
+function attendeePhone(registration: Registration): unknown {
   const id = registration?.form.attendeePhoneFieldId;
   return id && registration?.form.fields.some(field => field.id === id && field.type === 'phone')
     ? registration.answers[id] : undefined;
 }
 
+function attendeeName(registration: Registration): unknown {
+  const id = registration?.form.attendeeNameFieldId;
+  return id ? registration?.answers[id] : undefined;
+}
+
+/** Report captured answers under their original labels. No historical answer
+ * is guessed to be an attendee's own phone/email or mapped to another ticket. */
+function contactAnswers(registration: Registration): string {
+  if (!registration) return '';
+  return registration.form.fields
+    .filter(field => field.type === 'phone' &&
+      registration.answers[field.id] !== undefined && registration.answers[field.id] !== null && registration.answers[field.id] !== '')
+    .map(field => `${field.label}: ${String(registration.answers[field.id])}`).join('\n');
+}
+
 export function attendeeCsv(sales: readonly Partial<ITicketSale>[], tickets: readonly Partial<ITicket>[]): string {
-  const rows: unknown[][] = [['Attendee name', 'Email address', 'Phone number', 'Ticket type', 'Quantity', 'Order number', 'Purchase date', 'Payment status', 'Check-in status']];
+  const rows: unknown[][] = [[
+    'Attendee name (as recorded)', 'Order contact name', 'Ticket/order contact email',
+    'Designated attendee phone', 'Order contact phone', 'Ticket contact phone',
+    'Ticket type', 'Quantity', 'Order number', 'Purchase date', 'Payment status', 'Check-in status',
+    'Registration contact answers', 'Order registration contact answers',
+  ]];
   const bySale = new Map<string, Partial<ITicket>[]>();
   for (const ticket of tickets) {
     const key = String(ticket.saleId);
-    bySale.set(key, [...(bySale.get(key) || []), ticket]);
+    const group = bySale.get(key);
+    if (group) group.push(ticket); else bySale.set(key, [ticket]);
   }
   for (const sale of sales) {
     const issued = bySale.get(String(sale._id)) || [];
-    const common = [sale.saleId, sale.soldAt ? new Date(sale.soldAt).toISOString() : '', sale.paymentStatus];
+    const orderAnswers = (sale.registrations || []).flatMap((registration, index) => {
+      const answers = contactAnswers(registration);
+      return answers ? answers.split('\n').map(answer => `Registration ${index + 1}: ${answer}`) : [];
+    }).join('\n');
+    const append = (registration: Registration, ticket: Partial<ITicket> | null, ticketType: unknown, quantity: unknown, checkIn: string) => {
+      rows.push([
+        attendeeName(registration) ?? ticket?.customerName,
+        sale.customerName,
+        ticket ? ticket.customerEmail : sale.customerEmail,
+        attendeePhone(registration), sale.customerPhone, ticket?.customerPhone,
+        ticketType, quantity, sale.saleId, sale.soldAt ? new Date(sale.soldAt).toISOString() : '',
+        sale.paymentStatus, checkIn, contactAnswers(registration), orderAnswers,
+      ]);
+    };
     if (issued.length) {
-      for (const ticket of issued) {
-        const registration = ticket.registration;
-        const phone = attendeePhone(registration);
-        rows.push([ticket.customerName, ticket.customerEmail, phone || ticket.customerPhone, ticket.ticketType, 1, ...common, ticket.checkedInAt ? 'Checked in' : 'Not checked in']);
+      for (const ticket of issued) append(ticket.registration, ticket, ticket.ticketType, 1, ticket.checkedInAt ? 'Checked in' : 'Not checked in');
+    } else if (sale.registrations?.some(Boolean) && sale.lines?.length) {
+      let index = 0;
+      for (const line of sale.lines) for (let i = 0; i < line.quantity; i++) {
+        append(sale.registrations[index++], null, line.ticketTypeName, 1, 'Not issued');
       }
+    } else if (sale.lines?.length) {
+      for (const line of sale.lines) append(undefined, null, line.ticketTypeName, line.quantity, 'Not issued');
     } else {
-      if (sale.registrations?.some(Boolean) && sale.lines?.length) {
-        let index = 0;
-        for (const line of sale.lines) for (let i = 0; i < line.quantity; i++) {
-          const registration = sale.registrations[index++];
-          const nameId = registration?.form.attendeeNameFieldId;
-          rows.push([nameId ? registration?.answers[nameId] || sale.customerName : sale.customerName,
-            sale.customerEmail, attendeePhone(registration) || sale.customerPhone,
-            line.ticketTypeName, 1, ...common, 'Not issued']);
-        }
-      } else {
-        for (const line of sale.lines || []) rows.push([sale.customerName, sale.customerEmail, sale.customerPhone, line.ticketTypeName, line.quantity, ...common, 'Not issued']);
-        if (!sale.lines?.length) rows.push([sale.customerName, sale.customerEmail, sale.customerPhone, '', sale.quantity, ...common, 'Not issued']);
-      }
+      append(undefined, null, '', sale.quantity, 'Not issued');
     }
   }
-  // Prefix dangerous spreadsheet inputs even when preceded by whitespace.
-  const safe = rows.map(row => row.map(value => typeof value === 'string' && /^[\s\u0000-\u001f]*[=+\-@]/.test(value) ? `'${value}` : value));
+  // Spreadsheet formula prefixes may follow ASCII controls or whitespace.
+  const safe = rows.map(row => row.map(value => {
+    if (typeof value !== 'string') return value;
+    const prefix = Array.from(value).find(char => char.charCodeAt(0) > 31 && !/\s/.test(char));
+    return prefix && '=+-@'.includes(prefix) ? `'${value}` : value;
+  }));
   return '\uFEFF' + ExportService.arrayToCSV(safe);
 }
