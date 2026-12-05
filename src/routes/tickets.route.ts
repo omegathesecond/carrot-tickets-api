@@ -1,3 +1,4 @@
+import { AttendeeExportController } from '@controllers/attendeeExport.controller';
 import { FeedModeratorController } from '@controllers/feedModerator.controller';
 import { RegistrationController } from '@controllers/registration.controller';
 import { PreparationController } from '@controllers/preparation.controller';
@@ -630,6 +631,7 @@ router.get(
 /**
  * Export Routes
  */
+router.get('/events/:eventId/attendees.csv', requireSuperAdminOrPermission(TicketsPermission.EXPORT_ATTENDEES), AttendeeExportController.event);
 router.get('/events/:eventId/sales-statement', requireSuperAdminOrPermission(TicketsPermission.EXPORT_REPORTS), SalesStatementController.event);
 router.get('/merchants/:id/sales-statement', requireSuperAdminOrPermission(TicketsPermission.EXPORT_REPORTS), SalesStatementController.merchant);
 

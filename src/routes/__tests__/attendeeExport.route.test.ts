@@ -1,0 +1,27 @@
+import request from 'supertest';
+import mongoose from 'mongoose';
+import app from '@/app';
+import { seedVendorSessionToken, signAdminSessionToken } from '@/__tests__/helpers/auth';
+import { connectTestDb, clearTestDb, disconnectTestDb } from '@/__tests__/helpers/mongo';
+import { Event } from '@models/event.model';
+import { EventStatus } from '@interfaces/event.interface';
+
+const owner = '64c000000000000000000a01';
+const other = '64c000000000000000000b02';
+beforeAll(connectTestDb);
+afterEach(clearTestDb);
+afterAll(disconnectTestDb);
+
+it('requires the dedicated grant and enforces event ownership, while allowing admins', async () => {
+  const date = new Date(Date.now() + 86400000);
+  const event = await Event.create({ vendorId: new mongoose.Types.ObjectId(owner), name: 'Fest', venue: 'V', eventDate: date, startTime: date, endTime: date, status: EventStatus.PUBLISHED, ticketTypes: [] });
+  const url = `/api/tickets/events/${event._id}/attendees.csv`;
+  const token = async (id: string, permissions: string[]) => `Bearer ${await seedVendorSessionToken(id, { permissions })}`;
+  expect((await request(app).get(url).set('Authorization', await token(owner, ['tickets:view_sales']))).status).toBe(403);
+  expect((await request(app).get(url).set('Authorization', await token(other, ['tickets:export_attendees']))).status).toBe(403);
+  const allowed = await request(app).get(url).set('Authorization', await token(owner, ['tickets:export_attendees']));
+  expect(allowed.status).toBe(200);
+  expect(allowed.headers['cache-control']).toBe('no-store');
+  expect(allowed.text).toContain('Attendee name');
+  expect((await request(app).get(url).set('Authorization', `Bearer ${await signAdminSessionToken()}`)).status).toBe(200);
+});
