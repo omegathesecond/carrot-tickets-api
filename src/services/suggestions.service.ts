@@ -119,7 +119,7 @@ export class SuggestionsService {
     const filter = await categoryFilter(actor, category, true);
     // Reject known generated/default image sources before shuffling and pagination.
     const imageField = type === 'buyer' ? 'avatarUrl' : 'logoUrl';
-    filter[imageField] = { ...filter[imageField], $not: /(?:^\s*$|ui-avatars\.com|(?:^|\.)dicebear\.com|(?:^|[\/_-])(?:default|placeholder|avatar-placeholder)(?:[\/_.?-]|$))/i };
+    filter[imageField] = { ...filter[imageField], $not: /(?:^\s*$|ui-avatars\.com|dicebear\.com|(?:^|[/_-])(?:default|placeholder|avatar-placeholder)(?:[/_.?-]|$))/i };
     const ids = type === 'buyer'
       ? await Buyer.find(filter).select('_id').sort({ _id: 1 }).lean()
       : await Vendor.find(filter).select('_id').sort({ _id: 1 }).lean();

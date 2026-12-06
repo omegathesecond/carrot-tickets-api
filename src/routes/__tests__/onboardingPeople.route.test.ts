@@ -39,6 +39,7 @@ describe('onboarding people pagination', () => {
     const user = await Buyer.create({ phone: '+26878000001', password: 'secret1', username: 'other', avatarUrl: 'photo' });
     await Buyer.create({ phone: '+26878000002', password: 'secret1', username: 'no_photo' });
     await Buyer.create({ phone: '+26878000003', password: 'secret1', username: 'generated', avatarUrl: 'https://ui-avatars.com/api/?name=Test' });
+    await Buyer.create({ phone: '+26878000004', password: 'secret1', username: 'dicebear', avatarUrl: 'https://dicebear.com/api/avatar.svg' });
     const makeVendor = (slug: string, extra = {}) => Vendor.create({ businessName: slug, slug, password: 'secret1',
       isActive: true, verificationStatus: 'verified', operatorType: 'events', logoUrl: 'logo', ...extra });
     await makeVendor('no-logo', { logoUrl: null });
