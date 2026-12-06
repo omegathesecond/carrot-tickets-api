@@ -31,6 +31,11 @@ export async function enforceOnboarding(req: Request, res: Response, next: NextF
   const ticketingRead = /^\/api\/public\/(events(?:\/[^/]+(?:\/(menu|reviews|share-earn))?)?|calendar|activity)$/.test(path)
     || /^\/api\/(?:tickets\/)?social\/me\/following\/events$/.test(path);
   if (ticketingRead) return next();
+  // Event community views and their channels are scoped to an event. The
+  // community handlers still enforce their own authentication and membership.
+  const eventCommunityRead = /^\/api\/community\/[a-f0-9]{24}(?:\/(?:members|questions))?$/.test(path)
+    || /^\/api\/community\/channels\/[a-f0-9]{24}\/(?:messages|pins)$/.test(path);
+  if (eventCommunityRead) return next();
   // Ticket preparation is a recovery flow, not a platform browse surface.
   if (/^\/api\/public\/events\/[^/]+\/(preparation|companions)(\/|$)/.test(path)) return next();
   await authenticateTickets(req, res, async (authError?: unknown) => {
