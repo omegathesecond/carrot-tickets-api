@@ -36,9 +36,14 @@ describe('onboarding people pagination', () => {
   });
   it('filters all four categories, excludes self/follows, and combines progress', async () => {
     const me = await Buyer.create({ phone: '+26878422613', password: 'secret1', username: 'viewer', avatarUrl: 'photo' });
-    const user = await Buyer.create({ phone: '+26878000001', password: 'secret1', username: 'other' });
+    const user = await Buyer.create({ phone: '+26878000001', password: 'secret1', username: 'other', avatarUrl: 'photo' });
+    await Buyer.create({ phone: '+26878000002', password: 'secret1', username: 'no_photo' });
+    await Buyer.create({ phone: '+26878000003', password: 'secret1', username: 'generated', avatarUrl: 'https://ui-avatars.com/api/?name=Test' });
     const makeVendor = (slug: string, extra = {}) => Vendor.create({ businessName: slug, slug, password: 'secret1',
-      isActive: true, verificationStatus: 'verified', operatorType: 'events', ...extra });
+      isActive: true, verificationStatus: 'verified', operatorType: 'events', logoUrl: 'logo', ...extra });
+    await makeVendor('no-logo', { logoUrl: null });
+    await makeVendor('placeholder-provider', { operatorType: 'services', serviceCategories: ['furniture_decor'], logoUrl: 'https://example.com/placeholder.png' });
+    await makeVendor('placeholder-venue', { businessType: 'venue', logoUrl: 'https://example.com/default.png' });
     const organizer = await makeVendor('organizer');
     const provider = await makeVendor('provider', { operatorType: 'services', serviceCategories: ['furniture_decor'] });
     const venue = await makeVendor('venue', { businessType: 'venue' });
@@ -55,8 +60,6 @@ describe('onboarding people pagination', () => {
     const page = async (category: string) => (await request(app).get(`/api/social/onboarding/people?category=${category}&seed=123`)
       .set('Authorization', `Bearer ${token}`).expect(200)).body.data.people;
     expect((await page('users')).map((p: any) => p.id)).toEqual([String(user._id)]);
-    expect((await page('users'))[0].avatarUrl).toBeNull();
-    expect((await page('organizers')).find((p: any) => p.id === String(pendingOrganizer._id)).avatarUrl).toBeNull();
     expect(new Set((await page('organizers')).map((p: any) => p.id))).toEqual(new Set([String(organizer._id), String(pendingOrganizer._id)]));
     expect(new Set((await page('providers')).map((p: any) => p.id))).toEqual(new Set([String(provider._id), String(pendingProvider._id)]));
     expect(new Set((await page('venues')).map((p: any) => p.id))).toEqual(new Set([String(venue._id), String(activatedVenue._id), String(pendingVenue._id)]));
