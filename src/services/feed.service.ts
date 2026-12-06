@@ -341,10 +341,14 @@ export async function getFeed(opts: FeedOpts): Promise<{ items: FeedSlide[]; nex
   const vendorIds = [
     ...events.map((e) => e.vendorId),
     ...updates.filter((u) => u.authorType === 'vendor').map((u) => u.authorId),
+    ...updates.filter((u) => u.activitySource?.type === 'follow' && u.activitySource.targetType === 'vendor').map((u) => u.activitySource!.targetId),
   ];
   const vendors = await Vendor.find({ _id: { $in: vendorIds } }).select('businessName slug logoUrl').lean();
   const vendorMap = new Map(vendors.map((v) => [String(v._id), v]));
-  const buyerIds = updates.filter((u) => u.authorType === 'buyer').map((u) => u.authorId);
+  const buyerIds = [
+    ...updates.filter((u) => u.authorType === 'buyer').map((u) => u.authorId),
+    ...updates.filter((u) => u.activitySource?.type === 'follow' && u.activitySource.targetType === 'buyer').map((u) => u.activitySource!.targetId),
+  ];
   const buyers = await Buyer.find({ _id: { $in: buyerIds } }).select('username name avatarUrl').lean();
   const buyerMap = new Map(buyers.map((b) => [String(b._id), b]));
 
@@ -360,7 +364,16 @@ export async function getFeed(opts: FeedOpts): Promise<{ items: FeedSlide[]; nex
   const updateSlides: FeedSlide[] = updates.map((u) => ({
     experiencePhotos: photosByOwner.get(String(u.authorId)) || [],
     type: 'update', id: String(u._id), sortAt: u.createdAt.toISOString(),
-    kind: u.kind, activityType: u.activitySource?.type ?? null, category: u.category ?? 'general', caption: u.caption, location: u.location ?? null,
+    kind: u.kind, activityType: u.activitySource?.type ?? null,
+    followTarget: u.activitySource?.type === 'follow' ? (() => {
+      const id = String(u.activitySource.targetId);
+      if (u.activitySource.targetType === 'buyer') {
+        const target = buyerMap.get(id);
+        return target ? { name: target.name ?? target.username ?? 'User', imageUrl: target.avatarUrl ?? null, href: `/u/${target.username ?? id}` } : null;
+      }
+      const target = vendorMap.get(id);
+      return target ? { name: target.businessName, imageUrl: target.logoUrl ?? null, href: `/o/${id}` } : null;
+    })() : null, category: u.category ?? 'general', caption: u.caption, location: u.location ?? null,
     editedAt: u.editedAt ? new Date(u.editedAt).toISOString() : null, media: u.media,
     likeCount: u.likeCount, saveCount: u.saveCount, shareCount: u.shareCount, viewCount: u.viewCount ?? 0,
     // `?? 0`: posts created before the counter existed have no stored field,
