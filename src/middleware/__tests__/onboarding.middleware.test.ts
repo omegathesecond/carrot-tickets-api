@@ -36,6 +36,13 @@ describe.each(['buyer', 'vendor'] as const)('%s server onboarding', (type) => {
     expect(res.body.reached).toBe(true);
     expect(status).not.toHaveBeenCalled();
   });
+  it.each(['/api/community/111111111111111111111111', '/api/community/111111111111111111111111/members', '/api/community/111111111111111111111111/questions', '/api/community/channels/222222222222222222222222/messages', '/api/community/channels/222222222222222222222222/pins'])('allows event community read %s', async (path) => {
+    expect((await request(app).get(path).set('Authorization', 'Bearer valid')).status).toBe(200);
+    expect(status).not.toHaveBeenCalled();
+  });
+  it.each(['/api/community/questions/mine', '/api/community/questions/111111111111111111111111', '/api/community/111111111111111111111111/other'])('keeps other community reads gated %s', async (path) => {
+    expect((await request(app).get(path).set('Authorization', 'Bearer valid')).body.error).toBe('FOLLOWING_REQUIRED');
+  });
   it('does not exempt event social votes from the follow requirement', async () => {
     expect((await request(app).get('/api/public/events/event-id/vote').set('Authorization', 'Bearer valid')).status).toBe(403);
   });

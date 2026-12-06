@@ -28,6 +28,21 @@ describe('community routes', () => {
   afterEach(clearTestDb);
   afterAll(disconnectTestDb);
 
+  it('lets a user with no follows read event community while other browsing stays gated', async () => {
+    const { eventId } = await seedCommunityEvent();
+    await Buyer.create({ phone: PHONE, password: 'secret1', avatarUrl: 'https://cdn.carrottickets.com/test/avatar.jpg', name: 'Test Buyer' });
+    const auth = `Bearer ${await signBuyerSessionToken(PHONE)}`;
+    const view = await request(app).get(`/api/community/${eventId}`).set('Authorization', auth).expect(200);
+    await request(app).get(`/api/community/${eventId}/members`).set('Authorization', auth).expect(200);
+    await request(app).get(`/api/community/${eventId}/questions`).set('Authorization', auth).expect(200);
+    await request(app).post(`/api/community/${eventId}/join`).set('Authorization', auth).expect(200);
+    const channel = view.body.data.channels.find((c: any) => c.slug === 'general');
+    await request(app).get(`/api/community/channels/${channel.id}/messages`).set('Authorization', auth).expect(200);
+    await request(app).get(`/api/community/channels/${channel.id}/pins`).set('Authorization', auth).expect(200);
+    const blocked = await request(app).get('/api/public/feed').set('Authorization', auth).expect(403);
+    expect(blocked.body.error).toBe('FOLLOWING_REQUIRED');
+  });
+
   it('serves an anonymous viewer the public who’s-going view (no membership)', async () => {
     const { eventId } = await seedCommunityEvent();
     const res = await request(app).get(`/api/community/${eventId}`).expect(200);
