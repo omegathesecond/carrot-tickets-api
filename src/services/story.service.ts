@@ -424,11 +424,11 @@ export interface StoryGroupDto {
  * item, then fully-seen groups; within each bucket, most-recently-posted
  * author first.
  */
-export async function listForViewer(actor: SocialActor): Promise<StoryGroupDto[]> {
-  const [iBlocked, blockedMe] = await Promise.all([
+export async function listForViewer(actor: SocialActor | null): Promise<StoryGroupDto[]> {
+  const [iBlocked, blockedMe] = actor ? await Promise.all([
     BlockService.listBlockedIds(actor.id),
     BlockService.listBlockerIds(actor.id),
-  ]);
+  ]) : [[], []];
   const excludedAuthorIds = [...new Set([...iBlocked, ...blockedMe])];
 
   // NOT filtered to 'media.status':'ready' here — a viewer's OWN
@@ -448,8 +448,8 @@ export async function listForViewer(actor: SocialActor): Promise<StoryGroupDto[]
   const [vendors, buyers, seenRows, likedRows] = await Promise.all([
     vendorIds.length ? Vendor.find({ _id: { $in: vendorIds } }).select('businessName logoUrl') : [],
     buyerIds.length ? Buyer.find({ _id: { $in: buyerIds } }).select('name username avatarUrl') : [],
-    StorySeen.find({ actorType: actor.type, buyerId: actor.id, storyId: { $in: stories.map((s) => s._id) } }).select('storyId'),
-    StoryLike.find({ actorType: actor.type, buyerId: actor.id, storyId: { $in: stories.map((s) => s._id) } }).select('storyId'),
+    actor ? StorySeen.find({ actorType: actor.type, buyerId: actor.id, storyId: { $in: stories.map((s) => s._id) } }).select('storyId') : [],
+    actor ? StoryLike.find({ actorType: actor.type, buyerId: actor.id, storyId: { $in: stories.map((s) => s._id) } }).select('storyId') : [],
   ]);
   const vMap = new Map(vendors.map((v: any) => [String(v._id), v]));
   const bMap = new Map(buyers.map((b: any) => [String(b._id), b]));
@@ -462,7 +462,7 @@ export async function listForViewer(actor: SocialActor): Promise<StoryGroupDto[]
   // organizer brand and Follow.targetType distinguishes the two.
   const followersScopedAuthors = stories.filter((s) => s.audience === 'followers');
   const followingAuthorIds = new Set<string>();
-  if (followersScopedAuthors.length) {
+  if (actor && followersScopedAuthors.length) {
     const byTargetType = new Map<'buyer' | 'organizer', Set<string>>();
     for (const s of followersScopedAuthors) {
       const targetType = s.authorType === 'vendor' ? 'organizer' : 'buyer';

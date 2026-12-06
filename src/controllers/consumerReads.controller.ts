@@ -34,6 +34,17 @@ export class ConsumerReadsController {
     }
   }
 
+  static async suggestedAccounts(req: Request, res: Response): Promise<any> {
+    try {
+      const actor = await resolveActorFromRequest(req);
+      const category = req.query.category as OnboardingCategory;
+      if (!ONBOARDING_CATEGORIES.includes(category)) return ApiResponseUtil.error(res, 'Choose users, organizers, providers or venues', 400);
+      const options = ConsumerReadsController.parsePageLimit(req);
+      if (options.seed === undefined) return ApiResponseUtil.error(res, 'A suggestion seed is required', 400);
+      return ApiResponseUtil.success(res, await SuggestionsService.suggestedAccounts(actor, { ...options, category }));
+    } catch (error: any) { return failWithHttpError(res, error, 'Failed to load suggestions'); }
+  }
+
   /** GET /api/social/me/saved */
   static async mySaved(req: Request, res: Response): Promise<any> {
     try {

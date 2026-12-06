@@ -108,6 +108,14 @@ export class StoryController {
     }
   }
 
+  static async publicList(req: Request, res: Response): Promise<any> {
+    try {
+      return ApiResponseUtil.success(res, { stories: await listForViewer(null) });
+    } catch (error: any) {
+      return failWithHttpError(res, error, 'Failed to load stories');
+    }
+  }
+
   static async list(req: Request, res: Response): Promise<any> {
     const buyer = await resolveBuyerFromRequest(req);
     if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in first');
