@@ -3,6 +3,7 @@ import { OrganizerViewerRecipientController as Controller } from '../organizerVi
 import { OrganizerViewerGrant } from '@models/organizerViewerGrant.model';
 import { OrganizerViewerGrantAudit } from '@models/organizerViewerGrantAudit.model';
 import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
+import { NotificationService } from '@services/notification.service';
 
 jest.mock('@utils/buyerRequest.util', () => ({ resolveBuyerFromRequest: jest.fn() }));
 const buyerId = 'aaaaaaaaaaaaaaaaaaaaaaaa';
@@ -28,9 +29,11 @@ describe('viewer invitation recipient', () => {
     jest.spyOn(mongoose, 'startSession').mockResolvedValue(session as any);
     const update = jest.spyOn(OrganizerViewerGrant, 'findOneAndUpdate').mockResolvedValue({ _id: grantId, ownerId } as any);
     const audit = jest.spyOn(OrganizerViewerGrantAudit, 'create').mockResolvedValue([] as any);
+    const notification = jest.spyOn(NotificationService, 'create').mockResolvedValue(null);
     await Controller.accept(req(), res(), jest.fn());
     expect(update).toHaveBeenCalledWith({ _id: grantId, buyerId, status: 'invited' }, expect.anything(), expect.objectContaining({ session }));
     expect(audit).toHaveBeenCalledWith([expect.objectContaining({ grantId, ownerId, actorId: buyerId, action: 'accept' })], { session });
+    expect(notification).toHaveBeenCalledWith('vendor', ownerId, 'dashboard_viewer_accepted', expect.any(String), expect.any(String), expect.objectContaining({ grantId, actorId: buyerId }), session);
   });
   it('does not accept another buyer’s or a revoked invitation', async () => {
     const session = { withTransaction: jest.fn(async fn => fn()), endSession: jest.fn() };

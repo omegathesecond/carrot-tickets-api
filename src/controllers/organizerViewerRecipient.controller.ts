@@ -4,6 +4,7 @@ import { OrganizerViewerGrant } from '@models/organizerViewerGrant.model';
 import { OrganizerViewerGrantAudit } from '@models/organizerViewerGrantAudit.model';
 import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
+import { NotificationService } from '@services/notification.service';
 
 /** Recipient endpoints use the authenticated buyer identity, never an id supplied by the caller. */
 export class OrganizerViewerRecipientController {
@@ -51,6 +52,11 @@ export class OrganizerViewerRecipientController {
             grantId: grant._id, ownerId: grant.ownerId, actorId: String(buyer._id),
             actorType: 'buyer', action: status === 'accepted' ? 'accept' : 'reject', occurredAt: now,
           }], { session });
+          if (grant && status === 'accepted') await NotificationService.create(
+            'vendor', String(grant.ownerId), 'dashboard_viewer_accepted', 'Dashboard invitation accepted',
+            'Your dashboard invitation was accepted.',
+            { grantId: String(grant._id), actorId: String(buyer._id), actorType: 'buyer' }, session,
+          );
         });
         if (!grant) { ApiResponseUtil.notFound(res, 'Invitation not found'); return; }
         ApiResponseUtil.success(res, grant);
