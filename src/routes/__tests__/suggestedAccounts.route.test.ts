@@ -1,0 +1,35 @@
+import request from 'supertest';
+import app from '@/app';
+import { connectTestDb, clearTestDb, disconnectTestDb } from '../../__tests__/helpers/mongo';
+import { signBuyerSessionToken } from '../../__tests__/helpers/auth';
+import { Buyer } from '@models/buyer.model';
+import { Vendor } from '@models/vendor.model';
+import { Follow } from '@models/follow.model';
+import { BuyerPresence } from '@models/buyerPresence.model';
+
+describe('suggested accounts', () => {
+  beforeAll(connectTestDb); afterEach(clearTestDb); afterAll(disconnectTestDb);
+  it('filters pictures, separates categories, marks follows and presence, and paginates without duplicates', async () => {
+    const me = await Buyer.create({ phone: '+26878422613', password: 'secret1', username: 'viewer', avatarUrl: 'me' });
+    const person = await Buyer.create({ phone: '+26878000001', password: 'secret1', username: 'person', avatarUrl: 'photo' });
+    await Buyer.create({ phone: '+26878000002', password: 'secret1', username: 'no_photo' });
+    await Follow.create({ followerType: 'buyer', followerId: me._id, targetType: 'buyer', targetId: person._id });
+    await BuyerPresence.create({ buyerId: person._id, socketId: 'socket', instanceId: 'test', lastSeenAt: new Date() });
+    const vendor = (slug: string, extra = {}) => Vendor.create({ businessName: slug, slug, password: 'secret1', isActive: true, verificationStatus: 'verified', operatorType: 'events', logoUrl: 'logo', ...extra });
+    const organizer = await vendor('organizer');
+    const venue = await vendor('venue', { businessType: 'venue' });
+    const provider = await vendor('provider', { operatorType: 'services', serviceCategories: ['furniture_decor'] });
+    await vendor('no-logo', { logoUrl: null });
+    const token = await signBuyerSessionToken('+26878422613');
+    const get = async (category: string, page = 1) => (await request(app).get(`/api/social/suggestions/accounts?category=${category}&seed=42&limit=1&page=${page}`).set('Authorization', `Bearer ${token}`).expect(200)).body.data;
+    const people = await get('users');
+    expect(people.people).toMatchObject([{ id: String(person._id), isFollowing: true, online: true, isNew: true }]);
+    expect(people.hasMore).toBe(false);
+    expect((await get('organizers')).people[0].id).toBe(String(organizer._id));
+    expect((await get('venues')).people[0].id).toBe(String(venue._id));
+    expect((await get('providers')).people[0].id).toBe(String(provider._id));
+    await vendor('organizer-two');
+    const first = await get('organizers'); const second = await get('organizers', 2);
+    expect(first.hasMore).toBe(true); expect(first.people[0].id).not.toBe(second.people[0].id);
+  });
+});

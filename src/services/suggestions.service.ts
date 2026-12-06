@@ -11,6 +11,7 @@ import { FollowService } from '@services/follow.service';
 import { GoingService } from '@services/going.service';
 import { seededShuffle } from '@utils/seededShuffle.util';
 import type { SocialActor } from '@utils/socialActor.util';
+import { onlineBuyerIds } from '@utils/buyerOnline.util';
 import { VISIBLE_BUSINESS_FILTER } from '@utils/businessVisibility.util';
 
 export const ONBOARDING_CATEGORIES = ['users', 'organizers', 'providers', 'venues'] as const;
@@ -87,29 +88,33 @@ export function suggestedPerson(b: IBuyer, mutualCount = 0) {
     mutualCount, isFollowing: false };
 }
 
+async function categoryFilter(actor: SocialActor, category: OnboardingCategory, requirePhoto: boolean): Promise<Record<string, any>> {
+  const buyer = category === 'users';
+  const filter: Record<string, any> = buyer ? {
+    ...(actor.type === 'buyer' ? { _id: { $ne: actor.id } } : {}),
+    socialSuspendedAt: null, username: { $exists: true, $ne: null },
+    ...(requirePhoto ? GENUINE_AVATAR_FILTER : {}),
+  } : {
+    isActive: true, verificationStatus: VISIBLE_BUSINESS_FILTER.verificationStatus, isSuperAdmin: { $ne: true },
+    ...(actor.type === 'vendor' ? { _id: { $ne: actor.id } } : {}),
+    ...(requirePhoto ? { logoUrl: { $exists: true, $nin: [null, ''] } } : {}),
+  };
+  if (category === 'providers') filter.operatorType = OperatorType.SERVICES;
+  if (category === 'venues' || category === 'organizers') {
+    const venueIds = await Venue.distinct('vendorId', { status: 'active' });
+    const venueMatch = [{ businessType: 'venue' }, { _id: { $in: venueIds } }];
+    if (category === 'venues') filter.$or = venueMatch;
+    else { filter.operatorType = { $in: [OperatorType.EVENTS, OperatorType.BOTH] }; filter.$nor = venueMatch; }
+  }
+  return filter;
+}
+
 export class SuggestionsService {
   /** Shuffle IDs only; hydrate one page. No ranked-pool cap. Follow changes
    * must not shift page boundaries, so exclude follows after slicing IDs. */
   static async onboardingPeople(actor: SocialActor, { page = 1, limit = 20, seed = 0, category }: SuggestionsPageOptions & { category: OnboardingCategory }): Promise<{ people: FollowPersonRow[]; hasMore: boolean }> {
     const type = category === 'users' ? 'buyer' : 'organizer';
-    const filter: Record<string, unknown> = type === 'buyer' ? {
-      ...(actor.type === 'buyer' ? { _id: { $ne: actor.id } } : {}),
-      socialSuspendedAt: null,
-      username: { $exists: true, $ne: null },
-    } : {
-      isActive: true, verificationStatus: VISIBLE_BUSINESS_FILTER.verificationStatus, isSuperAdmin: { $ne: true },
-      ...(actor.type === 'vendor' ? { _id: { $ne: actor.id } } : {}),
-    };
-    if (category === 'providers') filter.operatorType = OperatorType.SERVICES;
-    if (category === 'venues' || category === 'organizers') {
-      const venueIds = await Venue.distinct('vendorId', { status: 'active' });
-      const venueMatch = [{ businessType: 'venue' }, { _id: { $in: venueIds } }];
-      if (category === 'venues') filter.$or = venueMatch;
-      else {
-        filter.operatorType = { $in: [OperatorType.EVENTS, OperatorType.BOTH] };
-        filter.$nor = venueMatch;
-      }
-    }
+    const filter = await categoryFilter(actor, category, false);
     const ids = type === 'buyer'
       ? await Buyer.find(filter).select('_id').sort({ _id: 1 }).lean()
       : await Vendor.find(filter).select('_id').sort({ _id: 1 }).lean();
@@ -127,6 +132,33 @@ export class SuggestionsService {
       return row ? [row] : [];
     });
     return { people, hasMore: offset + limit < ordered.length };
+  }
+
+  /** Category directory for the Suggested page. Shuffle before pagination and
+   * hydrate only the requested page so a seed yields stable, unique pages. */
+  static async suggestedAccounts(actor: SocialActor, { page = 1, limit = 20, seed = 0, category }: SuggestionsPageOptions & { category: OnboardingCategory }) {
+    const buyer = category === 'users';
+    const filter = await categoryFilter(actor, category, true);
+    const ids = buyer ? await Buyer.find(filter).select('_id').sort({ _id: 1 }).lean()
+      : await Vendor.find(filter).select('_id').sort({ _id: 1 }).lean();
+    const ordered = seededShuffle(ids.map((row) => String(row._id)), seed);
+    const offset = (page - 1) * limit;
+    const pageIds = ordered.slice(offset, offset + limit);
+    const [rows, following, online] = await Promise.all([
+      buyer ? Buyer.find({ ...filter, _id: { $in: pageIds } }).lean() : Vendor.find({ ...filter, _id: { $in: pageIds } }).lean(),
+      FollowService.followingIds(actor.id, buyer ? 'buyer' : 'organizer', actor.type),
+      buyer ? onlineBuyerIds(pageIds) : Promise.resolve([] as string[]),
+    ]);
+    const followed = new Set(following.map(String));
+    const onlineSet = new Set(online);
+    const mapped = new Map(rows.map((row: any) => {
+      const id = String(row._id);
+      return [id, { id, type: buyer ? 'buyer' : 'organizer', name: buyer ? row.name : row.businessName,
+        username: buyer ? row.username : row.slug, avatarUrl: buyer ? row.avatarUrl : row.logoUrl,
+        location: buyer ? row.city : row.address?.city, isFollowing: followed.has(id),
+        online: onlineSet.has(id), isNew: !!row.createdAt && Date.now() - new Date(row.createdAt).getTime() < 7 * 86400000 }];
+    }));
+    return { people: pageIds.flatMap((id) => mapped.has(id) ? [mapped.get(id)] : []), hasMore: offset + limit < ordered.length };
   }
 
   /** Friends-of-friends the buyer doesn't already follow, ranked by a
