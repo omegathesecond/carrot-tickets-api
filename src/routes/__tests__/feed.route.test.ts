@@ -32,7 +32,7 @@ describe('GET /api/public/feed', () => {
     expect(slide.author.avatarUrl).toBe('https://cdn.example/actor.jpg');
     await Buyer.updateOne({ _id: target._id }, { $unset: { avatarUrl: 1 } });
     const refreshed = await request(app).get('/api/public/feed?tab=for-you&surface=home').expect(200);
-    expect(refreshed.body.data.items.find((i: { id: string }) => i.id === post.id).followTarget.imageUrl).toBeNull();
+    expect(refreshed.body.data.items.some((i: { id: string }) => i.id === post.id)).toBe(false);
     const discover = await request(app).get('/api/public/feed?tab=for-you').expect(200);
     expect(discover.body.data.items.some((i: { id: string }) => i.id === post.id)).toBe(false);
     await request(app).get('/api/public/feed?tab=for-you&surface=bogus').expect(400);
