@@ -32,8 +32,8 @@ router.post('/dashboard-invitations/:grantId/accept', authenticateBuyer, Organiz
 router.get('/shared-dashboards', authenticateBuyer, OrganizerViewerRecipientController.dashboards);
 router.use('/shared-dashboards/:grantId', authenticateBuyer, OrganizerViewerDashboardController.readOnly);
 router.get('/shared-dashboards/:grantId/sections/:section', OrganizerViewerDashboardController.section);
-router.get('/tickets/:ticketId/registration', authenticateBuyer, RegistrationController.buyer('get'));
-router.post('/tickets/:ticketId/registration', authenticateBuyer, RegistrationController.buyer('submit'));
+router.get('/tickets/:ticketId/registration', authenticatePlanParticipant, RegistrationController.buyer('get'));
+router.post('/tickets/:ticketId/registration', authenticatePlanParticipant, RegistrationController.buyer('submit'));
 
 /**
  * Public Routes - No authentication required
@@ -401,9 +401,9 @@ router.post('/services/:businessId/reviews', authenticateBuyerOrOrganizer, Servi
  * @body    eventId, ticketTypeId, quantity, customerName?, keshlessCardNumber, keshlessPin?
  */
 router.get('/events/:eventId/coupons/availability', EventCouponController.availability);
-router.post('/coupons/quote', authenticateBuyer, EventCouponController.quote);
+router.post('/coupons/quote', authenticatePlanParticipant, EventCouponController.quote);
 
-router.post('/purchase', authenticateBuyer, PublicController.purchaseTickets);
+router.post('/purchase', authenticatePlanParticipant, PublicController.purchaseTickets);
 
 /**
  * @route   POST /api/public/purchase/free
@@ -413,7 +413,7 @@ router.post('/purchase', authenticateBuyer, PublicController.purchaseTickets);
  * @access  Buyer (Bearer buyer token). Identity from the token, never the body.
  * @body    eventId, ticketTypeId, quantity, customerName?
  */
-router.post('/purchase/free', authenticateBuyer, PublicController.claimFreeTicket);
+router.post('/purchase/free', authenticatePlanParticipant, PublicController.claimFreeTicket);
 
 /**
  * Buyer (ticket-holder) authentication.
@@ -452,7 +452,7 @@ router.post('/events/:eventId/preparation/:id/accept', authenticateBuyer, Prepar
 router.get('/events/:eventId/companions', authenticateBuyer, PreparationController.handle('companions'));
 router.post('/preparation/:id/interest', authenticateBuyer, PreparationController.handle('interest'));
 
-router.get('/my-tickets', authenticateBuyer, PublicController.getMyTickets);
+router.get('/my-tickets', authenticatePlanParticipant, PublicController.getMyTickets);
 
 /**
  * Ticket PDF downloads — the "Download" / "Download all" buttons behind
@@ -462,8 +462,8 @@ router.get('/my-tickets', authenticateBuyer, PublicController.getMyTickets);
  * @route   POST /api/public/tickets/pdf-bundle      { ticketIds: string[] } -> one PDF, one page per ticket
  * @access  Buyer (Bearer buyer token)
  */
-router.get('/tickets/:ticketId/pdf', authenticateBuyer, TicketPdfController.downloadTicketPdf);
-router.post('/tickets/pdf-bundle', authenticateBuyer, TicketPdfController.downloadTicketsBundle);
+router.get('/tickets/:ticketId/pdf', authenticatePlanParticipant, TicketPdfController.downloadTicketPdf);
+router.post('/tickets/pdf-bundle', authenticatePlanParticipant, TicketPdfController.downloadTicketsBundle);
 
 /**
  * Buyer profile (ticket-holder). Identity is the verified phone on the buyer
@@ -503,7 +503,7 @@ router.post('/contact', PublicController.submitContactMessage);
  * @access  Buyer (Bearer buyer token)
  * @body    eventId, ticketTypeId, quantity, customerName?, momoPhone
  */
-router.post('/purchase/momo', authenticateBuyer, PublicController.initiateMomoPurchase);
+router.post('/purchase/momo', authenticatePlanParticipant, PublicController.initiateMomoPurchase);
 
 /**
  * @route   GET /api/public/purchase/momo/:referenceId/status
@@ -511,7 +511,7 @@ router.post('/purchase/momo', authenticateBuyer, PublicController.initiateMomoPu
  *          finalization (ticket minting) when MTN reports SUCCESSFUL.
  * @access  Buyer (Bearer buyer token)
  */
-router.get('/purchase/momo/:referenceId/status', authenticateBuyer, PublicController.getMomoStatus);
+router.get('/purchase/momo/:referenceId/status', authenticatePlanParticipant, PublicController.getMomoStatus);
 
 /**
  * @route   POST /api/public/purchase/peach-card
@@ -522,7 +522,7 @@ router.get('/purchase/momo/:referenceId/status', authenticateBuyer, PublicContro
  * @access  Buyer (Bearer buyer token)
  * @body    eventId, ticketTypeId, quantity, customerName?
  */
-router.post('/purchase/peach-card', authenticateBuyer, PublicController.initiateCardPurchase);
+router.post('/purchase/peach-card', authenticatePlanParticipant, PublicController.initiateCardPurchase);
 
 /**
  * @route   GET /api/public/purchase/peach-card/:paymentId/status
@@ -530,7 +530,7 @@ router.post('/purchase/peach-card', authenticateBuyer, PublicController.initiate
  *          finalization (ticket minting) when Peach reports success.
  * @access  Buyer (Bearer buyer token)
  */
-router.get('/purchase/peach-card/:paymentId/status', authenticateBuyer, PublicController.getCardStatus);
+router.get('/purchase/peach-card/:paymentId/status', authenticatePlanParticipant, PublicController.getCardStatus);
 
 /**
  * @route   POST /api/public/purchase/deltapay
@@ -541,7 +541,7 @@ router.get('/purchase/peach-card/:paymentId/status', authenticateBuyer, PublicCo
  * @access  Buyer (Bearer buyer token)
  * @body    eventId, ticketTypeId, quantity, customerName?
  */
-router.post('/purchase/deltapay', authenticateBuyer, PublicController.initiateDeltapayPurchase);
+router.post('/purchase/deltapay', authenticatePlanParticipant, PublicController.initiateDeltapayPurchase);
 
 /**
  * @route   POST /api/public/purchase/yoco
@@ -550,7 +550,7 @@ router.post('/purchase/deltapay', authenticateBuyer, PublicController.initiateDe
  *          Yoco redirect URL for the SPA to send the buyer to.
  * @access  Buyer (authenticated)
  */
-router.post('/purchase/yoco', authenticateBuyer, PublicController.initiateYocoPurchase);
+router.post('/purchase/yoco', authenticatePlanParticipant, PublicController.initiateYocoPurchase);
 
 /**
  * @route   POST /api/public/purchase/yebopay
@@ -559,7 +559,7 @@ router.post('/purchase/yoco', authenticateBuyer, PublicController.initiateYocoPu
  *          YeboPay hosted URL for the SPA to send the buyer to.
  * @access  Buyer (authenticated)
  */
-router.post('/purchase/yebopay', authenticateBuyer, PublicController.initiateYeboPayPurchase);
+router.post('/purchase/yebopay', authenticatePlanParticipant, PublicController.initiateYeboPayPurchase);
 
 /**
  * @route   GET /api/public/purchase/yebopay/by-ref/:ref/status
@@ -567,7 +567,7 @@ router.post('/purchase/yebopay', authenticateBuyer, PublicController.initiateYeb
  *          own sales. Exact where /latest/status is a heuristic.
  * @access  Buyer (authenticated)
  */
-router.get('/purchase/yebopay/by-ref/:ref/status', authenticateBuyer, PublicController.getYeboPayStatusByRef);
+router.get('/purchase/yebopay/by-ref/:ref/status', authenticatePlanParticipant, PublicController.getYeboPayStatusByRef);
 
 /**
  * @route   GET /api/public/purchase/yebopay/latest/status
@@ -576,7 +576,7 @@ router.get('/purchase/yebopay/by-ref/:ref/status', authenticateBuyer, PublicCont
  *          asks this authenticated endpoint rather than parsing the URL.
  * @access  Buyer (authenticated)
  */
-router.get('/purchase/yebopay/latest/status', authenticateBuyer, PublicController.getLatestYeboPayStatus);
+router.get('/purchase/yebopay/latest/status', authenticatePlanParticipant, PublicController.getLatestYeboPayStatus);
 
 /**
  * @route   GET /api/public/purchase/yoco/latest/status
@@ -585,7 +585,7 @@ router.get('/purchase/yebopay/latest/status', authenticateBuyer, PublicControlle
  *          "latest" is not captured as a checkout id.
  * @access  Buyer (authenticated)
  */
-router.get('/purchase/yoco/latest/status', authenticateBuyer, PublicController.getLatestYocoStatus);
+router.get('/purchase/yoco/latest/status', authenticatePlanParticipant, PublicController.getLatestYocoStatus);
 
 /**
  * @route   GET /api/public/purchase/yoco/:checkoutId/status
@@ -594,7 +594,7 @@ router.get('/purchase/yoco/latest/status', authenticateBuyer, PublicController.g
  *          status-query endpoint; only the signed webhook can mint.
  * @access  Buyer (authenticated, must own the sale)
  */
-router.get('/purchase/yoco/:checkoutId/status', authenticateBuyer, PublicController.getYocoStatus);
+router.get('/purchase/yoco/:checkoutId/status', authenticatePlanParticipant, PublicController.getYocoStatus);
 
 /**
  * @route   GET /api/public/purchase/deltapay/latest/status
@@ -607,7 +607,7 @@ router.get('/purchase/yoco/:checkoutId/status', authenticateBuyer, PublicControl
  *          "latest" is captured as a sessionId and never reaches this handler.
  * @access  Buyer (Bearer buyer token)
  */
-router.get('/purchase/deltapay/latest/status', authenticateBuyer, PublicController.getLatestDeltapayStatus);
+router.get('/purchase/deltapay/latest/status', authenticatePlanParticipant, PublicController.getLatestDeltapayStatus);
 
 /**
  * @route   GET /api/public/purchase/deltapay/:sessionId/status
@@ -615,6 +615,6 @@ router.get('/purchase/deltapay/latest/status', authenticateBuyer, PublicControll
  *          finalization (ticket minting) when DeltaPay reports `succeeded`.
  * @access  Buyer (Bearer buyer token)
  */
-router.get('/purchase/deltapay/:sessionId/status', authenticateBuyer, PublicController.getDeltapayStatus);
+router.get('/purchase/deltapay/:sessionId/status', authenticatePlanParticipant, PublicController.getDeltapayStatus);
 
 export default router;

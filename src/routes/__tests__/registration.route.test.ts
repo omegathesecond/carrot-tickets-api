@@ -132,3 +132,19 @@ it('allows a verified box-office recipient to complete their form and invalidate
     expect(updated?.pdfStatus).toBe('pending');
     expect(updated?.pdfUrl).toBeUndefined();
 });
+it('lets an organizer purchase tickets for their own and another event under their organizer identity', async () => {
+    const f = await fixture();
+    const otherEvent = await seedEventWithTiers([{ name: 'Guest', price: 0, quantity: 10 }]);
+    for (const [eventId, ticketTypeId] of [[f.eventId, f.ticketTypeIds[0]], [otherEvent.eventId, otherEvent.ticketTypeIds[0]]]) {
+        await request(app).post('/api/public/purchase/free').set('Authorization', f.auth)
+            .send({ eventId, items: [{ ticketTypeId, quantity: 1 }] }).expect(201);
+    }
+    const profile = await Buyer.findOne({ sourceVendorId: f.vendor._id });
+    const tickets = await Ticket.find({ buyerId: profile!._id });
+    expect(tickets).toHaveLength(2);
+    const wallet = await request(app).get('/api/public/my-tickets').set('Authorization', f.auth).expect(200);
+    expect(wallet.body.data).toHaveLength(2);
+    await request(app).get('/api/public/my-tickets').set('Authorization', f.otherAuth).expect(200)
+        .expect(res => expect(res.body.data).toHaveLength(0));
+    await request(app).get(`${f.base}/registration-form`).set('Authorization', f.auth).expect(200);
+});
