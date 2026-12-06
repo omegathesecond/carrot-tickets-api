@@ -30,6 +30,7 @@ export enum TicketsPermission {
   VIEW_STATS = 'tickets:view_stats',
   VIEW_REVENUE = 'tickets:view_revenue',
   EXPORT_REPORTS = 'tickets:export_reports',
+  EXPORT_ATTENDEES = 'tickets:export_attendees',
 
   // Access Management
   MANAGE_ACCESS = 'tickets:manage_access',
@@ -181,6 +182,7 @@ export const EVENT_PERMISSIONS: TicketsPermission[] = [
   TicketsPermission.VIEW_STATS,
   TicketsPermission.VIEW_REVENUE,
   TicketsPermission.EXPORT_REPORTS,
+  TicketsPermission.EXPORT_ATTENDEES,
   TicketsPermission.MANAGE_ACCESS,
   TicketsPermission.MANAGE_STOCK,
   TicketsPermission.MANAGE_MENU,
