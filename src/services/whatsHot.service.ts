@@ -107,7 +107,7 @@ function notObviouslyExpiredFilter(now: Date) {
   return { $or: [{ activityDate: { $gte: cutoff } }, { activityDate: null, createdAt: { $gte: cutoff } }] };
 }
 
-function baseQuery(now: Date): Record<string, unknown> {
+export function baseQuery(now: Date): Record<string, unknown> {
   return { feature: 'whats-hot', status: 'active', 'media.status': 'ready', ...notObviouslyExpiredFilter(now) };
 }
 
@@ -191,16 +191,18 @@ export async function getFeedSlide(excludeIds: string[], limit: number = FEED_SL
   const eligible = candidates.filter((u) => isEligible(u, now));
   if (eligible.length === 0) return null;
 
-  eligible.sort((a: any, b: any) => {
+  eligible.sort(compareWhatsHot);
+
+  return { items: await hydrate(eligible.slice(0, limit), now) };
+}
+
+export function compareWhatsHot(a: any, b: any): number {
     const aDate = a.activityDate ? new Date(a.activityDate).getTime() : Infinity;
     const bDate = b.activityDate ? new Date(b.activityDate).getTime() : Infinity;
     if (aDate !== bDate) return aDate - bDate;
     const aScore = (a.likeCount ?? 0) + (a.commentCount ?? 0) + (a.viewCount ?? 0);
     const bScore = (b.likeCount ?? 0) + (b.commentCount ?? 0) + (b.viewCount ?? 0);
     return bScore - aScore;
-  });
-
-  return { items: await hydrate(eligible.slice(0, limit), now) };
 }
 
 export interface SeeAllOpts {
