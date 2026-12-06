@@ -301,8 +301,8 @@ export async function getFeed(opts: FeedOpts): Promise<{ items: FeedSlide[]; nex
           { $lookup: { from: Vendor.collection.name, localField: 'activitySource.targetId', foreignField: '_id', as: '_activityTargetVendor' } },
           { $match: { $or: [
             { 'activitySource.type': { $ne: 'follow' } },
-            { 'activitySource.targetType': 'buyer', '_activityTargetBuyer.0': { $exists: true } },
-            { 'activitySource.targetType': 'vendor', '_activityTargetVendor.0': { $exists: true } },
+            { 'activitySource.targetType': 'buyer', '_activityTargetBuyer.avatarUrl': { $type: 'string', $regex: /\S/ } },
+            { 'activitySource.targetType': 'vendor', '_activityTargetVendor.logoUrl': { $type: 'string', $regex: /\S/ } },
           ] } },
           { $unset: ['_activityTargetBuyer', '_activityTargetVendor'] },
           { $lookup: { from: Update.collection.name, localField: 'activitySource.targetId', foreignField: '_id',

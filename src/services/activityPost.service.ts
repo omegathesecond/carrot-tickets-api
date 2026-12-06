@@ -11,7 +11,7 @@ const actorKind = (type: SocialActor['type']) => type === 'vendor' ? 'organizer'
 
 /** Activity cards are real Updates, sharing the existing post actions and counters.
  * A source's unique identity makes repeated follow requests safe to repair/retry.
- * Missing profile photos produce text-only cards. DB failures throw.
+ * Follow cards require a target photo. DB failures throw.
  */
 async function publish(candidate: ActivityCandidate, actor: SocialActor,
   targetType: 'buyer' | 'vendor' | 'update', targetId: string, subjectId: string) {
@@ -19,6 +19,7 @@ async function publish(candidate: ActivityCandidate, actor: SocialActor,
   const [item] = await hydrate([candidate]);
   const name = item?.actor.username || item?.actor.name;
   if (!item?.target?.name || !name) return;
+  if (candidate.type === 'follow' && !item.target.imageUrl?.trim()) return;
   const source = { type: candidate.type, id: new Types.ObjectId(candidate.sourceId),
     targetType, targetId: new Types.ObjectId(targetId), subjectId: new Types.ObjectId(subjectId) };
   const caption = candidate.type === 'follow'
