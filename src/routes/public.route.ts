@@ -1,3 +1,4 @@
+import { getWhatsHotRanking } from '@controllers/whatsHotRankings.controller';
 import { StoryController } from '@controllers/story.controller';
 import { ConsumerReadsController } from '@controllers/consumerReads.controller';
 import { OrganizerViewerDashboardController } from '@controllers/organizerViewerDashboard.controller';
@@ -166,6 +167,7 @@ router.get('/questions/general/members', EventQuestionController.generalMembers)
 router.get('/suggestions/stories', optionalTicketsAuth, StoryController.publicList);
 router.get('/suggestions/accounts', optionalTicketsAuth, ConsumerReadsController.suggestedAccounts);
 router.get('/feed', optionalTicketsAuth, FeedController.get);
+router.get('/whats-hot-rankings/:kind', optionalTicketsAuth, getWhatsHotRanking);
 
 /**
  * @route   GET /api/public/updates/by/:authorType/:authorId
