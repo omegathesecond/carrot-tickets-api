@@ -31,6 +31,7 @@ import { ShareEarnController } from '@controllers/shareEarn.controller';
 const router = Router();
 router.get('/dashboard-invitations', authenticateBuyer, OrganizerViewerRecipientController.invitations);
 router.post('/dashboard-invitations/:grantId/accept', authenticateBuyer, OrganizerViewerRecipientController.accept);
+router.post('/dashboard-invitations/:grantId/reject', authenticateBuyer, OrganizerViewerRecipientController.reject);
 router.get('/shared-dashboards', authenticateBuyer, OrganizerViewerRecipientController.dashboards);
 router.use('/shared-dashboards/:grantId', authenticateBuyer, OrganizerViewerDashboardController.readOnly);
 router.get('/shared-dashboards/:grantId/sections/:section', OrganizerViewerDashboardController.section);

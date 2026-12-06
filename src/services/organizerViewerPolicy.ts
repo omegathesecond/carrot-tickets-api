@@ -1,6 +1,6 @@
 /** Explicit route rules are required; unknown routes fail closed. */
 export interface ViewerGrantScope {
-  status: 'invited' | 'accepted' | 'revoked';
+  status: 'invited' | 'accepted' | 'rejected' | 'revoked';
   allEvents: boolean;
   eventIds: readonly string[];
   sections: readonly string[];

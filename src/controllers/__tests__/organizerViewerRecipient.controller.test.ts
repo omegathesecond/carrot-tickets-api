@@ -42,4 +42,14 @@ describe('viewer invitation recipient', () => {
     expect(response.status).toHaveBeenCalledWith(404);
     expect(audit).not.toHaveBeenCalled();
   });
+  it('rejects only a pending invitation belonging to the buyer without activating access', async () => {
+    const session = { withTransaction: jest.fn(async fn => fn()), endSession: jest.fn() };
+    jest.spyOn(mongoose, 'startSession').mockResolvedValue(session as any);
+    const update = jest.spyOn(OrganizerViewerGrant, 'findOneAndUpdate').mockResolvedValue({ _id: grantId, ownerId } as any);
+    const audit = jest.spyOn(OrganizerViewerGrantAudit, 'create').mockResolvedValue([] as any);
+    await Controller.reject(req(), res(), jest.fn());
+    expect(update).toHaveBeenCalledWith({ _id: grantId, buyerId, status: 'invited' }, { $set: { status: 'rejected' } }, expect.objectContaining({ session }));
+    expect(audit).toHaveBeenCalledWith([expect.objectContaining({ action: 'reject', actorId: buyerId })], { session });
+  });
+
 });

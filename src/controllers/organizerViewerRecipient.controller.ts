@@ -26,6 +26,14 @@ export class OrganizerViewerRecipientController {
   }
 
   static async accept(req: Request, res: Response, next: NextFunction): Promise<void> {
+    return OrganizerViewerRecipientController.respond(req, res, next, 'accepted');
+  }
+
+  static async reject(req: Request, res: Response, next: NextFunction): Promise<void> {
+    return OrganizerViewerRecipientController.respond(req, res, next, 'rejected');
+  }
+
+  private static async respond(req: Request, res: Response, next: NextFunction, status: 'accepted' | 'rejected'): Promise<void> {
     try {
       const buyer = await resolveBuyerFromRequest(req);
       if (!buyer) { ApiResponseUtil.unauthorized(res, 'Buyer account not found'); return; }
@@ -37,11 +45,11 @@ export class OrganizerViewerRecipientController {
           const now = new Date();
           grant = await OrganizerViewerGrant.findOneAndUpdate(
             { _id: req.params.grantId, buyerId: buyer._id, status: 'invited' },
-            { $set: { status: 'accepted', acceptedAt: now } }, { new: true, session },
+            { $set: status === 'accepted' ? { status, acceptedAt: now } : { status } }, { new: true, session },
           );
           if (grant) await OrganizerViewerGrantAudit.create([{
             grantId: grant._id, ownerId: grant.ownerId, actorId: String(buyer._id),
-            actorType: 'buyer', action: 'accept', occurredAt: now,
+            actorType: 'buyer', action: status === 'accepted' ? 'accept' : 'reject', occurredAt: now,
           }], { session });
         });
         if (!grant) { ApiResponseUtil.notFound(res, 'Invitation not found'); return; }
