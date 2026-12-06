@@ -35,11 +35,14 @@ describe('What’s Hot rankings', () => {
     await Follow.create({ followerType: 'buyer', followerId: buyer._id, targetType: 'organizer', targetId: vendor._id });
     const organizers = await request(app).get('/api/public/whats-hot-rankings/organizers').expect(200);
     expect(organizers.body.data[0]).toMatchObject({ id: String(vendor._id), count: 1 });
-    const fields = { authorType: 'buyer', authorId: buyer._id, kind: 'image', media: [{ status: 'ready', rawKey: 'image.jpg', url: 'https://example.com/image.jpg' }], caption: 'Post' };
+    const fields = { authorType: 'buyer', authorId: buyer._id, kind: 'image', media: [{ status: 'ready', rawKey: 'image.jpg', url: 'https://example.com/image.jpg' }], caption: 'Post', feature: 'whats-hot' };
     const visible = await Update.create({ ...fields, viewCount: 3, likeCount: 2 });
     await Update.create({ ...fields, viewCount: 100, hiddenFromDiscoverAt: new Date() });
+    await Update.create({ ...fields, feature: undefined, viewCount: 9999 });
+    await Update.create({ ...fields, activityDate: new Date('2020-01-01'), viewCount: 9999 });
+    const upcoming = await Update.create({ ...fields, activityDate: new Date(Date.now() + 86400000), viewCount: 0 });
     const posts = await request(app).get('/api/public/whats-hot-rankings/posts').expect(200);
-    expect(posts.body.data.map((row: any) => row.id)).toEqual([String(visible._id)]);
+    expect(posts.body.data.map((row: any) => row.id)).toEqual([String(upcoming._id), String(visible._id)]);
   });
   it('limits results to 20 and removes accounts blocked in either direction', async () => {
     const me = await Buyer.create({ phone: '+26878422613', password: 'secret1', name: 'Viewer' });

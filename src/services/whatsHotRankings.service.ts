@@ -6,6 +6,7 @@ import { AccountActivityEvent } from '@models/accountActivityEvent.model';
 import { Update } from '@models/update.model';
 import { BlockService } from '@services/block.service';
 import { UpdateService } from '@services/update.service';
+import { baseQuery, compareWhatsHot, isEligible } from '@services/whatsHot.service';
 import { VISIBLE_BUSINESS_FILTER } from '@utils/businessVisibility.util';
 import { OperatorType } from '@interfaces/vendor.interface';
 import type { SocialActor } from '@utils/socialActor.util';
@@ -17,18 +18,18 @@ export async function whatsHotRanking(kind: Ranking, actor: SocialActor | null) 
   const buyerFilter = { socialSuspendedAt: null, _id: { $nin: blocked } };
   const vendorFilter = { isActive: true, isSuperAdmin: { $ne: true }, verificationStatus: VISIBLE_BUSINESS_FILTER.verificationStatus, _id: { $nin: blocked } };
   if (kind === 'posts') {
+    const now = new Date();
     const rows = await Update.aggregate([
-      { $match: { status: 'active', 'media.status': 'ready', hiddenFromHomeAt: null, hiddenFromDiscoverAt: null, 'activitySource.id': { $exists: false }, authorId: { $nin: blocked } } },
+      { $match: { ...baseQuery(now), hiddenFromHomeAt: null, hiddenFromDiscoverAt: null, 'activitySource.id': { $exists: false }, authorId: { $nin: blocked } } },
       { $lookup: { from: Buyer.collection.name, localField: 'authorId', foreignField: '_id', pipeline: [{ $match: buyerFilter }], as: 'buyer' } },
       { $lookup: { from: Vendor.collection.name, localField: 'authorId', foreignField: '_id', pipeline: [{ $match: vendorFilter }], as: 'vendor' } },
       { $match: { $or: [{ authorType: 'buyer', 'buyer.0': { $exists: true } }, { authorType: 'vendor', 'vendor.0': { $exists: true } }] } },
-      // Reuse What's Hot's existing engagement score for dateless posts.
-      { $project: { score: { $add: [{ $ifNull: ['$likeCount', 0] }, { $ifNull: ['$commentCount', 0] }, { $ifNull: ['$viewCount', 0] }] } } },
-      { $sort: { score: -1, _id: -1 } }, { $limit: 20 },
+      { $project: { activityDate: 1, createdAt: 1, likeCount: 1, commentCount: 1, viewCount: 1 } },
     ]).allowDiskUse(true);
-    const docs = await Update.find({ _id: { $in: rows.map(row => row._id) } });
+    const ranked = rows.filter(row => isEligible(row, now)).sort(compareWhatsHot).slice(0, 20);
+    const docs = await Update.find({ _id: { $in: ranked.map(row => row._id) } });
     const indexed = new Map(docs.map(doc => [String(doc._id), doc]));
-    return UpdateService.buildUpdateSlides(rows.map(row => indexed.get(String(row._id))).filter((doc): doc is NonNullable<typeof doc> => !!doc), actor);
+    return UpdateService.buildUpdateSlides(ranked.map(row => indexed.get(String(row._id))).filter((doc): doc is NonNullable<typeof doc> => !!doc), actor);
   }
   const organizer = kind === 'organizers';
   const model = organizer ? Vendor : Buyer;
