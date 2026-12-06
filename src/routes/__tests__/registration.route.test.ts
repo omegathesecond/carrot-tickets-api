@@ -12,6 +12,7 @@ import { TicketSale } from '@models/ticketSale.model';
 import { Event } from '@models/event.model';
 import { EmailService } from '@services/email.service';
 import { TicketService } from '@services/ticket.service';
+import { TicketPdfService } from '@services/ticketPdf.service';
 import { usutuForm, emptyForm, type Answers } from '@/registration/form';
 beforeAll(connectLedgerTestDb, 60000);
 afterAll(disconnectTestDb);
@@ -144,6 +145,9 @@ it('lets an organizer purchase tickets for their own and another event under the
     expect(tickets).toHaveLength(2);
     const wallet = await request(app).get('/api/public/my-tickets').set('Authorization', f.auth).expect(200);
     expect(wallet.body.data).toHaveLength(2);
+    jest.spyOn(TicketPdfService, 'buildTicketPdfBuffer').mockResolvedValue(Buffer.from('%PDF-test'));
+    await request(app).get(`/api/public/tickets/${tickets[0]!.ticketId}/pdf`).set('Authorization', f.auth).expect(200);
+    await request(app).get(`/api/public/tickets/${tickets[0]!.ticketId}/pdf`).set('Authorization', f.otherAuth).expect(404);
     await request(app).get('/api/public/my-tickets').set('Authorization', f.otherAuth).expect(200)
         .expect(res => expect(res.body.data).toHaveLength(0));
     await request(app).get(`${f.base}/registration-form`).set('Authorization', f.auth).expect(200);
