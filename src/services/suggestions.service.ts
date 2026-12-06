@@ -89,15 +89,15 @@ export function suggestedPerson(b: IBuyer, mutualCount = 0) {
     mutualCount, isFollowing: false };
 }
 
-async function categoryFilter(actor: SocialActor, category: OnboardingCategory, requirePhoto: boolean): Promise<Record<string, any>> {
+async function categoryFilter(actor: SocialActor | null, category: OnboardingCategory, requirePhoto: boolean): Promise<Record<string, any>> {
   const buyer = category === 'users';
   const filter: Record<string, any> = buyer ? {
-    ...(actor.type === 'buyer' ? { _id: { $ne: actor.id } } : {}),
+    ...(actor?.type === 'buyer' ? { _id: { $ne: actor.id } } : {}),
     socialSuspendedAt: null, username: { $exists: true, $ne: null },
     ...(requirePhoto ? GENUINE_AVATAR_FILTER : {}),
   } : {
     isActive: true, verificationStatus: VISIBLE_BUSINESS_FILTER.verificationStatus, isSuperAdmin: { $ne: true },
-    ...(actor.type === 'vendor' ? { _id: { $ne: actor.id } } : {}),
+    ...(actor?.type === 'vendor' ? { _id: { $ne: actor.id } } : {}),
     ...(requirePhoto ? { logoUrl: { $exists: true, $nin: [null, ''] } } : {}),
   };
   if (category === 'providers') filter.operatorType = OperatorType.SERVICES;
@@ -137,11 +137,11 @@ export class SuggestionsService {
 
   /** Category directory for the Suggested page. Shuffle before pagination and
    * hydrate only the requested page so a seed yields stable, unique pages. */
-  static async suggestedAccounts(actor: SocialActor, { page = 1, limit = 20, seed = 0, category }: SuggestionsPageOptions & { category: OnboardingCategory }) {
+  static async suggestedAccounts(actor: SocialActor | null, { page = 1, limit = 20, seed = 0, category }: SuggestionsPageOptions & { category: OnboardingCategory }) {
     const buyer = category === 'users';
     const filter = await categoryFilter(actor, category, true);
-    const [blocked, blockers] = await Promise.all([BlockService.listBlockedIds(actor.id), BlockService.listBlockerIds(actor.id)]);
-    const excluded = [...new Set([actor.id, ...blocked, ...blockers])];
+    const [blocked, blockers] = actor ? await Promise.all([BlockService.listBlockedIds(actor.id), BlockService.listBlockerIds(actor.id)]) : [[], []];
+    const excluded = actor ? [...new Set([actor.id, ...blocked, ...blockers])] : [];
     filter._id = { $nin: excluded };
     const ids = buyer ? await Buyer.find(filter).select('_id').sort({ _id: 1 }).lean()
       : await Vendor.find(filter).select('_id').sort({ _id: 1 }).lean();
@@ -150,7 +150,7 @@ export class SuggestionsService {
     const pageIds = ordered.slice(offset, offset + limit);
     const [rows, following, online] = await Promise.all([
       buyer ? Buyer.find({ ...filter, _id: { $in: pageIds, $nin: excluded } }).lean() : Vendor.find({ ...filter, _id: { $in: pageIds, $nin: excluded } }).lean(),
-      FollowService.followingIds(actor.id, buyer ? 'buyer' : 'organizer', actor.type),
+      actor ? FollowService.followingIds(actor.id, buyer ? 'buyer' : 'organizer', actor.type) : Promise.resolve([] as string[]),
       buyer ? onlineBuyerIds(pageIds) : Promise.resolve([] as string[]),
     ]);
     const followed = new Set(following.map(String));

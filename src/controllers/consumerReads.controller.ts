@@ -37,7 +37,6 @@ export class ConsumerReadsController {
   static async suggestedAccounts(req: Request, res: Response): Promise<any> {
     try {
       const actor = await resolveActorFromRequest(req);
-      if (!actor) return ApiResponseUtil.unauthorized(res, 'Please sign in first');
       const category = req.query.category as OnboardingCategory;
       if (!ONBOARDING_CATEGORIES.includes(category)) return ApiResponseUtil.error(res, 'Choose users, organizers, providers or venues', 400);
       const options = ConsumerReadsController.parsePageLimit(req);

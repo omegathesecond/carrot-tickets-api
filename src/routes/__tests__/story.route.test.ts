@@ -42,6 +42,16 @@ describe('Stories API', () => {
       ...overrides,
     });
 
+  it('only exposes ready public stories to signed-out visitors', async () => {
+    const author = await Buyer.create({ phone: AUTHOR_PHONE, password: 'secret1', username: 'author' });
+    const publicStory = await seedReadyStory(String(author._id));
+    await seedReadyStory(String(author._id), { audience: 'followers' });
+    await seedReadyStory(String(author._id), { media: { rawKey: 'k', status: 'processing' } });
+    const response = await request(app).get('/api/public/suggestions/stories').expect(200);
+    expect(response.body.data.stories).toHaveLength(1);
+    expect(response.body.data.stories[0].items.map((item: any) => item.id)).toEqual([publicStory.id]);
+  });
+
   describe('story browsing onboarding', () => {
     it.each(['', '/likers', '/viewers'])('blocks %s reads at nine follows and unlocks at ten without media', async (suffix) => {
       const owner = await Buyer.create({ phone: PHONE, password: 'secret1', avatarUrl: 'https://cdn.carrottickets.com/test/avatar.jpg', name: 'Owner' });

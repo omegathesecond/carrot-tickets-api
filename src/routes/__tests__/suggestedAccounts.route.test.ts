@@ -33,6 +33,16 @@ describe('suggested accounts', () => {
     const first = await get('organizers'); const second = await get('organizers', 2);
     expect(first.hasMore).toBe(true); expect(first.people[0].id).not.toBe(second.people[0].id);
   });
+  it('serves photo-only categories and stable pages without a session', async () => {
+    await Buyer.create({ phone: '+26878000001', password: 'secret1', username: 'pictured', avatarUrl: 'photo' });
+    await Buyer.create({ phone: '+26878000002', password: 'secret1', username: 'no_photo' });
+    await Vendor.create({ businessName: 'Venue', slug: 'venue', password: 'secret1', isActive: true, verificationStatus: 'verified', operatorType: 'events', businessType: 'venue', logoUrl: 'logo' });
+    const people = await request(app).get('/api/public/suggestions/accounts?category=users&seed=42').expect(200);
+    expect(people.body.data.people).toMatchObject([{ username: 'pictured', isFollowing: false }]);
+    const venues = await request(app).get('/api/public/suggestions/accounts?category=venues&seed=42').expect(200);
+    expect(venues.body.data.people).toMatchObject([{ username: 'venue' }]);
+    await request(app).get('/api/public/suggestions/accounts?category=users').expect(400);
+  });
   it('hides blocks in both directions from every category and presence', async () => {
     const me = await Buyer.create({ phone: '+26878422613', password: 'secret1', username: 'viewer' });
     const buyer = async (phone: string, username: string) => Buyer.create({ phone, password: 'secret1', username, avatarUrl: 'photo' });
