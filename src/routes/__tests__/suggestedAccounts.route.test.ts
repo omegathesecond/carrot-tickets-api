@@ -6,6 +6,7 @@ import { Buyer } from '@models/buyer.model';
 import { Vendor } from '@models/vendor.model';
 import { Follow } from '@models/follow.model';
 import { BuyerPresence } from '@models/buyerPresence.model';
+import { Block } from '@models/block.model';
 
 describe('suggested accounts', () => {
   beforeAll(connectTestDb); afterEach(clearTestDb); afterAll(disconnectTestDb);
@@ -32,4 +33,24 @@ describe('suggested accounts', () => {
     const first = await get('organizers'); const second = await get('organizers', 2);
     expect(first.hasMore).toBe(true); expect(first.people[0].id).not.toBe(second.people[0].id);
   });
+  it('hides blocks in both directions from every category and presence', async () => {
+    const me = await Buyer.create({ phone: '+26878422613', password: 'secret1', username: 'viewer' });
+    const buyer = async (phone: string, username: string) => Buyer.create({ phone, password: 'secret1', username, avatarUrl: 'photo' });
+    const blocked = await buyer('+26878000001', 'blocked');
+    const blocker = await buyer('+26878000002', 'blocker');
+    const visible = await buyer('+26878000003', 'visible');
+    const vendor = await Vendor.create({ businessName: 'Blocked organizer', slug: 'blocked-organizer', password: 'secret1', isActive: true, verificationStatus: 'verified', operatorType: 'events', logoUrl: 'logo' });
+    await Block.create([{ blockerId: me._id, blockedId: blocked._id }, { blockerId: blocker._id, blockedId: me._id }, { blockerId: vendor._id, blockedId: me._id }]);
+    await BuyerPresence.create([blocked, blocker, visible].map(person => ({ buyerId: person._id, socketId: String(person._id), instanceId: 'test', lastSeenAt: new Date() })));
+    const token = await signBuyerSessionToken('+26878422613');
+    const auth = `Bearer ${token}`;
+    const people = await request(app).get('/api/social/suggestions/accounts?category=users&seed=42&limit=1').set('Authorization', auth).expect(200);
+    expect(people.body.data.people.map((person: any) => person.id)).toEqual([String(visible._id)]);
+    expect(people.body.data.hasMore).toBe(false);
+    const organizers = await request(app).get('/api/social/suggestions/accounts?category=organizers&seed=42').set('Authorization', auth).expect(200);
+    expect(organizers.body.data.people).toEqual([]);
+    const presence = await request(app).post('/api/social/presence').set('Authorization', auth).send({ buyerIds: [blocked, blocker, visible].map(person => String(person._id)) }).expect(200);
+    expect(presence.body.data.online).toEqual([String(visible._id)]);
+  });
+
 });

@@ -8,6 +8,7 @@ import { Venue } from '@models/venue.model';
 import type { FollowPersonRow } from '@services/follow.service';
 import { OperatorType, VerificationStatus } from '@interfaces/vendor.interface';
 import { FollowService } from '@services/follow.service';
+import { BlockService } from '@services/block.service';
 import { GoingService } from '@services/going.service';
 import { seededShuffle } from '@utils/seededShuffle.util';
 import type { SocialActor } from '@utils/socialActor.util';
@@ -139,13 +140,16 @@ export class SuggestionsService {
   static async suggestedAccounts(actor: SocialActor, { page = 1, limit = 20, seed = 0, category }: SuggestionsPageOptions & { category: OnboardingCategory }) {
     const buyer = category === 'users';
     const filter = await categoryFilter(actor, category, true);
+    const [blocked, blockers] = await Promise.all([BlockService.listBlockedIds(actor.id), BlockService.listBlockerIds(actor.id)]);
+    const excluded = [...new Set([actor.id, ...blocked, ...blockers])];
+    filter._id = { $nin: excluded };
     const ids = buyer ? await Buyer.find(filter).select('_id').sort({ _id: 1 }).lean()
       : await Vendor.find(filter).select('_id').sort({ _id: 1 }).lean();
     const ordered = seededShuffle(ids.map((row) => String(row._id)), seed);
     const offset = (page - 1) * limit;
     const pageIds = ordered.slice(offset, offset + limit);
     const [rows, following, online] = await Promise.all([
-      buyer ? Buyer.find({ ...filter, _id: { $in: pageIds } }).lean() : Vendor.find({ ...filter, _id: { $in: pageIds } }).lean(),
+      buyer ? Buyer.find({ ...filter, _id: { $in: pageIds, $nin: excluded } }).lean() : Vendor.find({ ...filter, _id: { $in: pageIds, $nin: excluded } }).lean(),
       FollowService.followingIds(actor.id, buyer ? 'buyer' : 'organizer', actor.type),
       buyer ? onlineBuyerIds(pageIds) : Promise.resolve([] as string[]),
     ]);
