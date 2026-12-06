@@ -6,6 +6,7 @@ import { Buyer } from '@models/buyer.model';
 import { Vendor } from '@models/vendor.model';
 import { Follow } from '@models/follow.model';
 import { BuyerPresence } from '@models/buyerPresence.model';
+import { VendorPresence } from '@models/vendorPresence.model';
 import { Block } from '@models/block.model';
 
 describe('suggested accounts', () => {
@@ -21,14 +22,17 @@ describe('suggested accounts', () => {
     const venue = await vendor('venue', { businessType: 'venue' });
     const provider = await vendor('provider', { operatorType: 'services', serviceCategories: ['furniture_decor'] });
     await vendor('no-logo', { logoUrl: null });
+    await VendorPresence.create([organizer, venue, provider].map((v, i) => ({ vendorId: v._id, socketId: `vendor-${i}`, instanceId: 'test', lastSeenAt: new Date(Date.now() - (i === 2 ? 600_000 : 0)) })));
     const token = await signBuyerSessionToken('+26878422613');
     const get = async (category: string, page = 1) => (await request(app).get(`/api/social/suggestions/accounts?category=${category}&seed=42&limit=1&page=${page}`).set('Authorization', `Bearer ${token}`).expect(200)).body.data;
     const people = await get('users');
     expect(people.people).toMatchObject([{ id: String(person._id), isFollowing: true, online: true, isNew: true }]);
     expect(people.hasMore).toBe(false);
-    expect((await get('organizers')).people[0].id).toBe(String(organizer._id));
-    expect((await get('venues')).people[0].id).toBe(String(venue._id));
-    expect((await get('providers')).people[0].id).toBe(String(provider._id));
+    expect((await get('organizers')).people[0]).toMatchObject({ id: String(organizer._id), online: true });
+    expect((await get('venues')).people[0]).toMatchObject({ id: String(venue._id), online: true });
+    expect((await get('providers')).people[0]).toMatchObject({ id: String(provider._id), online: false });
+    await VendorPresence.updateMany({ vendorId: provider._id }, { lastSeenAt: new Date() });
+    expect((await get('providers')).people[0].online).toBe(true);
     await vendor('organizer-two');
     const first = await get('organizers'); const second = await get('organizers', 2);
     expect(first.hasMore).toBe(true); expect(first.people[0].id).not.toBe(second.people[0].id);

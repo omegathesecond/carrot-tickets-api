@@ -12,7 +12,7 @@ import type { SocialActor } from '@utils/socialActor.util';
  * are accepted — verified by the same TicketsAuthService.verifyToken; only the
  * claim shape differs. A normalized `socket.data.actor` is the identity every
  * downstream handler uses. A vendor gets live DM delivery (brand↔buyer +
- * brand↔brand) but no presence/username (those stay buyer-only, see presence).
+ * brand↔brand) and presence, while usernames remain buyer-only.
  */
 export async function socketAuthMiddleware(
   socket: Socket,

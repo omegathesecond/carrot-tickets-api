@@ -12,7 +12,8 @@ import { BlockService } from '@services/block.service';
 import { GoingService } from '@services/going.service';
 import { seededShuffle } from '@utils/seededShuffle.util';
 import type { SocialActor } from '@utils/socialActor.util';
-import { onlineBuyerIds } from '@utils/buyerOnline.util';
+import { onlineBuyerIds, PRESENCE_STALE_MS } from '@utils/buyerOnline.util';
+import { VendorPresence } from '@models/vendorPresence.model';
 import { VISIBLE_BUSINESS_FILTER } from '@utils/businessVisibility.util';
 
 export const ONBOARDING_CATEGORIES = ['users', 'organizers', 'providers', 'venues'] as const;
@@ -151,7 +152,7 @@ export class SuggestionsService {
     const [rows, following, online] = await Promise.all([
       buyer ? Buyer.find({ ...filter, _id: { $in: pageIds, $nin: excluded } }).lean() : Vendor.find({ ...filter, _id: { $in: pageIds, $nin: excluded } }).lean(),
       actor ? FollowService.followingIds(actor.id, buyer ? 'buyer' : 'organizer', actor.type) : Promise.resolve([] as string[]),
-      buyer ? onlineBuyerIds(pageIds) : Promise.resolve([] as string[]),
+      buyer ? onlineBuyerIds(pageIds) : VendorPresence.distinct('vendorId', { vendorId: { $in: pageIds }, lastSeenAt: { $gt: new Date(Date.now() - PRESENCE_STALE_MS) } }).then((ids) => ids.map(String)),
     ]);
     const followed = new Set(following.map(String));
     const onlineSet = new Set(online);
