@@ -5,7 +5,7 @@ import { ITicket, TicketPdfStatus } from '@interfaces/ticket.interface';
 import { TicketPdfService } from '@services/ticketPdf.service';
 import { TicketService } from '@services/ticket.service';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
-import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
+import { resolvePlanParticipant } from '@utils/planParticipant.util';
 import { buyerTicketOr } from '@utils/ticketHolder.util';
 import { normalizePhone } from '@utils/phone.util';
 
@@ -70,7 +70,7 @@ export class TicketPdfController {
         return ApiResponseUtil.badRequest(res, 'Ticket id is required');
       }
 
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to download your ticket');
       }
@@ -161,7 +161,7 @@ export class TicketPdfController {
       }
       const { ticketIds } = validation;
 
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to download your tickets');
       }

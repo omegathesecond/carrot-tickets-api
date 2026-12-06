@@ -23,7 +23,7 @@ function participantResolver(operatorTypes: OperatorType[]) {
   };
 }
 
-export const resolvePlanParticipant = participantResolver([OperatorType.SERVICES]);
+export const resolvePlanParticipant = participantResolver([OperatorType.EVENTS, OperatorType.BOTH, OperatorType.SERVICES]);
 /** Weekend posts are open to organizer and service-provider brand owners. */
 export const resolveWeekendParticipant = participantResolver([OperatorType.EVENTS, OperatorType.BOTH, OperatorType.SERVICES]);
 

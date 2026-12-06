@@ -22,6 +22,7 @@ import { YeboPayClient } from '@services/payments/yebopay.client';
 import { ContactMessage } from '@models/contactMessage.model';
 import { resolveActorFromRequest } from '@utils/socialActor.util';
 import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
+import { resolvePlanParticipant } from '@utils/planParticipant.util';
 import { getViewerEventReactions } from '@services/eventReaction.service';
 import { NearbyEventsService } from '@services/nearbyEvents.service';
 import { CalendarService } from '@services/calendar.service';
@@ -865,7 +866,7 @@ export class PublicController {
       // proved they own and always appears under their "My Tickets". Mirrors
       // initiateMomoPurchase/card/DeltaPay so an email-only buyer (no
       // userPhone on the token) isn't wrongly rejected here.
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to buy a ticket');
       }
@@ -909,7 +910,7 @@ export class PublicController {
       // Identity comes from the OTP-verified buyer token (buyerId-primary,
       // phone fallback) — never the body — so the free ticket is bound to the
       // account they proved they own and surfaces under their "My Tickets".
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to get a ticket');
       }
@@ -1095,7 +1096,7 @@ export class PublicController {
   static async initiateMomoPurchase(req: Request, res: Response): Promise<any> {
     const { error, value } = momoInitiateSchema.validate(req.body);
     if (error) return ApiResponseUtil.badRequest(res, error.message);
-    const buyer = await resolveBuyerFromRequest(req);
+    const buyer = await resolvePlanParticipant(req);
     if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in to buy a ticket');
     try {
       const r = await TicketService.initiateMomoPurchase({
@@ -1122,7 +1123,7 @@ export class PublicController {
    */
   static async getMomoStatus(req: Request, res: Response): Promise<any> {
     try {
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to check payment status');
       }
@@ -1156,7 +1157,7 @@ export class PublicController {
   static async initiateCardPurchase(req: Request, res: Response): Promise<any> {
     const { error, value } = cardInitiateSchema.validate(req.body);
     if (error) return ApiResponseUtil.badRequest(res, error.message);
-    const buyer = await resolveBuyerFromRequest(req);
+    const buyer = await resolvePlanParticipant(req);
     if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in to buy a ticket');
     try {
       const r = await TicketService.initiateCardPurchase({
@@ -1183,7 +1184,7 @@ export class PublicController {
    */
   static async getCardStatus(req: Request, res: Response): Promise<any> {
     try {
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to check payment status');
       }
@@ -1216,7 +1217,7 @@ export class PublicController {
   static async initiateYocoPurchase(req: Request, res: Response): Promise<any> {
     const { error, value } = yocoInitiateSchema.validate(req.body);
     if (error) return ApiResponseUtil.badRequest(res, error.message);
-    const buyer = await resolveBuyerFromRequest(req);
+    const buyer = await resolvePlanParticipant(req);
     if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in to buy a ticket');
     try {
       const r = await TicketService.initiateYocoPurchase({
@@ -1241,7 +1242,7 @@ export class PublicController {
   static async initiateYeboPayPurchase(req: Request, res: Response): Promise<any> {
     const { error, value } = yebopayInitiateSchema.validate(req.body);
     if (error) return ApiResponseUtil.badRequest(res, error.message);
-    const buyer = await resolveBuyerFromRequest(req);
+    const buyer = await resolvePlanParticipant(req);
     if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in to buy a ticket');
     try {
       const r = await TicketService.initiateYeboPayPurchase({
@@ -1273,7 +1274,7 @@ export class PublicController {
    */
   static async getYocoStatus(req: Request, res: Response): Promise<any> {
     try {
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to check payment status');
       }
@@ -1319,7 +1320,7 @@ export class PublicController {
    */
   static async getLatestYocoStatus(req: Request, res: Response): Promise<any> {
     try {
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to check payment status');
       }
@@ -1350,7 +1351,7 @@ export class PublicController {
    */
   static async getYeboPayStatusByRef(req: Request, res: Response): Promise<any> {
     try {
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to check payment status');
       }
@@ -1384,7 +1385,7 @@ export class PublicController {
    */
   static async getLatestYeboPayStatus(req: Request, res: Response): Promise<any> {
     try {
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to check payment status');
       }
@@ -1413,7 +1414,7 @@ export class PublicController {
   static async initiateDeltapayPurchase(req: Request, res: Response): Promise<any> {
     const { error, value } = deltapayInitiateSchema.validate(req.body);
     if (error) return ApiResponseUtil.badRequest(res, error.message);
-    const buyer = await resolveBuyerFromRequest(req);
+    const buyer = await resolvePlanParticipant(req);
     if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in to buy a ticket');
     try {
       const r = await TicketService.initiateDeltapayPurchase({
@@ -1442,7 +1443,7 @@ export class PublicController {
    */
   static async getDeltapayStatus(req: Request, res: Response): Promise<any> {
     try {
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to check payment status');
       }
@@ -1487,7 +1488,7 @@ export class PublicController {
    */
   static async getLatestDeltapayStatus(req: Request, res: Response): Promise<any> {
     try {
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to check payment status');
       }
@@ -1512,7 +1513,7 @@ export class PublicController {
    */
   static async getMyTickets(req: Request, res: Response): Promise<any> {
     try {
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to view your tickets');
       }
