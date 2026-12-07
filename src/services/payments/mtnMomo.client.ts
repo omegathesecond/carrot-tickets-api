@@ -5,25 +5,34 @@ export class MtnMomoClient {
   private subKey  = process.env['MTN_MOMO_SUBSCRIPTION_KEY'] || '';
   private apiUser = process.env['MTN_MOMO_API_USER'] || '';
   private apiKey  = process.env['MTN_MOMO_API_KEY'] || '';
-  private targetEnv = process.env['MTN_MOMO_TARGET_ENV'] || 'sandbox';
+  private targetEnv = process.env['MTN_MOMO_TARGET_ENV'] || '';
   private callbackUrl = process.env['MTN_MOMO_CALLBACK_URL'] || '';
   private token?: { value: string; expiresAt: number };
 
   isConfigured(): boolean {
     return process.env['MTN_MOMO_ENABLED'] === 'true'
-      && !!this.baseUrl && !!this.subKey && !!this.apiUser && !!this.apiKey;
+      && !!this.baseUrl && !!this.subKey && !!this.apiUser && !!this.apiKey && !!this.targetEnv;
   }
 
   private async getToken(): Promise<string> {
+    if (!this.targetEnv) throw new Error('MoMo target environment is not configured');
     if (this.token && this.token.expiresAt > Date.now() + 30_000) return this.token.value;
     const auth = Buffer.from(`${this.apiUser}:${this.apiKey}`).toString('base64');
     const res = await fetch(`${this.baseUrl}/collection/token/`, {
       method: 'POST',
-      headers: { 'Authorization': `Basic ${auth}`, 'Ocp-Apim-Subscription-Key': this.subKey },
+      headers: {
+        'Authorization': `Basic ${auth}`,
+        'Ocp-Apim-Subscription-Key': this.subKey,
+        'X-Target-Environment': this.targetEnv,
+      },
     });
     if (!res.ok) throw new Error(`MoMo token failed: HTTP ${res.status}`);
     const data: any = await res.json();
-    this.token = { value: data.access_token, expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000 };
+    const expiresIn = Number(data.expires_in);
+    if (typeof data.access_token !== 'string' || !data.access_token || !Number.isFinite(expiresIn) || expiresIn <= 0) {
+      throw new Error('MoMo token response is invalid');
+    }
+    this.token = { value: data.access_token, expiresAt: Date.now() + expiresIn * 1000 };
     return this.token.value;
   }
 

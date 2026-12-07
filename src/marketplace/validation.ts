@@ -83,6 +83,7 @@ export const profileSchema = Joi.object({
     .default([]),
   stall: stallSchema,
   sellsFood: Joi.boolean().required(),
+  experiencePhotos: Joi.array().items(Joi.string().uri({ scheme: ['https'] }).max(2000)).unique().min(6).max(12).required().messages({ 'array.min': 'Upload at least 6 experience photos' }),
 });
 const fee = Joi.object({
   label: text(100).required(),
@@ -102,6 +103,9 @@ export const opportunitySchema = Joi.object({
     .pattern(/^[A-Z]{2}$/)
     .required(),
   description: text(6000).required(),
+  contactName: text().allow('').default(''),
+  contactPhone: text(40).allow('').default(''),
+  contactEmail: text().email().allow('').default(''),
   marketType: Joi.string()
     .valid(...MARKET_TYPES)
     .required(),
@@ -119,15 +123,20 @@ export const opportunitySchema = Joi.object({
   scope: Joi.string().valid('date', 'regular').required(),
   applicationDeadline: Joi.date().iso().required(),
   paymentDeadline: Joi.date().iso().required(),
-  capacity: Joi.number().integer().min(1).max(100000).allow(null).default(null),
-  stallSizes: Joi.array().items(text(80)).unique().min(1).max(30).required(),
+  paymentDetails: Joi.string().trim().max(4000).allow('').default(''),
+  stallTypes: Joi.array().items(Joi.object({
+    name: text(100).required(),
+    price: Joi.number().min(0).max(10000000).precision(2).required(),
+    spaces: Joi.number().integer().min(1).max(100000).required(),
+    ticketsIncluded: Joi.number().integer().min(0).max(100000).required(),
+  })).unique('name').min(1).required(),
   stall: stallSchema,
   currency: Joi.string()
     .length(3)
     .uppercase()
     .pattern(/^[A-Z]{3}$/)
     .required(),
-  stallFee: Joi.number().min(0).max(10000000).precision(2).required(),
+
   feeTiers: Joi.array().items(fee).max(30).default([]),
   optionalCharges: Joi.array().items(fee).max(30).default([]),
   cancellationTerms: text(4000).required(),
@@ -158,6 +167,16 @@ export function validateProfile(input: unknown) {
   }
   return value;
 }
+export function validateDeadlineTradingDates(deadline: Date, dates: string[]) {
+  const lastDate = [...dates].sort().at(-1);
+  if (!lastDate || deadline > new Date(lastDate + 'T23:59:59.999Z'))
+    throw new HttpError(400, 'Application deadline cannot be after the last trading date');
+}
+export function validatePaymentDeadline(applicationDeadline: Date, paymentDeadline: Date, dates: string[]) {
+  const nextTradingDate = [...dates].sort().find((date) => new Date(date + 'T23:59:59.999Z') >= applicationDeadline);
+  if (!nextTradingDate || paymentDeadline < applicationDeadline || paymentDeadline > new Date(nextTradingDate + 'T23:59:59.999Z'))
+    throw new HttpError(400, 'Payment deadline must be on or after the application deadline and no later than the next trading date');
+}
 export function validateOpportunity(input: unknown) {
   const value = validate(opportunitySchema, input);
   value.dates = value.dates
@@ -165,17 +184,10 @@ export function validateOpportunity(input: unknown) {
     .sort();
   if (new Set(value.dates).size !== value.dates.length)
     throw new HttpError(400, 'Trading dates must be distinct');
-  if (
-    value.applicationDeadline > value.paymentDeadline ||
-    value.paymentDeadline > new Date(value.dates[0] + 'T23:59:59.999Z')
-  ) {
-    throw new HttpError(
-      400,
-      'Application deadline must precede payment deadline and the first trading date',
-    );
-  }
-  if (!value.stallSizes.includes(value.stall.size))
-    throw new HttpError(400, 'Select a configured stall size');
+  validateDeadlineTradingDates(value.applicationDeadline, value.dates);
+  validatePaymentDeadline(value.applicationDeadline, value.paymentDeadline, value.dates);
+  value.capacity = value.stallTypes.reduce((sum: number, t: { spaces: number }) => sum + t.spaces, 0);
+  value.stallFee = Math.min(...value.stallTypes.map((t: { price: number }) => t.price));
   return value;
 }
 export function certificateProblems(
@@ -189,8 +201,6 @@ export function certificateProblems(
     problems.push(
       'categories: choose at least one product or service category',
     );
-  if (!opportunity.stallSizes.includes(profile.stall.size))
-    problems.push('stall.size: select an available stall size');
   const required = new Set<string>([
     ...opportunity.requiredCertificates,
     ...(profile.sellsFood ? opportunity.foodCertificates : []),

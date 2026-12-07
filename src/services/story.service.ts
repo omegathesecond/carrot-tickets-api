@@ -1,3 +1,6 @@
+import { ensureUsername } from '@utils/username.util';
+import { BuyerPresence } from '@models/buyerPresence.model';
+import { PRESENCE_STALE_MS } from '@utils/buyerOnline.util';
 import { Story, IStory } from '@models/story.model';
 import { StorySeen } from '@models/storySeen.model';
 import { StoryLike } from '@models/storyLike.model';
@@ -421,11 +424,11 @@ export interface StoryGroupDto {
  * item, then fully-seen groups; within each bucket, most-recently-posted
  * author first.
  */
-export async function listForViewer(actor: SocialActor): Promise<StoryGroupDto[]> {
-  const [iBlocked, blockedMe] = await Promise.all([
+export async function listForViewer(actor: SocialActor | null): Promise<StoryGroupDto[]> {
+  const [iBlocked, blockedMe] = actor ? await Promise.all([
     BlockService.listBlockedIds(actor.id),
     BlockService.listBlockerIds(actor.id),
-  ]);
+  ]) : [[], []];
   const excludedAuthorIds = [...new Set([...iBlocked, ...blockedMe])];
 
   // NOT filtered to 'media.status':'ready' here — a viewer's OWN
@@ -445,8 +448,8 @@ export async function listForViewer(actor: SocialActor): Promise<StoryGroupDto[]
   const [vendors, buyers, seenRows, likedRows] = await Promise.all([
     vendorIds.length ? Vendor.find({ _id: { $in: vendorIds } }).select('businessName logoUrl') : [],
     buyerIds.length ? Buyer.find({ _id: { $in: buyerIds } }).select('name username avatarUrl') : [],
-    StorySeen.find({ actorType: actor.type, buyerId: actor.id, storyId: { $in: stories.map((s) => s._id) } }).select('storyId'),
-    StoryLike.find({ actorType: actor.type, buyerId: actor.id, storyId: { $in: stories.map((s) => s._id) } }).select('storyId'),
+    actor ? StorySeen.find({ actorType: actor.type, buyerId: actor.id, storyId: { $in: stories.map((s) => s._id) } }).select('storyId') : [],
+    actor ? StoryLike.find({ actorType: actor.type, buyerId: actor.id, storyId: { $in: stories.map((s) => s._id) } }).select('storyId') : [],
   ]);
   const vMap = new Map(vendors.map((v: any) => [String(v._id), v]));
   const bMap = new Map(buyers.map((b: any) => [String(b._id), b]));
@@ -459,7 +462,7 @@ export async function listForViewer(actor: SocialActor): Promise<StoryGroupDto[]
   // organizer brand and Follow.targetType distinguishes the two.
   const followersScopedAuthors = stories.filter((s) => s.audience === 'followers');
   const followingAuthorIds = new Set<string>();
-  if (followersScopedAuthors.length) {
+  if (actor && followersScopedAuthors.length) {
     const byTargetType = new Map<'buyer' | 'organizer', Set<string>>();
     for (const s of followersScopedAuthors) {
       const targetType = s.authorType === 'vendor' ? 'organizer' : 'buyer';
@@ -543,4 +546,37 @@ export async function listForViewer(actor: SocialActor): Promise<StoryGroupDto[]
   const unseen = all.filter((g) => !g.isOwn && !g.seen);
   const seen = all.filter((g) => !g.isOwn && g.seen);
   return [...own, ...unseen, ...seen].map(({ latestCreatedAt, ...g }) => g);
+}
+
+/** Currently connected buyers visible to this actor, deduplicated across sockets. */
+export async function listOnlineForViewer(actor: SocialActor) {
+  const [blocked, blockers, ids] = await Promise.all([
+    BlockService.listBlockedIds(actor.id),
+    BlockService.listBlockerIds(actor.id),
+    BuyerPresence.distinct('buyerId', { lastSeenAt: { $gt: new Date(Date.now() - PRESENCE_STALE_MS) } }),
+  ]);
+  const excluded = new Set([...blocked, ...blockers, ...(actor.type === 'buyer' ? [actor.id] : [])]);
+  const visible = ids.filter((id) => !excluded.has(String(id)));
+  const buyers = await Buyer.find({ _id: { $in: visible } }).select('name username avatarUrl').lean();
+  return buyers.map((buyer) => ({ type: 'buyer' as const, id: String(buyer._id), name: buyer.name ?? null, username: buyer.username ?? null, avatarUrl: buyer.avatarUrl ?? null }));
+}
+
+/** Today’s visible buyers, or yesterday’s if none joined today (UTC). */
+export async function listNewForViewer(actor: SocialActor) {
+  const [blocked, blockers] = await Promise.all([
+    BlockService.listBlockedIds(actor.id), BlockService.listBlockerIds(actor.id),
+  ]);
+  const now = new Date();
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+  const excluded = [...blocked, ...blockers, ...(actor.type === 'buyer' ? [actor.id] : [])];
+  const findForDay = (from: Date, to: Date) => Buyer.find({ createdAt: { $gte: from, $lt: to }, _id: { $nin: excluded }, sourceVendorId: { $exists: false } }).sort({ createdAt: -1 });
+  let buyers = await findForDay(start, end);
+  if (buyers.length === 0) {
+    buyers = await findForDay(new Date(start.getTime() - 24 * 60 * 60 * 1000), start);
+  }
+  return Promise.all(buyers.map(async (buyer) => {
+    await ensureUsername(buyer);
+    return { type: 'buyer' as const, id: String(buyer._id), name: buyer.name ?? null, username: buyer.username ?? null, avatarUrl: buyer.avatarUrl ?? null };
+  }));
 }

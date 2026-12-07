@@ -1,4 +1,6 @@
+import { BlockService } from '@services/block.service';
 import { Types } from 'mongoose';
+import { MarketProfile } from '../marketplace/models';
 import { Update } from '@models/update.model';
 import { Event } from '@models/event.model';
 import { Vendor } from '@models/vendor.model';
@@ -45,6 +47,8 @@ interface FeedOpts {
    *  in the shuffled window when true, so the section surfaces more often
    *  without ever pinning it to a fixed position. */
   promoteHot?: boolean;
+  surface?: 'home';
+  previousTop?: string[];
 }
 /** `e` is the $skip-based event cursor. `s` ("seen") covers update ids already
  *  served THIS random walk — every tab with update slides ('for-you' and
@@ -247,31 +251,82 @@ export async function getFeed(opts: FeedOpts): Promise<{ items: FeedSlide[]; nex
   }
 
   // ---- fetch each source (over-fetch `limit`) ----
-  const updateQuery: any = { status: 'active', 'media.status': 'ready' };
-  if (opts.tab === 'following') updateQuery.authorId = { $in: [...followedAuthorIds, ...followedOrgIds] };
-  // Discover ('for-you') hides admin-moderated posts; `: null` also matches
-  // posts predating the field (Mongo null-equality). The 'following' tab and
-  // profile grids deliberately keep them — hiding is Discover-only.
-  if (opts.tab === 'for-you') updateQuery.hiddenFromDiscoverAt = null;
+  const updateQuery: any = { status: 'active' };
+  if (opts.surface !== 'home') updateQuery['activitySource.id'] = { $exists: false };
+  else if (opts.actor) {
+    const blocked = [...await BlockService.listBlockedIds(opts.actor.id), ...await BlockService.listBlockerIds(opts.actor.id)].map(id => new Types.ObjectId(id));
+    if (blocked.length) {
+      updateQuery.authorId = { $nin: blocked };
+      updateQuery['activitySource.subjectId'] = { $nin: blocked };
+    }
+  }
+  if (opts.tab === 'following') updateQuery.authorId = { ...updateQuery.authorId, $in: [...followedAuthorIds, ...followedOrgIds] };
+  // Each feed excludes its own moderation stamp; profiles stay untouched.
+  if (opts.surface === 'home') updateQuery.hiddenFromHomeAt = null;
+  else updateQuery.hiddenFromDiscoverAt = null;
   if (categoryEventIds) updateQuery.eventId = { $in: categoryEventIds };
 
   let updates: any[];
   if (opts.tab === 'events') {
     updates = [];
   } else {
-    // Both 'for-you' and 'following' randomize across the ENTIRE matching
-    // pool, not just a recency slice — a plain createdAt sort could only ever
-    // rotate the newest posts into view. `$sample` draws uniformly from every
-    // post the query matches, so a months-old post from someone you follow
-    // lands in the mix exactly as often as yesterday's, and a fresh
-    // mount/reload (no cursor) always re-samples the whole pool from scratch
-    // — a different selection AND ordering every refresh. `s` excludes ids
-    // this random walk already served so paging in never repeats one, and
-    // (since it's keyed per getFeed call, not per tab) covers a session that
-    // hands off from 'following' to 'for-you' too.
+    // Exclude posts already served during this pagination walk. Home ranks
+    // the eligible pool by author and recency; Discover keeps random sampling.
     const seenIds = (cur.s ?? []).map((id) => new Types.ObjectId(id));
     if (seenIds.length) updateQuery._id = { $nin: seenIds };
-    updates = await Update.aggregate([{ $match: updateQuery }, { $sample: { size: limit } }]);
+    const sourceVisibility = { status: 'active', 'media.status': 'ready',
+      ...(opts.surface === 'home' ? { hiddenFromHomeAt: null } : { hiddenFromDiscoverAt: null }) };
+    updates = await Update.aggregate([
+      { $match: opts.surface === 'home'
+        ? { ...updateQuery, 'activitySource.id': { $exists: false }, 'media.status': 'ready' }
+        : { ...updateQuery, 'media.status': 'ready' } },
+      // Only generated cards need the identity/source joins. Sample the complete
+      // union so every eligible post keeps the same chance of appearing.
+      ...(opts.surface === 'home' ? [{ $unionWith: {
+        coll: Update.collection.name,
+        pipeline: [
+          { $match: { ...updateQuery, 'activitySource.id': { $exists: true },
+            $and: [{ $or: [{ 'media.status': 'ready' }, { media: { $size: 0 } }] }] } },
+          // Match Activity feed actor eligibility before sampling; ordinary posts
+          // and suspended follow targets retain their existing visibility.
+          { $lookup: { from: Buyer.collection.name, localField: 'authorId', foreignField: '_id',
+            pipeline: [{ $match: { socialSuspendedAt: null } }], as: '_eligibleActivityBuyer' } },
+          { $lookup: { from: Vendor.collection.name, localField: 'authorId', foreignField: '_id', as: '_eligibleActivityVendor' } },
+          { $match: { $or: [
+            { authorType: 'buyer', '_eligibleActivityBuyer.0': { $exists: true } },
+            { authorType: 'vendor', '_eligibleActivityVendor.0': { $exists: true } },
+          ] } },
+          { $unset: ['_eligibleActivityBuyer', '_eligibleActivityVendor'] },
+          { $lookup: { from: Buyer.collection.name, localField: 'activitySource.targetId', foreignField: '_id', as: '_activityTargetBuyer' } },
+          { $lookup: { from: Vendor.collection.name, localField: 'activitySource.targetId', foreignField: '_id', as: '_activityTargetVendor' } },
+          { $match: { $or: [
+            { 'activitySource.type': { $ne: 'follow' } },
+            { 'activitySource.targetType': 'buyer', '_activityTargetBuyer.avatarUrl': { $type: 'string', $regex: /\S/ } },
+            { 'activitySource.targetType': 'vendor', '_activityTargetVendor.logoUrl': { $type: 'string', $regex: /\S/ } },
+          ] } },
+          { $unset: ['_activityTargetBuyer', '_activityTargetVendor'] },
+          { $lookup: { from: Update.collection.name, localField: 'activitySource.targetId', foreignField: '_id',
+            pipeline: [{ $match: sourceVisibility }], as: '_visibleActivitySource' } },
+          { $match: { $or: [{ 'activitySource.type': { $ne: 'like_post' } }, { '_visibleActivitySource.0': { $exists: true } }] } },
+          { $unset: '_visibleActivitySource' },
+        ],
+      } }] : []),
+      ...(opts.surface === 'home' ? [
+        // Rank within each author first, then take one from each author before
+        // taking their second. Recent posts get a modest weight; older posts
+        // remain eligible. Previous top posts are deferred, not discarded.
+        // Sort only ranking keys, not full posts with potentially large media
+        // metadata. Retrieve the selected documents after the ranking limit.
+        { $project: { authorType: 1, authorId: 1, createdAt: 1 } },
+        { $set: { _feedScore: { $add: [ { $rand: {} }, { $cond: [{ $gte: ['$createdAt', new Date(Date.now() - 7 * 86400000)] }, 0.5, 0] } ] },
+          _previousTop: { $cond: [{ $in: ['$_id', (opts.previousTop ?? []).map(id => new Types.ObjectId(id))] }, 1, 0] } } },
+        { $setWindowFields: { partitionBy: { type: '$authorType', id: '$authorId' }, sortBy: { _feedScore: -1 as const }, output: { _authorRank: { $documentNumber: {} } } } },
+        { $sort: { _previousTop: 1 as const, _authorRank: 1 as const, _feedScore: -1 as const } },
+        { $limit: limit },
+        { $lookup: { from: Update.collection.name, localField: '_id', foreignField: '_id', as: '_feedPost' } },
+        { $replaceWith: { $arrayElemAt: ['$_feedPost', 0] } },
+      ] : [{ $sample: { size: limit } }]),
+    ]).allowDiskUse(true);
   }
 
   const eventSkip = cur.e ?? 0;
@@ -286,16 +341,39 @@ export async function getFeed(opts: FeedOpts): Promise<{ items: FeedSlide[]; nex
   const vendorIds = [
     ...events.map((e) => e.vendorId),
     ...updates.filter((u) => u.authorType === 'vendor').map((u) => u.authorId),
+    ...updates.filter((u) => u.activitySource?.type === 'follow' && u.activitySource.targetType === 'vendor').map((u) => u.activitySource!.targetId),
   ];
   const vendors = await Vendor.find({ _id: { $in: vendorIds } }).select('businessName slug logoUrl').lean();
   const vendorMap = new Map(vendors.map((v) => [String(v._id), v]));
-  const buyerIds = updates.filter((u) => u.authorType === 'buyer').map((u) => u.authorId);
+  const buyerIds = [
+    ...updates.filter((u) => u.authorType === 'buyer').map((u) => u.authorId),
+    ...updates.filter((u) => u.activitySource?.type === 'follow' && u.activitySource.targetType === 'buyer').map((u) => u.activitySource!.targetId),
+  ];
   const buyers = await Buyer.find({ _id: { $in: buyerIds } }).select('username name avatarUrl').lean();
   const buyerMap = new Map(buyers.map((b) => [String(b._id), b]));
 
+  const experienceProfiles = await MarketProfile.find({ ownerId: { $in: updates.map(u => u.authorId) }, 'experiencePhotos.0': { $exists: true } }).select('ownerId businessName experiencePhotos').lean();
+  const photosByOwner = new Map<string, { businessName: string; photos: string[] }[]>();
+  for (const profile of experienceProfiles) {
+    const owner = String(profile.ownerId);
+    const groups = photosByOwner.get(owner) || [];
+    groups.push({ businessName: profile.businessName || '', photos: profile.experiencePhotos || [] });
+    photosByOwner.set(owner, groups);
+  }
+
   const updateSlides: FeedSlide[] = updates.map((u) => ({
+    experiencePhotos: photosByOwner.get(String(u.authorId)) || [],
     type: 'update', id: String(u._id), sortAt: u.createdAt.toISOString(),
-    kind: u.kind, category: u.category ?? 'general', caption: u.caption, location: u.location ?? null,
+    kind: u.kind, activityType: u.activitySource?.type ?? null,
+    followTarget: u.activitySource?.type === 'follow' ? (() => {
+      const id = String(u.activitySource.targetId);
+      if (u.activitySource.targetType === 'buyer') {
+        const target = buyerMap.get(id);
+        return target ? { name: target.name ?? target.username ?? 'User', imageUrl: target.avatarUrl ?? null, href: `/u/${target.username ?? id}` } : null;
+      }
+      const target = vendorMap.get(id);
+      return target ? { name: target.businessName, imageUrl: target.logoUrl ?? null, href: `/o/${id}` } : null;
+    })() : null, category: u.category ?? 'general', caption: u.caption, location: u.location ?? null,
     editedAt: u.editedAt ? new Date(u.editedAt).toISOString() : null, media: u.media,
     likeCount: u.likeCount, saveCount: u.saveCount, shareCount: u.shareCount, viewCount: u.viewCount ?? 0,
     // `?? 0`: posts created before the counter existed have no stored field,
@@ -363,7 +441,7 @@ export async function getFeed(opts: FeedOpts): Promise<{ items: FeedSlide[]; nex
   // often the slot itself appears.
   const wrSlides: FeedSlide[] = [];
   if (opts.tab === 'for-you' || opts.tab === 'following') {
-    const raw = await weekendRecapCandidates(WEEKEND_RECAP_SECTION_SIZE, cur.wr ?? [], opts.tab === 'for-you');
+    const raw = await weekendRecapCandidates(WEEKEND_RECAP_SECTION_SIZE, cur.wr ?? [], opts.surface === 'home' ? 'home' : 'discover');
     const ranked = rankWeekendRecapCandidates(raw, WEEKEND_RECAP_SECTION_SIZE);
     const section = await buildWeekendRecapSectionSlide(ranked, opts.actor ?? null);
     if (section) wrSlides.push(section as FeedSlide);
@@ -391,7 +469,7 @@ export async function getFeed(opts: FeedOpts): Promise<{ items: FeedSlide[]; nex
     const hotSlideBudget = Math.max(1, Math.ceil(limit / (opts.promoteHot ? 6 : 12)));
     let hotSeen = cur.h ?? [];
     for (let i = 0; i < hotSlideBudget; i++) {
-      const slide = await getWhatsHotFeedSlide(hotSeen);
+      const slide = await getWhatsHotFeedSlide(hotSeen, undefined, undefined, opts.surface === 'home' ? 'home' : 'discover');
       if (!slide) break;
       const ids = slide.items.map((it: any) => it.id);
       hotSlides.push({ type: 'hot', id: `hot-${ids[0]}`, sortAt: new Date().toISOString(), items: slide.items });

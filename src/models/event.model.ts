@@ -49,7 +49,18 @@ const ticketTypeSchema = new Schema<ITicketType>({
   waiveServiceFee:   { type: Boolean }
 }, { _id: true });
 
+const cashlessFeeField = {
+  type: new Schema({
+    type: { type: String, enum: ['fixed', 'percentage', 'tiered'], required: true },
+    value: Number,
+    tiers: { type: [new Schema({ min: Number, max: { type: Number, default: null }, fee: Number }, { _id: false })], default: undefined },
+  }, { _id: false }),
+  default: null,
+  validate: { validator: (v: any) => !purchaseChargeSchema.validate(v == null ? null : v.toObject(), { convert: false }).error, message: 'Invalid cashless fee' },
+};
+
 const eventSchema = new Schema<IEvent>({
+  registrationForm: { type: Schema.Types.Mixed, default: undefined },
   // Event Identification
   eventId: {
     type: String,
@@ -86,6 +97,13 @@ const eventSchema = new Schema<IEvent>({
     trim: true,
     maxlength: [2000, 'Description cannot exceed 2000 characters']
   },
+  eventLocation: {
+    type: new Schema({
+      lat: { type: Number, required: true, min: -90, max: 90 },
+      lng: { type: Number, required: true, min: -180, max: 180 },
+    }, { _id: false }),
+    default: undefined,
+  },
   venue: {
     type: String,
     required: [true, 'Venue is required'],
@@ -109,14 +127,9 @@ const eventSchema = new Schema<IEvent>({
     type: Boolean,
     default: false
   },
-  purchaseCharge: {
-    type: new Schema({
-      type: { type: String, enum: ['fixed', 'percentage'], required: true },
-      value: { type: Number, required: true },
-    }, { _id: false }),
-    default: null,
-    validate: { validator: (v: any) => !purchaseChargeSchema.validate(v == null ? null : v.toObject(), { convert: false }).error, message: 'Invalid purchase charge' },
-  },
+  purchaseCharge: cashlessFeeField,
+  withdrawalFee: cashlessFeeField,
+  tagWithdrawalsEnabled: { type: Boolean, default: false },
   cashless: {
     type: Boolean,
     default: false
@@ -259,6 +272,11 @@ const eventSchema = new Schema<IEvent>({
   outfitThemeOptions: {
     type: [String],
     default: undefined
+  },
+
+  fanQuestions: {
+    type: [{ _id: false, kind: { type: String, required: true }, prompt: { type: String, required: true, maxlength: 200 }, enabled: { type: Boolean, required: true }, options: [{ _id: false, key: { type: String, required: true, maxlength: 120 }, label: { type: String, required: true, maxlength: 120 } }] }],
+    default: undefined,
   },
 
   // Publishing

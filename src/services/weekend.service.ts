@@ -1,3 +1,4 @@
+import { WeekendReaction } from '@models/weekendEngagement.model';
 import { Types } from 'mongoose';
 import { WeekendStatus, IWeekendStatus, IWeekendStatusMedia, IWeekendPlanMediaItem } from '@models/weekendStatus.model';
 import { updatesR2 } from '@utils/updatesR2';
@@ -47,6 +48,13 @@ const displayName = (b: IBuyer): string => b.username ?? b.name ?? 'Someone';
  * always created post-migration with `source` explicitly set).
  */
 const PROFILE_WIDGET_FILTER = { $or: [{ source: 'profile_widget' }, { source: { $exists: false } }] };
+
+// Use the same predicate before pagination and for the owner's repair notices.
+// Event posters and profile avatars are not uploads attached to this plan.
+const PLAN_HAS_MEDIA = { $or: [
+  { 'media.url': { $type: 'string', $regex: /\S/ } },
+  { planMedia: { $elemMatch: { url: { $type: 'string', $regex: /\S/ }, type: { $in: ['image', 'video'] } } } },
+] };
 
 export interface WeekendEventSummary {
   id: string;
@@ -215,6 +223,10 @@ export interface CreatePlanInput {
 }
 
 export interface WeekendFeedCardDto {
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  liked: boolean;
   id: string;
   user: BuyerSummary;
   statusType: WeekendStatusType;
@@ -536,6 +548,27 @@ export class WeekendService {
     return { uploadUrl, publicUrl: updatesR2.publicUrl(key) };
   }
 
+  /** Shared access check for detail links and every engagement operation. */
+  static async visiblePlan(id: string, viewerId: string | null): Promise<IWeekendStatus> {
+    if (!HEX24.test(id)) throw new HttpError(400, 'Invalid plan id');
+    const following = viewerId ? await FollowService.followingIds(viewerId, 'buyer') : [];
+    const doc = await WeekendStatus.findOne({ _id: id, activeUntil: { $gt: new Date() }, $and: [{ $or: [
+      PLAN_HAS_MEDIA,
+      // Looking-for-plans cards remain listed without media. Their detail and
+      // engagement endpoints must accept the same cards as that rail.
+      WeekendService.feedStatusClause(LOOKING_FOR_PLANS_STATUS_TYPES),
+      { $nor: [WeekendService.feedStatusClause(HAS_PLANS_STATUS_TYPES)] },
+    ] }],
+      $or: [...WeekendService.audienceOrClause(viewerId, following.map(String)), ...(viewerId ? [{ buyerId: viewerId }] : [])] });
+    if (!doc || (viewerId && await BlockService.isBlockedEitherWay(viewerId, String(doc.buyerId)))) throw new HttpError(404, 'Plan not found');
+    return doc;
+  }
+
+  static async getCard(id: string, viewerId: string | null): Promise<WeekendFeedCardDto> {
+    const doc = await WeekendService.visiblePlan(id, viewerId);
+    return (await WeekendService.toFeedCards([doc], viewerId))[0]!;
+  }
+
   /** Profile posts use the same audience and blocking rules as the feed, with no role restriction. */
   static async getProfilePlans(viewer: IBuyer | null, username: string): Promise<WeekendFeedCardDto[]> {
     const owner = await Buyer.findOne({ username: username.toLowerCase() }).select('username');
@@ -650,7 +683,7 @@ export class WeekendService {
 
     const query: any = {
       activeUntil: { $gt: now },
-      $and: [WeekendService.feedStatusClause(statusTypes)],
+      $and: [WeekendService.feedStatusClause(statusTypes), ...(statusTypes === HAS_PLANS_STATUS_TYPES ? [PLAN_HAS_MEDIA] : [])],
       $or: WeekendService.audienceOrClause(viewerId, followingIds.map(String)),
     };
     const excludeBuyerIds = [...(viewerId ? [viewerId] : []), ...excludedBlocked];
@@ -686,6 +719,7 @@ export class WeekendService {
 
   private static async toFeedCards(candidates: IWeekendStatus[], viewerId: string | null = null): Promise<WeekendFeedCardDto[]> {
     if (candidates.length === 0) return [];
+    const likedIds = new Set(viewerId ? (await WeekendReaction.find({ planId: { $in: candidates.map(c => c._id) }, buyerId: viewerId, actorType: 'buyer', type: 'like' }).lean()).map(r => String(r.planId)) : []);
     const buyerIds = [...new Set(candidates.map((c) => String(c.buyerId)))];
     const eventIds = [...new Set(candidates.filter((c) => c.eventId).map((c) => String(c.eventId)))];
     const [buyers, events] = await Promise.all([
@@ -723,6 +757,10 @@ export class WeekendService {
       const event = c.eventId ? eventById.get(String(c.eventId)) : null;
       const isOwner = viewerId !== null && String(c.buyerId) === viewerId;
       return {
+        viewCount: c.viewCount ?? 0,
+        likeCount: c.likeCount ?? 0,
+        commentCount: c.commentCount ?? 0,
+        liked: likedIds.has(String(c._id)),
         id: String(c._id),
         user: buyer ? toBuyerSummary(buyer) : { id: String(c.buyerId), username: null, name: null, avatarUrl: null },
         statusType: c.statusType,
@@ -749,15 +787,20 @@ export class WeekendService {
    * normally route to "Looking for Plans" or neither rail for anyone else
    * viewing it). Newest first (spec: "keep the newly created owner's card
    * first") — a buyer can now have any number of `plan_post` rows plus at
-   * most one `profile_widget` row, and none of them are ever hidden or
-   * replaced by another (spec: "do not replace or remove the user's other
-   * active plans"). `rankedCandidates`/the See-All query always exclude the
+   * most one `profile_widget` row. Rows without attached media stay out of
+   * this public list and appear in the owner-only repair notices instead. `rankedCandidates`/the See-All query always exclude the
    * viewer's own buyerId, so these are assembled separately and prepended by
    * the caller.
    */
   private static async ownCardsIfActive(viewer: IBuyer): Promise<WeekendFeedCardDto[]> {
-    const docs = await WeekendStatus.find({ buyerId: viewer._id, activeUntil: { $gt: new Date() } }).sort({ createdAt: -1 });
+    const docs = await WeekendStatus.find({ buyerId: viewer._id, activeUntil: { $gt: new Date() }, $and: [PLAN_HAS_MEDIA] }).sort({ createdAt: -1 });
     if (docs.length === 0) return [];
+    return WeekendService.toFeedCards(docs, String(viewer._id));
+  }
+
+  /** Private repair notices, never included in another viewer's feed. */
+  static async getOwnPlansNeedingMedia(viewer: IBuyer): Promise<WeekendFeedCardDto[]> {
+    const docs = await WeekendStatus.find({ buyerId: viewer._id, activeUntil: { $gt: new Date() }, $nor: [PLAN_HAS_MEDIA] }).sort({ createdAt: -1 });
     return WeekendService.toFeedCards(docs, String(viewer._id));
   }
 
@@ -805,7 +848,7 @@ export class WeekendService {
 
     const query: any = {
       activeUntil: { $gt: now },
-      $and: [WeekendService.feedStatusClause(HAS_PLANS_STATUS_TYPES)],
+      $and: [WeekendService.feedStatusClause(HAS_PLANS_STATUS_TYPES), PLAN_HAS_MEDIA],
       $or: WeekendService.audienceOrClause(viewerId, followingIds.map(String)),
     };
     const excludeBuyerIds = [...(viewerId ? [viewerId] : []), ...excludedBlocked];

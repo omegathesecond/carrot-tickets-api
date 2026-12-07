@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, DeleteObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, DeleteObjectCommand, ListObjectsV2Command, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 let r2Client: S3Client | null = null;
@@ -61,6 +61,17 @@ function getR2Client(): S3Client {
  * Example: events/EVT-123/poster/1234567890-concert-poster.jpg
  */
 export class R2Service {
+  static async getBuffer(key: string, maxBytes: number): Promise<Buffer> {
+    const result = await getR2Client().send(new GetObjectCommand({ Bucket: process.env['R2_BUCKET_NAME']!, Key: key }));
+    const chunks: Buffer[] = []; let size = 0;
+    for await (const part of result.Body as any) {
+      const chunk = Buffer.from(part); size += chunk.length;
+      if (size > maxBytes) throw new Error('Media exceeds size limit');
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+  }
+
   /**
    * Generate a unique media key for R2 storage
    * Adds timestamp prefix and sanitizes filename

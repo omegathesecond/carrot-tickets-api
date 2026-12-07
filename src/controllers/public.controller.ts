@@ -1,3 +1,4 @@
+import { registrationInputSchema } from '@validators/checkout.validator';
 import { cartItemsSchema, couponCodeSchema } from '@validators/checkout.validator';
 import { requireRouteParam } from '@utils/controllerHelpers.util';
 import { Request, Response } from 'express';
@@ -21,7 +22,9 @@ import { YeboPayClient } from '@services/payments/yebopay.client';
 import { ContactMessage } from '@models/contactMessage.model';
 import { resolveActorFromRequest } from '@utils/socialActor.util';
 import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
+import { resolvePlanParticipant } from '@utils/planParticipant.util';
 import { getViewerEventReactions } from '@services/eventReaction.service';
+import { NearbyEventsService } from '@services/nearbyEvents.service';
 import { CalendarService } from '@services/calendar.service';
 import { GoingService } from '@services/going.service';
 import { buildEventCards } from '@services/eventCards.service';
@@ -47,7 +50,7 @@ export { blendedRecentSales };
 // posted in the last 14 days count toward a hashtag's volume, so the rail
 // reflects current conversation rather than all-time totals.
 const TRENDING_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
-const TRENDING_LIMIT = 15;
+const TRENDING_LIMIT = 20;
 const TRENDING_HOT_COUNT = 3;
 
 // Privacy-preserving display name for the public activity feed. Turns a stored
@@ -180,6 +183,7 @@ const cardInitiateSchema = Joi.object({
   items: cartItemsSchema,
   ...legacyTierFields,
   ...shareEarnFields,
+  registration: registrationInputSchema,
   customerName: Joi.string().max(100).optional(),
 }).or('items', 'ticketTypeId');
 
@@ -190,6 +194,7 @@ const deltapayInitiateSchema = Joi.object({
   items: cartItemsSchema,
   ...legacyTierFields,
   ...shareEarnFields,
+  registration: registrationInputSchema,
   customerName: Joi.string().max(100).optional(),
 }).or('items', 'ticketTypeId');
 
@@ -200,6 +205,7 @@ const yocoInitiateSchema = Joi.object({
   items: cartItemsSchema,
   ...legacyTierFields,
   ...shareEarnFields,
+  registration: registrationInputSchema,
   customerName: Joi.string().max(100).optional(),
 }).or('items', 'ticketTypeId');
 
@@ -211,6 +217,7 @@ const yebopayInitiateSchema = Joi.object({
   items: cartItemsSchema,
   ...legacyTierFields,
   ...shareEarnFields,
+  registration: registrationInputSchema,
   customerName: Joi.string().max(100).optional(),
 }).or('items', 'ticketTypeId');
 
@@ -220,6 +227,7 @@ const momoInitiateSchema = Joi.object({
   items: cartItemsSchema,
   ...legacyTierFields,
   ...shareEarnFields,
+  registration: registrationInputSchema,
   customerName: Joi.string().max(100).optional(),
   momoPhone: Joi.string().pattern(/^[0-9]{8,15}$/).required(),
 }).or('items', 'ticketTypeId');
@@ -233,6 +241,7 @@ const freeClaimSchema = Joi.object({
   eventId: Joi.string().hex().length(24).required(),
   items: cartItemsSchema,
   ...legacyTierFields,
+  registration: registrationInputSchema,
   customerName: Joi.string().max(100).optional().allow(''),
 }).or('items', 'ticketTypeId');
 
@@ -276,6 +285,7 @@ const publicPurchaseSchema = Joi.object({
   // every ticket is tied to a phone the buyer actually controls, so it always
   // surfaces under "My Tickets" for that number. Name stays optional for
   // personalising the printed ticket.
+  registration: registrationInputSchema,
   customerName: Joi.string().optional().max(100).trim().allow(''),
   keshlessCardNumber: Joi.string().required().length(8).alphanum().uppercase(),
   keshlessPin: Joi.string().optional().length(4).pattern(/^\d{4}$/)
@@ -305,6 +315,29 @@ export class PublicController {
     } catch (error) {
       console.error('Resolve public organizer error:', error);
       return null;
+    }
+  }
+
+  /** Real distance-based discovery from organizer-selected event coordinates. */
+  static async getNearbyEvents(req: Request, res: Response): Promise<any> {
+    const { error, value } = Joi.object({
+      lat: Joi.number().min(-90).max(90).required(),
+      lng: Joi.number().min(-180).max(180).required(),
+      radiusKm: Joi.number().min(1).max(200).default(25),
+    }).validate(req.query);
+    if (error) return ApiResponseUtil.error(res, error.details[0]?.message || 'Invalid location', 400);
+    try {
+      const candidates = await NearbyEventsService.find(value.lat, value.lng, value.radiusKm);
+      const buyer = await resolveBuyerFromRequest(req);
+      const actor = buyer ? { type: 'buyer' as const, id: String(buyer._id) } : null;
+      const cards = await buildEventCards(candidates.map((e) => e.id), actor);
+      const distances = new Map(candidates.map((e) => [e.id, e.distanceKm]));
+      return ApiResponseUtil.success(res, {
+        events: cards.map((e) => ({ ...e, distanceKm: distances.get(String(e._id)) })),
+        radiusKm: value.radiusKm,
+      });
+    } catch (error: any) {
+      return failWithHttpError(res, error, 'Failed to load nearby events');
     }
   }
 
@@ -657,7 +690,7 @@ export class PublicController {
    * GET /api/public/trending
    * Trending hashtags for the TopicsPage rail. Aggregates REAL, currently
    * visible updates (active status, ready media) from the last 14 days,
-   * ranks tags by post volume, and returns the top 15. The top 3 by rank are
+   * ranks tags by post volume, and returns the top 20. The top 3 by rank are
    * flagged `hot` — no fabricated data, an empty result is just `[]`.
    */
   static async getTrending(_req: Request, res: Response): Promise<any> {
@@ -793,6 +826,8 @@ export class PublicController {
       const publicEvent = {
         ...toPublicEventCard(event, { organizer }),
         isMultiDay: event.isMultiDay,
+        cashless: event.cashless,
+        tagWithdrawalsEnabled: event.tagWithdrawalsEnabled === true,
         galleryImages: event.galleryImages,
         // Per-account ticket cap ("one ticket per person"). Exposed only on the
         // detail payload (not list cards) so the buyer UI can show the limit and
@@ -800,6 +835,7 @@ export class PublicController {
         // still server-authoritative in checkTicketAvailability — this is purely
         // to inform the buyer up front.
         maxTicketsPerAccount: event.maxTicketsPerAccount,
+        registrationForm: event.registrationForm ?? null,
       };
 
       return ApiResponseUtil.success(res, publicEvent);
@@ -830,7 +866,7 @@ export class PublicController {
       // proved they own and always appears under their "My Tickets". Mirrors
       // initiateMomoPurchase/card/DeltaPay so an email-only buyer (no
       // userPhone on the token) isn't wrongly rejected here.
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to buy a ticket');
       }
@@ -847,6 +883,7 @@ export class PublicController {
         keshlessCardNumber,
         keshlessPin,
         referralCode: typeof value.referralCode === 'string' ? value.referralCode : undefined,
+        registration: value.registration,
         couponCode: value.couponCode,
       });
 
@@ -873,12 +910,13 @@ export class PublicController {
       // Identity comes from the OTP-verified buyer token (buyerId-primary,
       // phone fallback) — never the body — so the free ticket is bound to the
       // account they proved they own and surfaces under their "My Tickets".
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to get a ticket');
       }
 
       const result = await TicketService.claimFreeTicket({
+        registration: value.registration,
         couponCode: value.couponCode,
         eventId: value.eventId,
         items: cartItemsFrom(value),
@@ -1058,7 +1096,7 @@ export class PublicController {
   static async initiateMomoPurchase(req: Request, res: Response): Promise<any> {
     const { error, value } = momoInitiateSchema.validate(req.body);
     if (error) return ApiResponseUtil.badRequest(res, error.message);
-    const buyer = await resolveBuyerFromRequest(req);
+    const buyer = await resolvePlanParticipant(req);
     if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in to buy a ticket');
     try {
       const r = await TicketService.initiateMomoPurchase({
@@ -1085,7 +1123,7 @@ export class PublicController {
    */
   static async getMomoStatus(req: Request, res: Response): Promise<any> {
     try {
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to check payment status');
       }
@@ -1119,7 +1157,7 @@ export class PublicController {
   static async initiateCardPurchase(req: Request, res: Response): Promise<any> {
     const { error, value } = cardInitiateSchema.validate(req.body);
     if (error) return ApiResponseUtil.badRequest(res, error.message);
-    const buyer = await resolveBuyerFromRequest(req);
+    const buyer = await resolvePlanParticipant(req);
     if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in to buy a ticket');
     try {
       const r = await TicketService.initiateCardPurchase({
@@ -1146,7 +1184,7 @@ export class PublicController {
    */
   static async getCardStatus(req: Request, res: Response): Promise<any> {
     try {
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to check payment status');
       }
@@ -1179,7 +1217,7 @@ export class PublicController {
   static async initiateYocoPurchase(req: Request, res: Response): Promise<any> {
     const { error, value } = yocoInitiateSchema.validate(req.body);
     if (error) return ApiResponseUtil.badRequest(res, error.message);
-    const buyer = await resolveBuyerFromRequest(req);
+    const buyer = await resolvePlanParticipant(req);
     if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in to buy a ticket');
     try {
       const r = await TicketService.initiateYocoPurchase({
@@ -1204,7 +1242,7 @@ export class PublicController {
   static async initiateYeboPayPurchase(req: Request, res: Response): Promise<any> {
     const { error, value } = yebopayInitiateSchema.validate(req.body);
     if (error) return ApiResponseUtil.badRequest(res, error.message);
-    const buyer = await resolveBuyerFromRequest(req);
+    const buyer = await resolvePlanParticipant(req);
     if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in to buy a ticket');
     try {
       const r = await TicketService.initiateYeboPayPurchase({
@@ -1236,7 +1274,7 @@ export class PublicController {
    */
   static async getYocoStatus(req: Request, res: Response): Promise<any> {
     try {
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to check payment status');
       }
@@ -1282,7 +1320,7 @@ export class PublicController {
    */
   static async getLatestYocoStatus(req: Request, res: Response): Promise<any> {
     try {
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to check payment status');
       }
@@ -1313,7 +1351,7 @@ export class PublicController {
    */
   static async getYeboPayStatusByRef(req: Request, res: Response): Promise<any> {
     try {
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to check payment status');
       }
@@ -1347,7 +1385,7 @@ export class PublicController {
    */
   static async getLatestYeboPayStatus(req: Request, res: Response): Promise<any> {
     try {
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to check payment status');
       }
@@ -1376,7 +1414,7 @@ export class PublicController {
   static async initiateDeltapayPurchase(req: Request, res: Response): Promise<any> {
     const { error, value } = deltapayInitiateSchema.validate(req.body);
     if (error) return ApiResponseUtil.badRequest(res, error.message);
-    const buyer = await resolveBuyerFromRequest(req);
+    const buyer = await resolvePlanParticipant(req);
     if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in to buy a ticket');
     try {
       const r = await TicketService.initiateDeltapayPurchase({
@@ -1405,7 +1443,7 @@ export class PublicController {
    */
   static async getDeltapayStatus(req: Request, res: Response): Promise<any> {
     try {
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to check payment status');
       }
@@ -1450,7 +1488,7 @@ export class PublicController {
    */
   static async getLatestDeltapayStatus(req: Request, res: Response): Promise<any> {
     try {
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to check payment status');
       }
@@ -1475,7 +1513,7 @@ export class PublicController {
    */
   static async getMyTickets(req: Request, res: Response): Promise<any> {
     try {
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) {
         return ApiResponseUtil.unauthorized(res, 'Please sign in to view your tickets');
       }

@@ -7,6 +7,8 @@ import { mediaSchema } from '@models/shared/media.schema';
 export interface IUpdate extends Document {
   authorType: UpdateAuthorType;
   authorId: Types.ObjectId;
+  /** The social event that generated this update, when it is an activity post. */
+  activitySource?: { type: 'follow' | 'like_post'; id: Types.ObjectId; targetType: 'buyer' | 'vendor' | 'update'; targetId: Types.ObjectId; subjectId: Types.ObjectId };
   kind: UpdateKind;
   /** 'general' (default) or 'weekend_recap' — see UpdateCategory's doc comment. */
   category: UpdateCategory;
@@ -32,6 +34,8 @@ export interface IUpdate extends Document {
   hiddenFromDiscoverAt?: Date | null;
   /** The moderator (vendor/sub-user id) who hid it — audit trail for the above. */
   hiddenFromDiscoverBy?: string | null;
+  hiddenFromHomeAt?: Date | null;
+  hiddenFromHomeBy?: string | null;
   /** "What's Hot This Weekend" section membership — see UpdateFeature's doc
    *  comment. `null`/absent for every ordinary post. */
   feature?: UpdateFeature | null;
@@ -57,6 +61,13 @@ export interface IUpdate extends Document {
 const updateSchema = new Schema<IUpdate>({
   authorType: { type: String, enum: ['vendor', 'buyer'], required: true },
   authorId: { type: Schema.Types.ObjectId, required: true },
+  activitySource: {
+    type: { type: String, enum: ['follow', 'like_post'] },
+    id: { type: Schema.Types.ObjectId },
+    targetType: { type: String, enum: ['buyer', 'vendor', 'update'] },
+    targetId: { type: Schema.Types.ObjectId },
+    subjectId: { type: Schema.Types.ObjectId },
+  },
   kind: { type: String, enum: ['video', 'image'], required: true },
   category: { type: String, enum: UPDATE_CATEGORIES, default: 'general', index: true },
   caption: { type: String, default: '', maxlength: 500 },
@@ -67,8 +78,11 @@ const updateSchema = new Schema<IUpdate>({
     type: [mediaSchema],
     required: true,
     validate: {
-      validator: (v: unknown[]) => Array.isArray(v) && v.length >= 1 && v.length <= 5,
-      message: 'media must have between 1 and 5 items',
+      validator: function (this: any, v: unknown[]) {
+        const activity = this.activitySource?.id || this.getUpdate?.()?.$setOnInsert?.activitySource?.id;
+        return Array.isArray(v) && v.length <= 5 && (v.length >= 1 || !!activity);
+      },
+      message: 'media must have between 1 and 5 items for ordinary posts',
     },
   },
   likeCount: { type: Number, default: 0 },
@@ -82,6 +96,8 @@ const updateSchema = new Schema<IUpdate>({
   // satisfies for posts predating this field). A Date takes it off Discover.
   hiddenFromDiscoverAt: { type: Date, default: null },
   hiddenFromDiscoverBy: { type: String, default: null },
+  hiddenFromHomeAt: { type: Date, default: null },
+  hiddenFromHomeBy: { type: String, default: null },
   // `null` included in both enum arrays: Mongoose's enum validator runs
   // against the stored value even when the field's own `default` is null,
   // so an ordinary post (which never sets either field, relying purely on
@@ -94,6 +110,10 @@ const updateSchema = new Schema<IUpdate>({
 }, { timestamps: true });
 
 updateSchema.index({ createdAt: -1 });
+updateSchema.index({ 'activitySource.type': 1, 'activitySource.id': 1 }, {
+  unique: true,
+  partialFilterExpression: { 'activitySource.id': { $type: 'objectId' } },
+});
 updateSchema.index({ authorType: 1, authorId: 1, createdAt: -1 });
 updateSchema.index({ 'media.status': 1, status: 1, createdAt: -1 });
 // Multikey: serves "recent visible updates for hashtag X" (future trending query).

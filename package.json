@@ -10,6 +10,8 @@
     "seed:admin": "ts-node -r tsconfig-paths/register src/scripts/seedAdmin.ts",
     "seed:test": "ts-node -r tsconfig-paths/register src/scripts/seedTestData.ts",
     "seed:sales": "ts-node -r tsconfig-paths/register src/scripts/seedSalesData.ts",
+    "backfill:profile-picture-posts": "ts-node -r tsconfig-paths/register src/scripts/backfillProfilePicturePosts.ts",
+    "backfill:usernames": "ts-node -r tsconfig-paths/register src/scripts/backfillUsernames.ts",
     "backfill:communities": "ts-node -r tsconfig-paths/register src/scripts/backfillCommunities.ts",
     "backfill:social-actor-types": "ts-node -r tsconfig-paths/register src/scripts/backfillSocialActorTypes.ts",
     "backfill:operator-type": "ts-node -r tsconfig-paths/register src/scripts/backfillOperatorType.ts",
@@ -40,7 +42,9 @@
     "seed:menu-demo": "ts-node -r tsconfig-paths/register src/scripts/seedMenuDemo.ts",
     "yoco:register-webhook": "ts-node -r tsconfig-paths/register src/scripts/yocoRegisterWebhook.ts",
     "migrate:wallet-indexes": "ts-node -r tsconfig-paths/register src/scripts/migrate-wallet-indexes.ts",
-    "migrate:weekend-indexes": "ts-node -r tsconfig-paths/register src/scripts/migrate-weekend-indexes.ts"
+    "migrate:weekend-indexes": "ts-node -r tsconfig-paths/register src/scripts/migrate-weekend-indexes.ts",
+    "migrate:product-barcode-index": "ts-node -r tsconfig-paths/register src/scripts/migrate-product-barcode-index.ts",
+    "migrate:venue-selling-indexes": "ts-node -r tsconfig-paths/register src/scripts/migrate-venue-selling-indexes.ts"
   },
   "keywords": [
     "api",

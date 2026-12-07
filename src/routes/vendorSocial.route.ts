@@ -1,3 +1,5 @@
+import { ConsumerReadsController } from '@controllers/consumerReads.controller';
+import { OnboardingController } from '@controllers/onboarding.controller';
 import { Router } from 'express';
 import { authenticateTickets } from '@middleware/ticketsAuth.middleware';
 import { requireProfilePhoto } from '@middleware/requirePhoto.middleware';
@@ -10,6 +12,8 @@ import { AccountActivityController } from '@controllers/accountActivity.controll
 // /api/tickets/social — see src/app.ts, placed before the broader
 // /api/tickets mount so these specific paths aren't shadowed.
 const router = Router();
+
+router.get('/me/onboarding', authenticateTickets, OnboardingController.status);
 
 router.get('/me', authenticateTickets, VendorSocialController.me);
 // Brand nearby opt-in — exact path, registered before the '/users/:username'
@@ -37,6 +41,8 @@ router.delete('/block/:userId', authenticateTickets, VendorSocialController.unbl
 
 // Brand "who to follow / what's near me / for you" surfaces — the organizer
 // equivalents of the buyer /api/social/{suggestions,recommendations,nearby}.
+router.get('/suggestions/accounts', authenticateTickets, ConsumerReadsController.suggestedAccounts);
+router.get('/onboarding/people', authenticateTickets, ConsumerReadsController.onboardingPeople);
 router.get('/suggestions/people', authenticateTickets, VendorConsumerReadsController.suggestedPeople);
 router.get('/suggestions/organizers', authenticateTickets, VendorConsumerReadsController.suggestedOrganizers);
 router.get('/recommendations', authenticateTickets, VendorConsumerReadsController.recommendations);
@@ -53,6 +59,8 @@ router.get('/me/following/events', authenticateTickets, VendorConsumerReadsContr
 // actor-shaped already, so nothing below the controller changed.
 router.post('/stories', authenticateTickets, requireProfilePhoto, StoryController.createAsVendor);
 router.post('/stories/:id/finalize', authenticateTickets, requireProfilePhoto, StoryController.finalizeAsVendor);
+router.get('/stories/new-users', authenticateTickets, StoryController.newUsersAsVendor);
+router.get('/stories/online', authenticateTickets, StoryController.onlineAsVendor);
 router.get('/stories', authenticateTickets, StoryController.listAsVendor);
 router.post('/stories/:id/seen', authenticateTickets, StoryController.seenAsVendor);
 router.post('/stories/:id/like', authenticateTickets, StoryController.likeAsVendor);

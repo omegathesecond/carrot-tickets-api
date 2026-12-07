@@ -18,6 +18,7 @@ export enum TicketPdfStatus {
 
 export enum PaymentMethod {
   CASH = 'cash',
+  POS_PAYMENT = 'pos_payment',
   KESHLESS_WALLET = 'keshless_wallet',
   MTN_MOMO = 'mtn_momo',
   PEACH_CARD = 'peach_card',
@@ -41,6 +42,7 @@ export enum SalesChannel {
 }
 
 export interface ITicket extends Document {
+  registration?: import("../registration/form").TicketRegistration;
   _id: Types.ObjectId;
 
   // Ticket Identification
@@ -86,6 +88,7 @@ export interface ITicket extends Document {
 }
 
 export interface ITicketSale extends Document {
+  registrations?: Array<import("../registration/form").TicketRegistration | null>;
   coupon?: import('./eventCoupon.interface').CouponSnapshot;
   _id: Types.ObjectId;
 

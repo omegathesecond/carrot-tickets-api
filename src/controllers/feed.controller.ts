@@ -23,9 +23,12 @@ export class FeedController {
     // spec §1) — see FeedOpts.promoteHot's doc comment for why this can't be
     // derived server-side.
     const promoteHot = req.query['promoteHot'] === 'true';
+    if (req.query['surface'] !== undefined && req.query['surface'] !== 'home') return ApiResponseUtil.validationError(res, 'Invalid feed surface');
+    const previousTop = typeof req.query['previousTop'] === 'string' ? req.query['previousTop'].split(',') : [];
+    if (previousTop.length > 5 || previousTop.some(id => !/^[a-f\d]{24}$/i.test(id))) return ApiResponseUtil.validationError(res, 'Invalid previous top posts');
     const actor = await resolveActorFromRequest(req).catch(() => null);
     try {
-      const { items, nextCursor } = await getFeed({ tab, cursor, actor: actor ?? undefined, category, promoteHot });
+      const { items, nextCursor } = await getFeed({ tab, cursor, actor: actor ?? undefined, category, promoteHot, previousTop, surface: req.query['surface'] === 'home' ? 'home' : undefined });
       if (actor) {
         // Platform-staff moderator? Same rule as requireSuperAdminOrPermission
         // (MODERATE_SOCIAL) — computed once from the token, identical for every
@@ -34,7 +37,7 @@ export class FeedController {
         // mirror viewerIsAuthor's shape.
         const staff = (req as any).ticketsUser;
         const canModerate =
-          !!staff?.isSuperAdmin || (staff?.permissions || []).includes(TicketsPermission.MODERATE_SOCIAL);
+          !!staff?.isSuperAdmin || (staff?.permissions || []).includes(TicketsPermission.HIDE_FEED_POSTS);
 
         const updateIds = items.filter((i) => i.type === 'update').map((i) => i.id);
         if (updateIds.length) {
@@ -64,6 +67,10 @@ export class FeedController {
           }
         }
 
+        for (const i of items as any[]) {
+          if (i.type === 'weekendRecap') for (const post of i.posts) post.viewerCanModerate = canModerate;
+        }
+
         // A 'hot' slide's real posts are each item inside its `items` array,
         // not the slide itself (the slide's own `id` is a synthetic
         // `hot-<firstItemId>` key) — same viewerReactions treatment as the
@@ -73,7 +80,7 @@ export class FeedController {
           const rx = await getViewerReactions(hotItemIds, actor);
           for (const i of items as FeedSlide[]) {
             if (i.type !== 'hot') continue;
-            for (const it of (i as any).items) it.viewerReactions = rx[it.id] ?? null;
+            for (const it of (i as any).items) { it.viewerReactions = rx[it.id] ?? null; it.viewerCanModerate = canModerate; }
           }
         }
       }

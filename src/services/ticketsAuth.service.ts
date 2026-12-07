@@ -1,3 +1,4 @@
+import { TicketsPermission } from '@interfaces/ticketsPermission.interface';
 import mongoose, { ClientSession } from 'mongoose';
 import jwt, { SignOptions } from 'jsonwebtoken';
 import crypto from 'crypto';
@@ -45,9 +46,9 @@ export class TicketsAuthService {
     if (!Number.isInteger(decoded.authVersion)) throw new SessionAuthError();
     if (decoded.userType === 'buyer') {
       if (!decoded.buyerId) throw new SessionAuthError();
-      const buyer = await Buyer.findById(decoded.buyerId).select('authVersion phone email');
+      const buyer = await Buyer.findById(decoded.buyerId).select('authVersion phone email canHideFeedPosts');
       if (!buyer || buyer.authVersion !== decoded.authVersion) throw new SessionAuthError();
-      return { ...decoded, userPhone: buyer.phone, userEmail: buyer.email };
+      return { ...decoded, isSuperAdmin: false, permissions: buyer.canHideFeedPosts ? [TicketsPermission.HIDE_FEED_POSTS] : [], userPhone: buyer.phone, userEmail: buyer.email };
     }
     if (decoded.userType !== 'vendor' && decoded.userType !== 'sub-user') throw new SessionAuthError();
     const vendor = await Vendor.findById(decoded.vendorId).select('authVersion isActive apps operatorType isSuperAdmin');

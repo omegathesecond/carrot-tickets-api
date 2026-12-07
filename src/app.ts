@@ -1,3 +1,5 @@
+import { enforceOnboarding } from '@middleware/onboarding.middleware';
+import { publicTagWithdrawalRoutes, adminTagWithdrawalRoutes } from '@routes/tagWithdrawal.route';
 import dotenv from 'dotenv';
 
 // Load environment variables first (SENTRY_DSN etc. must be in process.env
@@ -9,7 +11,7 @@ dotenv.config();
 import { initSentry, isSentryInitialised } from '@config/sentry.config';
 initSentry();
 
-import express, { Application, Request, Response } from 'express';
+import express, { Application, Request, Response, NextFunction } from 'express';
 import mongoose from 'mongoose';
 import helmet from 'helmet';
 import compression from 'compression';
@@ -26,6 +28,7 @@ import { requireTextQuery } from '@middleware/queryParams.middleware';
 import { startBackgroundTasks } from '@/tasks/backgroundTasks';
 import { migrateReviewIndexes } from '@/scripts/migrate-review-indexes';
 import { migrateWalletIndexes } from '@/scripts/migrate-wallet-indexes';
+import { ensurePreparationCategories } from '@/scripts/ensurePreparationCategories';
 import { migrateServiceCategories } from '@/scripts/migrateServiceCategories';
 import { migrateLegacyEventCategories } from '@/scripts/migrateLegacyEventCategories';
 import { migrateWeekendIndexes } from '@/scripts/migrate-weekend-indexes';
@@ -41,9 +44,12 @@ import deltapayRoutes from '@routes/deltapay.route';
 import yocoRoutes from '@routes/yoco.route';
 import { boot } from './boot';
 import yebopayRoutes from '@routes/yebopay.route';
+import { serviceAuth } from '@middleware/serviceAuth.middleware';
+import { TagWithdrawalPayoutService } from '@services/tagWithdrawalPayout.service';
 import resellerRoutes from '@routes/reseller.route';
 import resellerAdminRoutes from '@routes/resellerAdmin.route';
 import eventPayoutRoutes from '@routes/eventPayout.route';
+import guaranteeRoutes from '@routes/guarantee.route';
 import operatorRoutes from '@routes/operator.route';
 import merchantRoutes from '@routes/merchant.route';
 import cashierRoutes from '@routes/cashier.route';
@@ -148,6 +154,13 @@ app.get('/health', (_req: Request, res: Response) => {
   });
 });
 
+// Cloud Scheduler supplies the existing service key and system actor context.
+// A request-driven sweep also works when Cloud Run idles background timers.
+app.post('/internal/withdrawals/reconcile', serviceAuth, async (_req: Request, res: Response, next: NextFunction) => {
+  try { res.json({ success: true, processed: await TagWithdrawalPayoutService.sweep() }); }
+  catch (error) { next(error); }
+});
+
 // API Documentation — OFF by default, opt in with API_DOCS_ENABLED=true.
 //
 // The docs describe every route including admin, payout, withdrawal and
@@ -175,6 +188,7 @@ if (process.env['API_DOCS_ENABLED'] === 'true') {
 }
 
 // API Routes
+app.use(enforceOnboarding);
 app.use('/api/tickets/updates', vendorUpdateRoutes);   // Vendor-authored updates (organizer dashboard) - mounted before the broader /api/tickets below so this specific path isn't shadowed
 app.use('/api/tickets/transport', transportRoutes);    // Vendor bus/shuttle inventory - before the broad /api/tickets
 app.use('/api/tickets/social', vendorSocialRoutes);   // Vendor (brand) social graph — before the broad /api/tickets
@@ -183,11 +197,14 @@ app.use('/api/marketplace', marketplaceRoutes);
 app.use('/api/tickets', ticketsRoutes);
 app.use('/api/reseller/transport', transportPosRoutes); // POS bus selling + boarding - before the broad /api/reseller
 app.use('/api/reseller', resellerRoutes);
+app.use('/api/admin/tag-withdrawals', adminTagWithdrawalRoutes);
 app.use('/api/admin', resellerAdminRoutes);
 app.use('/api/payout-requests', eventPayoutRoutes);
+app.use('/api/guarantees', guaranteeRoutes);
 app.use('/api/media', mediaRoutes);
 app.use('/api/public/updates', updateRoutes);          // Buyer updates (Discover feed) - mounted before the broader /api/public below
 app.use('/api/public/whats-hot', whatsHotRoutes);      // What's Hot This Weekend See All page - mounted before the broader /api/public below
+app.use('/api/public/tag-withdrawals', publicTagWithdrawalRoutes);
 app.use('/api/public', publicRoutes);                  // Public routes - no auth required
 app.use('/api/public/purchase/peach-card', cardRoutes);      // Peach card webhook (unauthenticated)
 app.use('/api/public/purchase/deltapay', deltapayRoutes);    // DeltaPay return + session callback (unauthenticated)
@@ -235,6 +252,7 @@ if (process.env['NODE_ENV'] !== 'test') {
  */
 async function initAfterConnect(): Promise<void> {
   await migrateServiceCategories();
+  await ensurePreparationCategories();
   console.log(`📦 Database: ${mongoose.connection.name}`);
   // Log detailed database configuration
   logDatabaseConfig();

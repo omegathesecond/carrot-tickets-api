@@ -110,6 +110,23 @@ export interface YeboPayCheckoutStatusResult {
   currency?: string;
 }
 
+export interface YeboPayDisbursement {
+  id: string;
+  status: 'PENDING' | 'SUCCEEDED' | 'FAILED';
+  amount: string;
+  currency: string;
+  channel: string;
+  payee_msisdn: string;
+  livemode: boolean;
+  external_ref: string | null;
+  operator_reference: string | null;
+  failure_code: string | null;
+  failure_reason: string | null;
+  metadata: Record<string, unknown>;
+}
+
+export const WITHDRAWAL_CHANNEL = 'SZ.MTN_MOMO';
+
 export interface YeboPayWebhookVerifyInput {
   /** The EXACT bytes YeboPay POSTed — any re-serialisation invalidates the signature. */
   rawBody: string;
@@ -243,6 +260,75 @@ export class YeboPayClient {
       amount: data.amount,
       currency: data.currency,
     };
+  }
+
+  private operatorCallbackUrl(): string {
+    const configured = process.env['MTN_MOMO_CALLBACK_URL'];
+    if (!configured || !process.env['YEBOPAY_MTN_CHANNEL_ID']) throw new Error('Carrot MTN withdrawal callback is not configured');
+    const url = new URL(configured);
+    if (url.protocol !== 'https:') throw new Error('Carrot MTN withdrawal callback must use HTTPS');
+    return `${url.origin}/api/momo/disbursements/callback`;
+  }
+
+  /** After-event withdrawals require an explicitly enabled, production channel. */
+  async assertWithdrawalsReady(msisdn: string): Promise<void> {
+    if (process.env['YEBOPAY_WITHDRAWALS_ENABLED'] !== 'true')
+      throw new Error('Automatic MTN withdrawals are not enabled; contact Carrot support');
+    if (!this.apiKey || this.isTestMode()) throw new Error('Automatic MTN withdrawals require a live YeboPay key');
+    const response = await fetch(`${this.baseUrl}/v1/channels`, { headers: this.headers(), signal: AbortSignal.timeout(15_000) });
+    const body: any = await response.json();
+    if (!response.ok || !body.success || !Array.isArray(body.data)) throw new Error('Could not verify the YeboPay withdrawal channel');
+    const channel = body.data.find((row: any) => row.channel === WITHDRAWAL_CHANNEL);
+    if (!channel || channel.mode !== 'PRODUCTION' || channel.disbursements !== true || channel.currency !== 'SZL')
+      throw new Error('Carrot MTN disbursements are not ready for live withdrawals; contact Carrot support');
+    const readiness = await fetch(`${this.baseUrl}/v1/disbursements/readiness?${new URLSearchParams({ channel: WITHDRAWAL_CHANNEL, msisdn, operator_callback_url: this.operatorCallbackUrl() })}`, {
+      headers: this.headers(), signal: AbortSignal.timeout(15_000),
+    });
+    const ready: any = await readiness.json();
+    if (!readiness.ok || ready.success !== true || ready.data?.ready !== true || ready.data?.livemode !== true || ready.data?.mode !== 'PRODUCTION')
+      throw new Error('Carrot cannot send MTN withdrawals right now. Its payout account or YeboPay transaction credits need attention. Please contact Carrot support.');
+    // A missing read scope must be caught BEFORE any balance is reserved.
+    await this.findDisbursement('carrot-withdrawal-readiness');
+  }
+
+  private async disbursementRequest(path: string, init: RequestInit = {}, allowNotFound = false): Promise<YeboPayDisbursement | null> {
+    const response = await fetch(`${this.baseUrl}/v1/disbursements${path}`, {
+      ...init, headers: { ...this.headers(), ...init.headers }, signal: AbortSignal.timeout(25_000),
+    });
+    const body: any = await response.json();
+    // A missing route or an upstream proxy 404 is NOT proof of an unsent payment.
+    if (allowNotFound && response.status === 404 && body.code === 'DISBURSEMENT_NOT_FOUND') return null;
+    if (!response.ok || body.success !== true) throw new Error(`YeboPay disbursement request failed (HTTP ${response.status})`);
+    const data = body.data;
+    if (!data || typeof data.id !== 'string' || !['PENDING', 'SUCCEEDED', 'FAILED'].includes(data.status) ||
+        !Number.isFinite(Number(data.amount)) || Number(data.amount) <= 0 || typeof data.currency !== 'string' ||
+        typeof data.payee_msisdn !== 'string' || typeof data.livemode !== 'boolean')
+      throw new Error('YeboPay returned an invalid disbursement response');
+    return data;
+  }
+
+  findDisbursement(reference: string): Promise<YeboPayDisbursement | null> {
+    return this.disbursementRequest(`/by-reference/${encodeURIComponent(reference)}`, {}, true);
+  }
+
+  async getDisbursement(id: string): Promise<YeboPayDisbursement> {
+    const result = await this.disbursementRequest(`/${encodeURIComponent(id)}`);
+    if (!result) throw new Error('YeboPay disbursement not found');
+    return result;
+  }
+
+  async sendWithdrawal(input: { withdrawalId: string; eventId: string; amount: number; msisdn: string; reference: string }): Promise<YeboPayDisbursement> {
+    if (process.env['YEBOPAY_WITHDRAWALS_ENABLED'] !== 'true' || !this.apiKey || this.isTestMode())
+      throw new Error('Live automatic withdrawals are not configured');
+    const result = await this.disbursementRequest('', {
+      method: 'POST', headers: { 'Idempotency-Key': input.reference },
+      body: JSON.stringify({ channel: WITHDRAWAL_CHANNEL, own_channel_only: true, msisdn: input.msisdn, amount: input.amount, currency: 'SZL',
+        operator_callback_url: this.operatorCallbackUrl(),
+        description: 'Carrot Tickets after-event withdrawal',
+        metadata: { source: 'carrot_tickets', purpose: 'after_event_withdrawal', withdrawal_id: input.withdrawalId, event_id: input.eventId } }),
+    });
+    if (!result) throw new Error('YeboPay did not return the withdrawal');
+    return result;
   }
 
   /**

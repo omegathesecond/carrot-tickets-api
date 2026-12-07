@@ -24,7 +24,7 @@ export class MeetupService {
   static async request(requester: IBuyer, targetId: string): Promise<{ id: string; status: MeetupStatus }> {
     const requesterId = String(requester._id);
     if (!HEX24.test(targetId)) throw new HttpError(400, 'Invalid user id');
-    if (requesterId === targetId) throw new HttpError(400, 'You cannot meet up with yourself');
+    if (requesterId === targetId) throw new HttpError(400, 'You cannot hang out with yourself');
 
     const target = await Buyer.findById(targetId).select('username');
     if (!target || !target.username) throw new HttpError(404, 'User not found');
@@ -60,8 +60,8 @@ export class MeetupService {
     NotificationDispatcher.dispatchAsync(
       [targetId],
       'meetup_request',
-      displayName(requester),
-      'wants to meet up',
+      'Pending Hangout Request',
+      `${displayName(requester)} wants to hang out`,
       { buyerId: requesterId, username: requester.username ?? null, meetupId: String(row._id) },
       requesterId
     );
@@ -94,7 +94,7 @@ export class MeetupService {
       [String(updated.requesterId)],
       'meetup_accepted',
       displayName(target),
-      'accepted your meetup',
+      'accepted your hangout request',
       { buyerId: String(target._id), username: target.username ?? null, meetupId: id },
       String(target._id)
     );

@@ -20,6 +20,7 @@ export interface CreateEventParams {
   name: string;
   description?: string;
   venue: string;
+  eventLocation?: { lat: number; lng: number } | null;
   eventDate: Date;
   startTime: Date;
   endTime: Date;
@@ -45,9 +46,11 @@ export interface CreateEventParams {
 
 export interface UpdateEventParams {
   purchaseCharge?: import('@utils/purchaseCharge.util').PurchaseCharge | null;
+  withdrawalFee?: import('@utils/purchaseCharge.util').PurchaseCharge | null;
   name?: string;
   description?: string;
   venue?: string;
+  eventLocation?: { lat: number; lng: number } | null;
   eventDate?: Date;
   startTime?: Date;
   endTime?: Date;
@@ -123,6 +126,7 @@ export class EventService {
         name: params.name,
         description: params.description,
         venue: params.venue,
+        eventLocation: params.eventLocation,
         eventDate: params.eventDate,
         startTime: params.startTime,
         endTime: params.endTime,
@@ -408,6 +412,8 @@ export class EventService {
           (updates.name !== undefined && updates.name !== event.name) ||
           (updates.description !== undefined && updates.description !== event.description) ||
           (updates.venue !== undefined && updates.venue !== event.venue) ||
+          (updates.eventLocation !== undefined &&
+            (updates.eventLocation?.lat !== event.eventLocation?.lat || updates.eventLocation?.lng !== event.eventLocation?.lng)) ||
           (updates.eventDate !== undefined && !sameInstant(updates.eventDate, event.eventDate)) ||
           (updates.startTime !== undefined && !sameInstant(updates.startTime, event.startTime)) ||
           (updates.endTime !== undefined && !sameInstant(updates.endTime, event.endTime)) ||
@@ -439,17 +445,19 @@ export class EventService {
         }
       }
 
-      if (updates.purchaseCharge !== undefined) {
-        const { error } = purchaseChargeSchema.validate(updates.purchaseCharge, { convert: false });
+      for (const field of ['purchaseCharge', 'withdrawalFee'] as const) {
+        if (updates[field] === undefined) continue;
+        const { error } = purchaseChargeSchema.validate(updates[field], { convert: false });
         if (error) throw new HttpError(400, error.message);
-        if (!event.cashless) throw new HttpError(400, 'Purchase charges require a cashless event');
-        event.purchaseCharge = updates.purchaseCharge;
+        if (!event.cashless) throw new HttpError(400, 'Fees require a cashless event');
+        event[field] = updates[field];
       }
 
       // Update fields
       if (updates.name) event.name = updates.name;
       if (updates.description !== undefined) event.description = updates.description;
       if (updates.venue) event.venue = updates.venue;
+      if (updates.eventLocation !== undefined) event.eventLocation = updates.eventLocation;
       if (updates.eventDate) event.eventDate = updates.eventDate;
       if (updates.startTime) event.startTime = updates.startTime;
       if (updates.endTime) event.endTime = updates.endTime;

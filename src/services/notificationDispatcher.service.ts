@@ -6,6 +6,8 @@ import { BlockService } from '@services/block.service';
 import { isBuyerOnline } from '@utils/buyerOnline.util';
 
 export const PREF_BY_TYPE: Record<NotificationType, keyof NotificationPrefs> = {
+  dashboard_viewer_invite: 'social',
+  guarantee_status: 'social',
   payout_status: 'social',
   market_application: 'social',
   announcement: 'announcements',
@@ -25,6 +27,7 @@ export const PREF_BY_TYPE: Record<NotificationType, keyof NotificationPrefs> = {
   // directly), so this entry exists only for Record<NotificationType,…>
   // exhaustiveness.
   enquiry_received: 'social',
+  preparation_update: 'social',
   story_like: 'social',
   // Vendor low-stock alerts bypass this buyer dispatcher entirely (written
   // directly via NotificationService.create — see cashless stock Slice 3

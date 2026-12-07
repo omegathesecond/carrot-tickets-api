@@ -1,3 +1,4 @@
+import { OnboardingController } from '@controllers/onboarding.controller';
 import { Router } from 'express';
 import { authenticateBuyer, optionalTicketsAuth } from '@middleware/ticketsAuth.middleware';
 import { requireProfilePhoto } from '@middleware/requirePhoto.middleware';
@@ -9,6 +10,8 @@ import { MeetupController } from '@controllers/meetup.controller';
 import { AccountActivityController } from '@controllers/accountActivity.controller';
 
 const router = Router();
+
+router.get('/me/onboarding', authenticateBuyer, OnboardingController.status);
 
 router.get('/me', authenticateBuyer, SocialProfileController.me);
 router.get('/me/saved', authenticateBuyer, ConsumerReadsController.mySaved);
@@ -41,6 +44,8 @@ router.get('/following/:targetType/:targetId', optionalTicketsAuth, SocialProfil
 router.post('/block', authenticateBuyer, SocialProfileController.blockUser);
 router.post('/presence', authenticateBuyer, SocialProfileController.presence);
 router.delete('/block/:userId', authenticateBuyer, SocialProfileController.unblockUser);
+router.get('/suggestions/accounts', authenticateBuyer, ConsumerReadsController.suggestedAccounts);
+router.get('/onboarding/people', authenticateBuyer, ConsumerReadsController.onboardingPeople);
 router.get('/suggestions/people', authenticateBuyer, ConsumerReadsController.suggestedPeople);
 router.get('/suggestions/organizers', authenticateBuyer, ConsumerReadsController.suggestedOrganizers);
 router.get('/recommendations', authenticateBuyer, ConsumerReadsController.recommendations);
@@ -54,6 +59,8 @@ router.delete('/meetups/:id', authenticateBuyer, MeetupController.cancel);
 // rest of the fixed-segment routes, same reasoning as '/users/search' below.
 router.post('/stories', authenticateBuyer, requireProfilePhoto, StoryController.create);
 router.post('/stories/:id/finalize', authenticateBuyer, requireProfilePhoto, StoryController.finalize);
+router.get('/stories/new-users', authenticateBuyer, StoryController.newUsers);
+router.get('/stories/online', authenticateBuyer, StoryController.online);
 router.get('/stories', authenticateBuyer, StoryController.list);
 router.post('/stories/:id/seen', authenticateBuyer, StoryController.seen);
 router.post('/stories/:id/like', authenticateBuyer, StoryController.like);

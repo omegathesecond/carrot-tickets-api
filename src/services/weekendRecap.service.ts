@@ -22,14 +22,11 @@ const VISIBLE_FILTER = { category: 'weekend_recap', status: 'active', 'media.sta
  * Shortlists recent Weekend Recap posts for the Home-feed slot, excluding
  * ones already served this session (`excludeIds`, same "don't repeatedly
  * show the same content" convention as Vote's `cur.v`/Event Plan's `cur.p`).
- * `forYou` mirrors feed.service's Discover-only admin-moderation filter
- * (hiddenFromDiscoverAt) — the 'following' tab and profile/event/See-All
- * surfaces deliberately keep admin-hidden posts, same as regular updates.
+ * The feed surface selects its own moderation stamp.
  */
-export async function weekendRecapCandidates(limit: number, excludeIds: string[], forYou: boolean): Promise<IUpdate[]> {
-  const query: any = { ...VISIBLE_FILTER };
+export async function weekendRecapCandidates(limit: number, excludeIds: string[], surface: 'home' | 'discover'): Promise<IUpdate[]> {
+  const query: any = { ...VISIBLE_FILTER, [surface === 'home' ? 'hiddenFromHomeAt' : 'hiddenFromDiscoverAt']: null };
   if (excludeIds.length) query._id = { $nin: excludeIds.map((id) => new Types.ObjectId(id)) };
-  if (forYou) query.hiddenFromDiscoverAt = null;
   // Over-fetch a recent slice so rankWeekendRecapCandidates has real Sun-Tue
   // vs. older material to boost between, then trims to `limit` after ranking.
   return Update.find(query).sort({ createdAt: -1 }).limit(Math.max(limit * 4, 20));

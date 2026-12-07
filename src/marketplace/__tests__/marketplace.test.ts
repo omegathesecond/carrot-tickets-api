@@ -9,6 +9,7 @@ import {
   MarketCertificate,
   MarketOpportunity,
   MarketProfile,
+  MarketExperiencePhoto,
 } from '../models';
 import { Notification } from '@models/notification.model';
 import { NotificationService } from '@services/notification.service';
@@ -66,11 +67,9 @@ const opportunity = {
   scope: 'date',
   applicationDeadline: '2099-11-10T12:00:00Z',
   paymentDeadline: '2099-11-12T12:00:00Z',
-  capacity: 1,
-  stallSizes: ['2 × 2 m', '3 × 3 m'],
+  stallTypes: [{ name: 'Standard Stall', price: 100, spaces: 1, ticketsIncluded: 0 }],
   stall: profile.stall,
   currency: 'SZL',
-  stallFee: 100,
   feeTiers: [],
   optionalCharges: [],
   cancellationTerms: 'Refund before deadline.',
@@ -79,9 +78,13 @@ const opportunity = {
 };
 const auth = (req: request.Test, who: mongoose.Types.ObjectId = provider) =>
   req.set('Authorization', 'Bearer ' + who);
+const photosFor = (who: mongoose.Types.ObjectId) => Array.from({ length: 6 }, (_, index) => `https://cdn.example.com/${who}/${index}.jpg`);
 const createProfile = async (who = provider, overrides = {}) => {
+  const experiencePhotos = photosFor(who);
+  for (const url of experiencePhotos) await MarketExperiencePhoto.updateOne({ url }, { ownerId: who, url }, { upsert: true });
   const res = await auth(request(app).post(endpoint + '/profiles'), who).send({
     ...profile,
+    experiencePhotos,
     ...overrides,
   });
   expect(res.status).toBe(200);
@@ -113,7 +116,7 @@ const apply = (
   auth(
     request(app).post(endpoint + '/opportunities/' + marketId + '/apply'),
     who,
-  ).send({ profileId, date, ...extra });
+  ).send({ profileId, date, stallType: 'Standard Stall', ...extra });
 const upload = (profileId: string, expiresAt = '2099-11-19', who = provider) =>
   auth(
     request(app).post(endpoint + '/profiles/' + profileId + '/certificates'),
@@ -164,7 +167,7 @@ it('publishes, searches literal text, filters fees and dates and sorts by the ne
     dates: ['2099-10-10'],
     applicationDeadline: '2099-10-01',
     paymentDeadline: '2099-10-02',
-    stallFee: 50,
+    stallTypes: [{ name: 'Standard Stall', price: 50, spaces: 1, ticketsIncluded: 0 }],
   });
   const list = await request(app).get(endpoint + '/opportunities');
   expect(list.status).toBe(200);
@@ -260,7 +263,7 @@ it('enforces profile ownership and private document access, including authorised
       await auth(
         request(app).put(endpoint + '/profiles/' + profileId),
         organiser,
-      ).send(profile)
+      ).send({ ...profile, experiencePhotos: photosFor(provider) })
     ).status,
   ).toBe(404);
   const profiles = await auth(request(app).get(endpoint + '/profiles'));
@@ -274,7 +277,7 @@ it('uses an immutable application snapshot, permits per-market adjustments and b
   const profileId = await createProfile();
   const marketId = await createOpportunity();
   const response = await apply(marketId, profileId, '2099-11-18', provider, {
-    overrides: { ...profile, contactName: 'Market contact' },
+    overrides: { ...profile, experiencePhotos: photosFor(provider), contactName: 'Market contact' },
   });
   expect(response.status).toBe(200);
   expect(response.body.data.profile.contactName).toBe('Market contact');
@@ -427,7 +430,7 @@ it('enforces pause, close, deadlines, regular trader scope and immutable terms a
   const edit = await auth(
     request(app).put(endpoint + '/manage/opportunities/' + marketId),
     organiser,
-  ).send({ ...opportunity, scope: 'regular', stallFee: 999 });
+  ).send({ ...opportunity, scope: 'regular', stallTypes: [{ name: 'Standard Stall', price: 999, spaces: 1, ticketsIncluded: 0 }] });
   expect(edit.status).toBe(409);
   const permittedEdit = await auth(
     request(app).put(endpoint + '/manage/opportunities/' + marketId),
@@ -478,6 +481,75 @@ it('enforces pause, close, deadlines, regular trader scope and immutable terms a
       ).send({ status: 'published' })
     ).status,
   ).toBe(409);
+});
+it('allows ticket quantity corrections while preserving submitted application terms', async () => {
+  const marketId = await createOpportunity();
+  const profileId = await createProfile();
+  await MarketOpportunity.updateOne({ _id: marketId }, { $unset: { 'stallTypes.0.ticketsIncluded': 1 } });
+  const submitted = await apply(marketId, profileId);
+  expect(submitted.status).toBe(200);
+  const edit = (ticketsIncluded: number, price = 100) => auth(
+    request(app).put(endpoint + '/manage/opportunities/' + marketId), organiser,
+  ).send({ ...opportunity, description: 'Updated description', stallTypes: [{ name: 'Standard Stall', price, spaces: 1, ticketsIncluded }] });
+  expect((await edit(2, 999)).status).toBe(409);
+  const result = await edit(2);
+  expect(result.status).toBe(200);
+  expect(result.body.data.stallTypes[0].ticketsIncluded).toBe(2);
+  const existing = await MarketApplication.findById(submitted.body.data._id).lean();
+  expect(existing!.terms.ticketsIncluded).toBeUndefined();
+  const nextProfile = await createProfile(provider, { businessName: 'Another studio' });
+  const next = await apply(marketId, nextProfile);
+  expect(next.status).toBe(200);
+  expect(next.body.data.terms.ticketsIncluded).toBe(2);
+  expect((await edit(0)).status).toBe(200);
+  expect((await MarketApplication.findById(next.body.data._id).lean())!.terms.ticketsIncluded).toBe(2);
+});
+it('updates an expired application deadline without changing submitted applications', async () => {
+  const profileId = await createProfile();
+  const marketId = await createOpportunity();
+  const submitted = await apply(marketId, profileId);
+  expect(submitted.status).toBe(200);
+  await MarketOpportunity.updateOne({ _id: marketId }, { applicationDeadline: new Date('2000-01-01'), paymentDeadline: new Date('2000-01-02') });
+  const path = endpoint + '/manage/opportunities/' + marketId + '/application-deadline';
+  expect((await auth(request(app).patch(path), provider).send({ paymentDeadline: '2099-11-16T12:00:00Z', applicationDeadline: '2099-11-11T12:00:00Z' })).status).toBe(403);
+  expect((await auth(request(app).patch(path), organiser).send({ paymentDeadline: '2099-11-16T12:00:00Z', applicationDeadline: '2000-01-01' })).status).toBe(400);
+  expect((await auth(request(app).patch(path), organiser).send({ paymentDeadline: '2099-11-16T12:00:00Z', applicationDeadline: '2099-11-26T00:00:00Z' })).status).toBe(400);
+  expect((await MarketOpportunity.findById(marketId).lean())?.applicationDeadline?.toISOString()).toBe('2000-01-01T00:00:00.000Z');
+  expect((await auth(request(app).patch(path), organiser).send({ applicationDeadline: '2099-11-13T12:00:00Z', paymentDeadline: '2000-01-02' })).status).toBe(400);
+  expect((await auth(request(app).patch(path), organiser).send({ applicationDeadline: '2099-11-13T12:00:00Z', paymentDeadline: '2099-11-12T12:00:00Z' })).status).toBe(400);
+  expect((await auth(request(app).patch(path), organiser).send({ applicationDeadline: '2099-11-13T12:00:00Z', paymentDeadline: '2099-11-19T12:00:00Z' })).status).toBe(400);
+  expect((await auth(request(app).patch(path), stranger).send({ paymentDeadline: '2099-11-16T12:00:00Z', applicationDeadline: '2099-11-13T12:00:00Z' })).status).toBe(200);
+  expect((await auth(request(app).patch(endpoint + '/manage/opportunities/' + marketId + '/status'), organiser).send({ status: 'paused' })).status).toBe(200);
+  expect((await auth(request(app).patch(endpoint + '/manage/opportunities/' + marketId + '/status'), organiser).send({ status: 'published' })).status).toBe(200);
+  const saved = await MarketApplication.findById(submitted.body.data._id).lean();
+  expect(saved?.terms.paymentDeadline?.toISOString()).toBe('2099-11-12T12:00:00.000Z');
+  expect(saved?.status).toBe(submitted.body.data.status);
+  expect(String(saved?.opportunityId)).toBe(marketId);
+  const listing = await request(app).get(endpoint + '/opportunities');
+  expect(listing.body.data.items[0].applicationDeadline).toBe('2099-11-13T12:00:00.000Z');
+  const nextProfile = await createProfile(provider, { businessName: 'Another studio' });
+  const next = await apply(marketId, nextProfile);
+  expect(next.status).toBe(200);
+  expect(next.body.data.terms.paymentDeadline).toBe('2099-11-16T12:00:00.000Z');
+  expect(listing.body.data.items[0].paymentDeadline).toBe('2099-11-16T12:00:00.000Z');
+});
+it('reopens after the first trading date while preserving existing application terms', async () => {
+  const profileId = await createProfile(provider);
+  const marketId = await createOpportunity();
+  const submitted = await apply(marketId, profileId);
+  expect(submitted.status).toBe(200);
+  await MarketOpportunity.updateOne({ _id: marketId }, { dates: ['2000-01-01', '2099-11-18', '2099-11-25'], applicationDeadline: new Date('2000-01-01'), paymentDeadline: new Date('2000-01-01') });
+  const path = endpoint + '/manage/opportunities/' + marketId + '/application-deadline';
+  expect((await auth(request(app).patch(path), organiser).send({ applicationDeadline: '2099-11-20T12:00:00Z', paymentDeadline: '2099-11-26T00:00:00Z' })).status).toBe(400);
+  expect((await auth(request(app).patch(path), organiser).send({ applicationDeadline: '2099-11-20T12:00:00Z', paymentDeadline: '2099-11-24T12:00:00Z' })).status).toBe(200);
+  expect((await auth(request(app).patch(endpoint + '/manage/opportunities/' + marketId + '/status'), organiser).send({ status: 'paused' })).status).toBe(200);
+  expect((await auth(request(app).patch(endpoint + '/manage/opportunities/' + marketId + '/status'), organiser).send({ status: 'published' })).status).toBe(200);
+  const saved = await MarketApplication.findById(submitted.body.data._id).lean();
+  expect(saved?.status).toBe(submitted.body.data.status);
+  expect(saved?.terms.paymentDeadline?.toISOString()).toBe('2099-11-12T12:00:00.000Z');
+  const next = await apply(marketId, await createProfile(provider, { businessName: 'Next studio' }));
+  expect(next.status).toBe(200);
+  expect(next.body.data.terms.paymentDeadline).toBe('2099-11-24T12:00:00.000Z');
 });
 it('rejects unknown input, invalid regions, forged file types, missing authentication and sub-user tokens', async () => {
   expect(
@@ -701,6 +773,30 @@ it('uploads organiser posters through existing storage and surfaces storage fail
     else process.env['R2_PUBLIC_URL'] = previous;
   }
 });
+it('accepts only six successfully stored experience photos belonging to the provider', async () => {
+  const previous = process.env['R2_PUBLIC_URL'];
+  process.env['R2_PUBLIC_URL'] = 'https://cdn.example.com';
+  try {
+    const storage = jest.spyOn(R2Service, 'uploadBufferToR2').mockResolvedValue({});
+    const uploadPhoto = () => auth(request(app).post(endpoint + '/experience-photos')).attach('poster', Buffer.from('image'), { filename: 'stall.png', contentType: 'image/png' });
+    const urls: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const result = await uploadPhoto();
+      expect(result.status).toBe(200);
+      urls.push(result.body.data.posterUrl);
+    }
+    expect((await auth(request(app).post(endpoint + '/profiles')).send({ ...profile, experiencePhotos: urls.slice(0, 5) })).status).toBe(400);
+    expect((await auth(request(app).post(endpoint + '/profiles')).send({ ...profile, experiencePhotos: [...urls.slice(0, 5), 'https://example.com/forged.jpg'] })).status).toBe(400);
+    expect((await auth(request(app).post(endpoint + '/profiles'), organiser).send({ ...profile, experiencePhotos: urls })).status).toBe(400);
+    expect((await auth(request(app).post(endpoint + '/profiles')).send({ ...profile, experiencePhotos: urls })).status).toBe(200);
+    storage.mockRejectedValueOnce(new Error('Storage unavailable'));
+    expect((await uploadPhoto()).status).toBe(500);
+    expect(await MarketExperiencePhoto.countDocuments({ ownerId: provider })).toBe(6);
+  } finally {
+    if (previous === undefined) delete process.env['R2_PUBLIC_URL'];
+    else process.env['R2_PUBLIC_URL'] = previous;
+  }
+});
 it('returns the active predefined service catalogue for Marketplace selectors', async () => {
   await ServiceCategory.create([
     { value: 'crafts', label: 'Crafts', isActive: true },
@@ -854,4 +950,127 @@ it('lets buyers use private profiles, certificates and applications without gran
   const reviewed = await auth(request(app).patch(endpoint + '/manage/applications/' + submitted.body.data._id), organiser).send({ status: 'approved' });
   expect(reviewed.status).toBe(200);
   expect(await Notification.findOne({ recipientType: 'buyer', recipientId: String(buyer), type: 'market_application' })).not.toBeNull();
+});
+
+it('stores and exposes included tickets and rejects invalid quantities', async () => {
+  for (const ticketsIncluded of [-1, 1.5, null]) {
+    const res = await auth(request(app).post(endpoint + '/manage/opportunities'), organiser)
+      .send({ ...opportunity, stallTypes: [{ name: 'Stall', price: 75, spaces: 1, ticketsIncluded }] });
+    expect(res.status).toBe(400);
+  }
+  const marketId = await createOpportunity({ stallTypes: [
+    { name: 'Free tickets', price: 75, spaces: 1, ticketsIncluded: 0 },
+    { name: 'Two tickets', price: 150, spaces: 2, ticketsIncluded: 2 },
+  ] });
+  const detail = await request(app).get(endpoint + '/opportunities/' + marketId);
+  expect(detail.body.data.stallTypes).toEqual([
+    expect.objectContaining({ name: 'Free tickets', price: 75, ticketsIncluded: 0 }),
+    expect.objectContaining({ name: 'Two tickets', price: 150, ticketsIncluded: 2 }),
+  ]);
+});
+
+it('tracks approval capacity separately per stall type and date without reserving pending applications', async () => {
+  const marketId = await createOpportunity({ stallTypes: [
+    { name: 'Food Stall', price: 250, spaces: 1, ticketsIncluded: 0 },
+    { name: 'Clothing Stall', price: 75, spaces: 2, ticketsIncluded: 0 },
+  ] });
+  const profiles = await Promise.all([createProfile(), createProfile(provider, { businessName: 'Second' }), createProfile(provider, { businessName: 'Third' })]);
+  const food = await apply(marketId, profiles[0]!, '2099-11-18', provider, { stallType: 'Food Stall' });
+  const food2 = await apply(marketId, profiles[1]!, '2099-11-18', provider, { stallType: 'Food Stall' });
+  const clothing = await apply(marketId, profiles[2]!, '2099-11-18', provider, { stallType: 'Clothing Stall' });
+  expect([food.status, food2.status, clothing.status]).toEqual([200, 200, 200]);
+  expect(food.body.data.terms.stallFee).toBe(250);
+  expect(clothing.body.data.terms.stallFee).toBe(75);
+  let detail = await request(app).get(endpoint + '/opportunities/' + marketId);
+  expect(detail.body.data.approvedByType).toEqual([]);
+  const decide = (a: any) => auth(request(app).patch(endpoint + '/manage/applications/' + a.body.data._id), organiser).send({ status: 'approved' });
+  const concurrent = await Promise.all([decide(food), decide(food2), decide(clothing)]);
+  expect(concurrent.slice(0, 2).map((r) => r.status).sort()).toEqual([200, 409]);
+  expect(concurrent[2]!.status).toBe(200);
+  detail = await request(app).get(endpoint + '/opportunities/' + marketId);
+  expect(detail.body.data.approvedByType).toEqual(expect.arrayContaining([
+    { scope: '2099-11-18', type: 'Food Stall', count: 1 },
+    { scope: '2099-11-18', type: 'Clothing Stall', count: 1 },
+  ]));
+  expect((await apply(marketId, profiles[0]!, '2099-11-25', provider, { stallType: 'Food Stall' })).status).toBe(200);
+  expect((await apply(marketId, profiles[0]!, '2099-11-25', provider, { stallType: 'Unknown' })).status).toBe(400);
+});
+
+it('retains private payment proof on an approved application for its applicant and organiser', async () => {
+  const outsider = new mongoose.Types.ObjectId();
+  const marketId = await createOpportunity();
+  const profileId = await createProfile();
+  const applicationId = (await apply(marketId, profileId)).body.data._id;
+  const proof = { name: 'receipt.pdf', mime: 'application/pdf', file: Buffer.from('%PDF-1.7 receipt').toString('base64') };
+  const post = (who = provider, body = proof) => auth(request(app).post(endpoint + '/applications/' + applicationId + '/payment-proof'), who).send(body);
+  expect((await post()).status).toBe(409);
+  expect((await auth(request(app).patch(endpoint + '/manage/applications/' + applicationId), organiser).send({ status: 'approved' })).status).toBe(200);
+  expect((await post(outsider)).status).toBe(409);
+  expect((await post(provider, { ...proof, file: Buffer.from('fake').toString('base64') })).status).toBe(400);
+  expect((await post()).status).toBe(200);
+  const list = await auth(request(app).get(endpoint + '/applications'));
+  expect(list.body.data.items[0].paymentProof.name).toBe('receipt.pdf');
+  expect(list.body.data.items[0].paymentProof.file).toBeUndefined();
+  const get = (who: mongoose.Types.ObjectId) => auth(request(app).get(endpoint + '/applications/' + applicationId + '/payment-proof'), who);
+  expect((await get(outsider)).status).toBe(404);
+  expect((await get(provider)).status).toBe(200);
+  expect((await get(organiser)).status).toBe(200);
+  expect((await auth(request(app).patch(endpoint + '/manage/applications/' + applicationId), organiser).send({ paymentStatus: 'paid' })).status).toBe(200);
+  expect((await post()).status).toBe(409);
+  expect((await get(organiser)).status).toBe(200);
+});
+
+it('exposes current payment details only to approved applicants and the organiser', async () => {
+  const marketId = await createOpportunity({ paymentDetails: 'Bank account 123' });
+  const profileId = await createProfile();
+  const submitted = await apply(marketId, profileId);
+  expect(submitted.status).toBe(200);
+  const applicationId = submitted.body.data._id;
+  const mine = async () => (await auth(request(app).get(endpoint + '/applications'))).body.data.items[0];
+  expect((await request(app).get(endpoint + '/opportunities')).body.data.items[0].paymentDetails).toBeUndefined();
+  expect((await request(app).get(endpoint + '/opportunities/' + marketId)).body.data.paymentDetails).toBeUndefined();
+  expect((await mine()).opportunityId.paymentDetails).toBeUndefined();
+  expect((await auth(request(app).get(endpoint + '/applications'), stranger)).body.data.items).toHaveLength(0);
+  expect((await auth(request(app).get(endpoint + '/manage/opportunities'), organiser)).body.data.items[0].paymentDetails).toBe('Bank account 123');
+  await MarketApplication.updateOne({ _id: applicationId }, { status: 'declined' });
+  expect((await mine()).opportunityId.paymentDetails).toBeUndefined();
+  await MarketApplication.updateOne({ _id: applicationId }, { status: 'approved' });
+  expect((await mine()).opportunityId.paymentDetails).toBe('Bank account 123');
+  const updated = await auth(request(app).put(endpoint + '/manage/opportunities/' + marketId), organiser).send({ ...opportunity, paymentDetails: 'Mobile money 456' });
+  expect(updated.status).toBe(200);
+  expect((await mine()).opportunityId.paymentDetails).toBe('Mobile money 456');
+});
+
+it('allows only the owner to remove contact details from a closed opportunity', async () => {
+  const marketId = await createOpportunity();
+  await MarketOpportunity.updateOne({ _id: marketId }, { status: 'closed', contactName: 'Jane', contactPhone: '123', contactEmail: 'jane@example.com', applicationDeadline: new Date('2000-01-01') });
+  const url = endpoint + '/manage/opportunities/' + marketId + '/contact';
+  expect((await auth(request(app).patch(url), provider).send({ contactName: '', contactPhone: '', contactEmail: '' })).status).toBe(403);
+  expect((await auth(request(app).patch(url), organiser).send({ contactName: '', contactPhone: '', contactEmail: '', name: 'Changed' })).status).toBe(400);
+  expect((await auth(request(app).patch(url), organiser).send({ contactName: '', contactPhone: '', contactEmail: '' })).status).toBe(200);
+  const saved = await MarketOpportunity.findById(marketId);
+  expect(saved!.contactName).toBe('');
+  expect(saved!.contactPhone).toBe('');
+  expect(saved!.contactEmail).toBe('');
+  expect(saved!.status).toBe('closed');
+});
+
+it('allows only the owner or an admin to delete while retaining applications and payment records', async () => {
+  const marketId = await createOpportunity();
+  const profileId = await createProfile();
+  const submitted = await apply(marketId, profileId);
+  expect(submitted.status).toBe(200);
+  const applicationId = submitted.body.data._id;
+  await MarketApplication.updateOne({ _id: applicationId }, { $set: { paymentStatus: 'paid' } });
+  const url = endpoint + '/manage/opportunities/' + marketId;
+  expect((await auth(request(app).delete(url), provider)).status).toBe(403);
+  expect((await auth(request(app).delete(url), organiser)).status).toBe(200);
+  expect((await MarketOpportunity.findById(marketId))?.status).toBe('deleted');
+  expect((await MarketApplication.findById(applicationId))?.paymentStatus).toBe('paid');
+  expect((await apply(marketId, profileId, '2099-11-25')).status).toBe(409);
+  expect((await auth(request(app).get(endpoint + '/opportunities/' + marketId))).status).toBe(404);
+  expect((await auth(request(app).get(url + '/applications'), organiser)).body.data.items).toHaveLength(1);
+  expect((await auth(request(app).patch(url + '/status'), organiser).send({ status: 'published' })).status).toBe(409);
+  const otherId = await createOpportunity();
+  expect((await auth(request(app).delete(endpoint + '/manage/opportunities/' + otherId), stranger)).status).toBe(200);
 });

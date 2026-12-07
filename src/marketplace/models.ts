@@ -24,6 +24,7 @@ export const profileFields = {
   availability: [String],
   stall,
   sellsFood: Boolean,
+  experiencePhotos: [String],
 };
 const profile = new Schema(
   { ownerId: ref, revision: { type: Number, default: 0 }, ...profileFields },
@@ -31,6 +32,7 @@ const profile = new Schema(
 );
 profile.index({ ownerId: 1, _id: 1 });
 export const MarketProfile = model('MarketProfile', profile);
+export const MarketExperiencePhoto = model('MarketExperiencePhoto', new Schema({ ownerId: ref, url: { type: String, required: true, unique: true } }, { timestamps: true }));
 export const MarketPreference = model(
   'MarketPreference',
   new Schema({ ownerId: { ...ref, unique: true }, defaultProfileId: ref }),
@@ -61,6 +63,9 @@ const opportunity = new Schema(
     location: String,
     country: String,
     description: String,
+    contactName: String,
+    contactPhone: String,
+    contactEmail: String,
     marketType: String,
     categories: [String],
     availability: [String],
@@ -68,8 +73,9 @@ const opportunity = new Schema(
     scope: String,
     applicationDeadline: Date,
     paymentDeadline: Date,
+    paymentDetails: { type: String, select: false },
     capacity: Number,
-    stallSizes: [String],
+    stallTypes: [new Schema({ name: String, price: Number, spaces: Number, ticketsIncluded: Number }, { _id: false })],
     stall,
     currency: String,
     stallFee: Number,
@@ -80,7 +86,7 @@ const opportunity = new Schema(
     foodCertificates: [String],
     status: {
       type: String,
-      enum: ['draft', 'published', 'paused', 'closed'],
+      enum: ['draft', 'published', 'paused', 'closed', 'deleted'],
       default: 'draft',
     },
     // A write fence shared by submission/edit/review transactions prevents stale
@@ -99,6 +105,7 @@ const application = new Schema(
     opportunityId: { ...ref, ref: 'MarketOpportunity' },
     organiserId: ref,
     scopeKey: String,
+    stallType: String,
     profile: new Schema(profileFields, { _id: false }),
     certificates: [{ type: Schema.Types.ObjectId }],
     note: String,
@@ -114,6 +121,7 @@ const application = new Schema(
       enum: ['not_due', 'due', 'paid', 'refunded', 'waived'],
       default: 'not_due',
     },
+    paymentProof: { name: String, mime: String, file: { type: Buffer, select: false }, uploadedAt: Date },
     // Immutable commercial terms accepted at submission, unaffected by listing edits.
     terms: Schema.Types.Mixed,
   },

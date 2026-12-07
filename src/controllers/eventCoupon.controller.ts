@@ -6,7 +6,7 @@ import { resolveCart } from '@services/cart.service';
 import { PaymentMethod, SalesChannel } from '@interfaces/ticket.interface';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
 import { failWithHttpError, requireRouteParam } from '@utils/controllerHelpers.util';
-import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
+import { resolvePlanParticipant } from '@utils/planParticipant.util';
 
 const createSchema = Joi.object({
   count: Joi.number().integer().min(1).max(100).default(1),
@@ -24,6 +24,12 @@ const quoteSchema = Joi.object({
 });
 
 export class EventCouponController {
+  static async availability(req: Request, res: Response) {
+    try {
+      return ApiResponseUtil.success(res, { available: await EventCouponService.availability(requireRouteParam(req, 'eventId')) });
+    } catch (error) { return failWithHttpError(res, error, 'Could not check coupon availability'); }
+  }
+
   static async create(req: Request, res: Response): Promise<any> {
     const { error, value } = createSchema.validate(req.body);
     if (error) return ApiResponseUtil.badRequest(res, error.message);
@@ -58,7 +64,7 @@ export class EventCouponController {
     const { error, value } = quoteSchema.validate(req.body);
     if (error) return ApiResponseUtil.badRequest(res, error.message);
     try {
-      const buyer = await resolveBuyerFromRequest(req);
+      const buyer = await resolvePlanParticipant(req);
       if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in to use a coupon');
       const cart = await resolveCart({ ...value, buyerId: String(buyer._id), phone: buyer.phone, channel: SalesChannel.ONLINE });
       return ApiResponseUtil.success(res, { code: cart.coupon!.code, discountAmount: cart.coupon!.discountAmount,

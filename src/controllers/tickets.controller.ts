@@ -1028,6 +1028,9 @@ export class TicketsController {
         return ApiResponseUtil.error(res, 'This ticket has already been scanned and cannot be reassigned', 409);
       }
 
+      if (ticket.registration?.submittedAt && value.name !== undefined && value.name !== ticket.customerName) {
+        return ApiResponseUtil.error(res, 'This attendee has completed registration. Their registered name cannot be reassigned.', 409);
+      }
       if (value.name !== undefined) ticket.customerName = value.name;
       if (value.phone !== undefined) ticket.customerPhone = normalizePhone(value.phone);
       if (value.email !== undefined) ticket.customerEmail = value.email.toLowerCase();

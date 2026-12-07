@@ -1,3 +1,4 @@
+import { seedBuyerFollows } from '../../__tests__/helpers/onboarding';
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
 import { Types } from 'mongoose';
@@ -16,6 +17,7 @@ jest.mock('@services/push.service', () => ({ PushService: { sendToBuyer: jest.fn
 async function provider(email = 'provider@example.com') {
   const vendor = await Vendor.create({ email, password: 'secret123', businessName: email,
     operatorType: OperatorType.SERVICES, serviceCategories: ['photography'], logoUrl: 'https://example.com/photo.jpg' });
+  await seedBuyerFollows('vendor', vendor.id);
   return { vendor, token: signVendorToken(String(vendor._id), { authVersion: vendor.authVersion }) };
 }
 
@@ -88,6 +90,7 @@ describe('Service-provider plans and Share&Earn', () => {
 
   it('keeps normal buyer tab access and rejects expired/revoked provider sessions', async () => {
     const buyer = await Buyer.create({ email: 'buyer@example.com', password: 'secret123' });
+    await seedBuyerFollows('buyer', buyer.id);
     const buyerToken = jwt.sign({ app: 'tickets', userType: 'buyer', buyerId: String(buyer._id), authVersion: buyer.authVersion }, process.env['JWT_SECRET']!);
     for (const path of ['/api/social/plans/mine', '/api/public/my-share-earn']) {
       await request(app).get(path).set('Authorization', `Bearer ${buyerToken}`).expect(200);
@@ -101,8 +104,21 @@ describe('Service-provider plans and Share&Earn', () => {
     }
   });
 
+
+  it.each([OperatorType.EVENTS, OperatorType.BOTH])('allows %s organizers to use plans and Share & Earn as their brand', async operatorType => {
+    const vendor = await Vendor.create({ email: `${operatorType}@example.com`, password: 'secret123', businessName: 'Organizer', operatorType, logoUrl: 'https://example.com/photo.jpg' });
+    await seedBuyerFollows('vendor', vendor.id);
+    const auth = { Authorization: `Bearer ${signVendorToken(String(vendor._id), { authVersion: vendor.authVersion })}` };
+    await request(app).get('/api/social/plans/mine').set(auth).expect(200);
+    await request(app).get('/api/public/my-share-earn').set(auth).expect(200);
+    const created = await request(app).post('/api/social/plans').set(auth).send({ name: 'Organizer trip', manualEvent: { name: 'Trip' }, visibility: 'private' }).expect(201);
+    const mine = await request(app).get('/api/social/plans/mine').set(auth).expect(200);
+    expect(mine.body.data.plans.map((plan: { id: string }) => plan.id)).toContain(created.body.data.id);
+    expect(await Buyer.countDocuments({ sourceVendorId: vendor._id })).toBe(1);
+  });
+
   it('does not grant participation to other vendor verticals', async () => {
-    const vendor = await Vendor.create({ email: 'events@example.com', password: 'secret123', businessName: 'Events', operatorType: OperatorType.EVENTS });
+    const vendor = await Vendor.create({ email: 'transport@example.com', password: 'secret123', businessName: 'Transport', operatorType: OperatorType.TRANSPORT });
     const token = signVendorToken(String(vendor._id), { authVersion: vendor.authVersion });
     for (const path of ['/api/social/plans/mine', '/api/public/my-share-earn']) {
       await request(app).get(path).set('Authorization', `Bearer ${token}`).expect(403);

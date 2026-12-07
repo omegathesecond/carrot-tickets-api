@@ -1,3 +1,4 @@
+import { R2Service } from '@utils/r2.service';
 import { Update } from '@models/update.model';
 import { Story } from '@models/story.model';
 
@@ -79,4 +80,21 @@ export async function reconcileStuckStories(): Promise<void> {
       if (full?.media) triggerTranscode({ id: full.id, media: [{ rawKey: full.media.rawKey }], collection: 'stories' }).catch((e) => console.error('re-trigger transcode (story) failed:', e?.message));
     }
   }
+}
+
+/** Generate a transient watermarked copy; the transcoder never writes the source. */
+export async function createDownloadCopy(key: string, kind: 'image' | 'video', source: 'updates' | 'avatar'): Promise<{ bytes: Buffer; type: string; extension: string }> {
+  const url = process.env['TRANSCODER_URL'];
+  const secret = process.env['TRANSCODER_SHARED_SECRET'];
+  if (!url || !secret) throw new Error('TRANSCODER_URL / TRANSCODER_SHARED_SECRET not configured');
+  const avatar = source === 'avatar' ? (await R2Service.getBuffer(key, 5 * 1024 * 1024)).toString('base64') : undefined;
+  const response = await fetch(`${url}/download-copy`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-transcoder-secret': secret },
+    body: JSON.stringify({ key, kind, avatar }), signal: AbortSignal.timeout(240000),
+  });
+  if (!response.ok) throw new Error(`Transcoder download responded ${response.status}`);
+  const type = response.headers.get('content-type')?.split(';')[0];
+  const extension = response.headers.get('x-media-extension');
+  if (!type || !extension || !['png', 'mp4', 'mov', 'webm'].includes(extension)) throw new Error('Invalid transcoder media response');
+  return { bytes: Buffer.from(await response.arrayBuffer()), type, extension };
 }

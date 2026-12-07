@@ -1,3 +1,4 @@
+import {registrationInputSchema} from './checkout.validator';
 import { purchaseChargeSchema } from '@utils/purchaseCharge.util';
 import Joi from 'joi';
 import { TicketsRole, TicketsPermission } from '@interfaces/ticketsPermission.interface';
@@ -205,7 +206,13 @@ export const resetPasswordSchema = Joi.object({
 /**
  * Event Validators
  */
+export const eventLocationSchema = Joi.object({
+  lat: Joi.number().min(-90).max(90).required(),
+  lng: Joi.number().min(-180).max(180).required(),
+}).allow(null);
+
 export const createEventSchema = Joi.object({
+  eventLocation: eventLocationSchema.optional(),
   name: Joi.string()
     .required()
     .trim()
@@ -337,7 +344,9 @@ export const createEventSchema = Joi.object({
 }).custom(priceRangeCheck);
 
 export const updateEventSchema = Joi.object({
+  eventLocation: eventLocationSchema.optional(),
   purchaseCharge: purchaseChargeSchema,
+  withdrawalFee: purchaseChargeSchema,
   name: Joi.string().trim().max(200).optional(),
   description: Joi.string().max(2000).optional(),
   venue: Joi.string().trim().max(200).optional(),
@@ -420,6 +429,7 @@ export const eventQuerySchema = Joi.object({
  * Ticket Sales Validators
  */
 export const sellTicketSchema = Joi.object({
+  registration: registrationInputSchema,
   eventId: Joi.string()
     .required()
     .regex(/^[0-9a-fA-F]{24}$/)
@@ -485,6 +495,7 @@ export const sellTicketSchema = Joi.object({
     .messages({
       'string.max': 'Customer phone cannot exceed 20 characters'
     }),
+  customerEmail: Joi.string().trim().email().max(254).optional(),
   paymentMethod: Joi.string()
     .required()
     .valid(...Object.values(PaymentMethod))
@@ -553,6 +564,7 @@ export const ticketSalesExportQuerySchema = Joi.object({
 });
 
 export const ticketSalesQuerySchema = Joi.object({
+  generatedHistory: Joi.boolean().optional(),
   page: Joi.number().integer().min(1).default(1),
   limit: Joi.number().integer().min(1).max(100).default(20),
   eventId: Joi.string().regex(/^[0-9a-fA-F]{24}$/).optional(),

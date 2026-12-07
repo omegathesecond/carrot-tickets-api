@@ -8,6 +8,9 @@ import { resolveUpdateAuthor } from '@services/updateAuthor';
 import { validateCreateItems } from '@utils/updateCreate.util';
 import { validateWhatsHotFields } from '@utils/whatsHotCreate.util';
 import { Update } from '@models/update.model';
+import { resolveDownloadMedia } from '@services/updateDownload.service';
+import { createDownloadCopy } from '@services/transcode.client';
+import { consumeToken } from '@utils/rateLimit.util';
 import type { UpdateAuthorType, UpdateCategory } from '@interfaces/update.interface';
 import { UPDATE_CATEGORIES } from '@interfaces/update.interface';
 
@@ -158,6 +161,33 @@ export class UpdateController {
     }
   }
 
+  static async download(req: Request, res: Response): Promise<any> {
+    const id = String(req.params['id']);
+    const index = Number(req.params['index']);
+    const surface = req.query['surface'];
+    if (!HEX24.test(id) || !Number.isInteger(index) || index < 0 || !['home', 'discover'].includes(String(surface))) {
+      return ApiResponseUtil.validationError(res, 'Invalid media request');
+    }
+    try {
+      if (req.headers.authorization && !(req as any).ticketsUser) return ApiResponseUtil.unauthorized(res, 'Please sign in again');
+      const actor = await resolveActorFromRequest(req);
+      if (!consumeToken(`media-download:${actor?.id || req.ip}`, 10, 1 / 15)) return ApiResponseUtil.error(res, 'Too many downloads. Please try again shortly.', 429);
+      const media = await resolveDownloadMedia(id, index, surface as 'home' | 'discover', actor);
+      const copy = await createDownloadCopy(media.key, media.kind, media.source);
+      // A post can be deleted, moderated or blocked while a video is encoding.
+      const current = await resolveDownloadMedia(id, index, surface as 'home' | 'discover', actor);
+      if (current.key !== media.key || current.kind !== media.kind || current.source !== media.source) return ApiResponseUtil.notFound(res, 'Media unavailable');
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('Content-Type', copy.type);
+      res.setHeader('Content-Disposition', `attachment; filename="carrot-${id}-${index + 1}.${copy.extension}"`);
+      return res.send(copy.bytes);
+    } catch (err: any) {
+      if (err?.statusCode === 404 || err?.status === 404) return ApiResponseUtil.notFound(res, 'Media unavailable');
+      console.error('Download copy failed:', err);
+      return ApiResponseUtil.error(res, 'Could not download media. Please try again.', 500);
+    }
+  }
+
   static async getOne(req: Request, res: Response): Promise<any> {
     const update = await getUpdate(req.params['id'] as string);
     if (!update || update.status === 'removed') return ApiResponseUtil.notFound(res, 'Update not found');
@@ -190,16 +220,18 @@ export class UpdateController {
         return ApiResponseUtil.validationError(res, 'Invalid author');
       }
       const cursor = typeof req.query['cursor'] === 'string' ? req.query['cursor'] : undefined;
-      const filter: any = { authorType, authorId, status: 'active', 'media.status': 'ready' };
+      const filter: any = { authorType, authorId, status: 'active', 'media.status': 'ready', 'activitySource.id': { $exists: false } };
       if (cursor) {
-        const d = new Date(cursor);
-        if (Number.isNaN(d.getTime())) return ApiResponseUtil.error(res, 'Invalid cursor', 400);
-        filter.createdAt = { $lt: d };
+        const [date, id, extra] = cursor.split('|');
+        const d = new Date(date || '');
+        if (Number.isNaN(d.getTime()) || !id || !HEX24.test(id) || extra !== undefined) return ApiResponseUtil.error(res, 'Invalid cursor', 400);
+        filter.$or = [{ createdAt: { $lt: d } }, { createdAt: d, _id: { $lt: id } }];
       }
 
-      const docs = await Update.find(filter).sort({ createdAt: -1 }).limit(PAGE_SIZE + 1);
+      const docs = await Update.find(filter).sort({ createdAt: -1, _id: -1 }).limit(PAGE_SIZE + 1);
       const page = docs.slice(0, PAGE_SIZE);
-      const nextCursor = docs.length > PAGE_SIZE ? new Date(page[page.length - 1]!.createdAt).toISOString() : null;
+      const last = page[page.length - 1];
+      const nextCursor = docs.length > PAGE_SIZE && last ? `${new Date(last.createdAt).toISOString()}|${last.id}` : null;
 
       const actor = await resolveActorFromRequest(req).catch(() => null);
       const reactions = actor && page.length ? await getViewerReactions(page.map((d) => d.id), actor) : undefined;
@@ -302,42 +334,34 @@ export class UpdateController {
     return ApiResponseUtil.success(res, { ok: true });
   }
 
-  /**
-   * POST /api/tickets/updates/:id/hide-from-discover — platform staff withhold
-   * a post from the public Discover ('for-you') feed. The route already gates
-   * on requireSuperAdminOrPermission(MODERATE_SOCIAL), so no auth check here.
-   *
-   * Discover-ONLY: unlike remove() (status:'removed', gone everywhere), this
-   * only sets a moderation stamp the feed service filters on for 'for-you' —
-   * the post stays live on the author's profile and in followers' feeds.
-   * Idempotent: re-hiding keeps the original stamp.
-   */
-  static async hideFromDiscover(req: Request, res: Response): Promise<any> {
+  /** Hide selected feeds without changing the post or its engagement. */
+  static async hideFromFeeds(req: Request, res: Response): Promise<any> {
     const id = String(req.params['id'] || '');
     if (!HEX24.test(id)) return ApiResponseUtil.error(res, 'Invalid update id', 400);
+    const { home, discover } = req.body || {};
+    if (typeof home !== 'boolean' || typeof discover !== 'boolean' || (!home && !discover)) {
+      return ApiResponseUtil.error(res, 'Select at least one feed', 400);
+    }
     const update = await Update.findById(id);
     if (!update) return ApiResponseUtil.notFound(res, 'Update not found');
-    if (!update.hiddenFromDiscoverAt) {
-      const staff = (req as any).ticketsUser;
-      update.hiddenFromDiscoverAt = new Date();
-      update.hiddenFromDiscoverBy = String(staff?.userId || staff?.vendorId || '');
-      await update.save();
-    }
-    return ApiResponseUtil.success(res, { ok: true, hidden: true });
+    const staff = (req as any).ticketsUser;
+    const by = String(staff?.userId || staff?.vendorId || '');
+    const now = new Date();
+    if (home && !update.hiddenFromHomeAt) { update.hiddenFromHomeAt = now; update.hiddenFromHomeBy = by; }
+    if (discover && !update.hiddenFromDiscoverAt) { update.hiddenFromDiscoverAt = now; update.hiddenFromDiscoverBy = by; }
+    await update.save();
+    return ApiResponseUtil.success(res, { ok: true });
   }
 
-  /** DELETE /api/tickets/updates/:id/hide-from-discover — un-hide, restoring
-   *  the post to Discover. Idempotent. Same MODERATE_SOCIAL gate. */
+  /** Restore Discover visibility without changing Home visibility or engagement. */
   static async unhideFromDiscover(req: Request, res: Response): Promise<any> {
     const id = String(req.params['id'] || '');
     if (!HEX24.test(id)) return ApiResponseUtil.error(res, 'Invalid update id', 400);
     const update = await Update.findById(id);
     if (!update) return ApiResponseUtil.notFound(res, 'Update not found');
-    if (update.hiddenFromDiscoverAt) {
-      update.hiddenFromDiscoverAt = null;
-      update.hiddenFromDiscoverBy = null;
-      await update.save();
-    }
+    update.hiddenFromDiscoverAt = null;
+    update.hiddenFromDiscoverBy = null;
+    await update.save();
     return ApiResponseUtil.success(res, { ok: true, hidden: false });
   }
 

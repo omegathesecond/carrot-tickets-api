@@ -30,6 +30,7 @@ export enum TicketsPermission {
   VIEW_STATS = 'tickets:view_stats',
   VIEW_REVENUE = 'tickets:view_revenue',
   EXPORT_REPORTS = 'tickets:export_reports',
+  EXPORT_ATTENDEES = 'tickets:export_attendees',
 
   // Access Management
   MANAGE_ACCESS = 'tickets:manage_access',
@@ -51,6 +52,12 @@ export enum TicketsPermission {
   // tag order from the dashboard without creating a desk account first.
   ISSUE_TAGS = 'tickets:issue_tags',
 
+  // Venue trading (venue trading spec) — the vendor's OWN day-to-day venue:
+  // its stalls, staff and settings. Events-vertical (a bus operator runs no
+  // bar), so it lives in EVENT_PERMISSIONS below. OWNER holds it by default;
+  // a sub-user gets it only by explicit grant.
+  MANAGE_VENUE = 'tickets:manage_venue',
+
   // Platform User Management (Carrot admins/team only) — see the platform-wide
   // list of registered buyers + signup analytics. Super-admins pass via
   // middleware; everyone else needs this assigned explicitly. NEVER part of any
@@ -68,6 +75,8 @@ export enum TicketsPermission {
   // set: organizers (OWNER) only moderate their own community, they don't
   // get the platform-wide queue.
   MODERATE_SOCIAL = 'tickets:moderate_social',
+
+  HIDE_FEED_POSTS = 'tickets:hide_feed_posts',
 
   // Brand identity (logo/bio) — deliberately vertical-neutral: a bus
   // company's brand is not an events concept, so this belongs to NEITHER
@@ -97,7 +106,8 @@ export const TICKETS_ROLE_PERMISSIONS: Record<TicketsRole, TicketsPermission[]> 
     (p) =>
       p !== TicketsPermission.VIEW_USERS &&
       p !== TicketsPermission.PRINT_WRISTBANDS &&
-      p !== TicketsPermission.MODERATE_SOCIAL
+      p !== TicketsPermission.MODERATE_SOCIAL &&
+      p !== TicketsPermission.HIDE_FEED_POSTS
   ),
 
   [TicketsRole.MANAGER]: [
@@ -172,10 +182,12 @@ export const EVENT_PERMISSIONS: TicketsPermission[] = [
   TicketsPermission.VIEW_STATS,
   TicketsPermission.VIEW_REVENUE,
   TicketsPermission.EXPORT_REPORTS,
+  TicketsPermission.EXPORT_ATTENDEES,
   TicketsPermission.MANAGE_ACCESS,
   TicketsPermission.MANAGE_STOCK,
   TicketsPermission.MANAGE_MENU,
   TicketsPermission.ISSUE_TAGS,
+  TicketsPermission.MANAGE_VENUE,
 ];
 
 export interface TicketsUserToken {

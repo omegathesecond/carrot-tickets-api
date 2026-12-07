@@ -1,3 +1,4 @@
+import { seedBuyerFollows } from '../../__tests__/helpers/onboarding';
 import request from 'supertest';
 import app from '@/app';
 import { connectTestDb, clearTestDb, disconnectTestDb } from '../../__tests__/helpers/mongo';
@@ -27,6 +28,22 @@ describe('event Q&A routes', () => {
     expect(res.body.data).toEqual([]);
   });
 
+  it('validates topic member pagination and returns the real joined members publicly', async () => {
+    const { eventId } = await seedPublishedEvent();
+    await seedBuyer();
+    const created = await request(app).post(`/api/community/${eventId}/questions`)
+      .set('Authorization', `Bearer ${await signBuyerSessionToken(PHONE)}`).send({ body: 'Member list topic' }).expect(201);
+    const url = `/api/community/questions/${created.body.data.id}/members`;
+    const list = await request(app).get(url).expect(200);
+    expect(list.body.data.totalCount).toBe(1);
+    expect(list.body.data.members[0].name).toBe('Test Buyer');
+    for (const query of ['offset=-1', 'offset=1.5', 'limit=0', 'limit=101', 'offset=nope']) {
+      await request(app).get(`${url}?${query}`).expect(400);
+    }
+    await request(app).get('/api/community/questions/invalid/members').expect(400);
+    await request(app).get('/api/community/questions/000000000000000000000000/members').expect(404);
+  });
+
   it('401s an anonymous attempt to post a question', async () => {
     const { eventId } = await seedPublishedEvent();
     await request(app).post(`/api/community/${eventId}/questions`).send({ body: 'Hello?' }).expect(401);
@@ -44,7 +61,8 @@ describe('event Q&A routes', () => {
 
   it('posts a question as a buyer, and it appears in GET with author + viewerHasLiked:false', async () => {
     const { eventId } = await seedPublishedEvent();
-    await seedBuyer();
+    const viewer = await seedBuyer();
+      await seedBuyerFollows('buyer', viewer.id);
     const auth = `Bearer ${await signBuyerSessionToken(PHONE)}`;
 
     const created = await request(app)
@@ -161,7 +179,8 @@ describe('event Q&A routes', () => {
 
   it('toggles a like on then off, flipping likeCount and viewerHasLiked', async () => {
     const { eventId } = await seedPublishedEvent();
-    await seedBuyer();
+    const viewer = await seedBuyer();
+      await seedBuyerFollows('buyer', viewer.id);
     const auth = `Bearer ${await signBuyerSessionToken(PHONE)}`;
     const created = await request(app)
       .post(`/api/community/${eventId}/questions`)
@@ -225,7 +244,8 @@ describe('event Q&A routes', () => {
     });
 
     it('posts a general question with eventId: null, appears in the cross-event feed the same way', async () => {
-      await seedBuyer();
+      const viewer = await seedBuyer();
+      await seedBuyerFollows('buyer', viewer.id);
       const auth = `Bearer ${await signBuyerSessionToken(PHONE)}`;
 
       const created = await request(app)
@@ -254,7 +274,8 @@ describe('event Q&A routes', () => {
     });
 
     it('supports reply and like on a general post, same as an event-scoped one', async () => {
-      await seedBuyer();
+      const viewer = await seedBuyer();
+      await seedBuyerFollows('buyer', viewer.id);
       const auth = `Bearer ${await signBuyerSessionToken(PHONE)}`;
       const created = await request(app)
         .post('/api/community/questions')
@@ -284,7 +305,8 @@ describe('event Q&A routes', () => {
 
     it('GET /api/public/questions/general returns only general posts, never an event-scoped one', async () => {
       const { eventId } = await seedPublishedEvent();
-      await seedBuyer();
+      const viewer = await seedBuyer();
+      await seedBuyerFollows('buyer', viewer.id);
       const auth = `Bearer ${await signBuyerSessionToken(PHONE)}`;
 
       await request(app).post(`/api/community/${eventId}/questions`).set('Authorization', auth).send({ body: 'Event-scoped post' }).expect(201);
@@ -420,7 +442,8 @@ describe('event Q&A routes', () => {
 
     it("auto-joins the topic's creator: the author is already a member and reports viewerIsMember true", async () => {
       const { eventId } = await seedPublishedEvent();
-      await seedBuyer();
+      const viewer = await seedBuyer();
+      await seedBuyerFollows('buyer', viewer.id);
       const auth = `Bearer ${await signBuyerSessionToken(PHONE)}`;
       const created = await request(app)
         .post(`/api/community/${eventId}/questions`)
