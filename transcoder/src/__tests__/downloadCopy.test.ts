@@ -9,7 +9,7 @@ jest.setTimeout(30000);
 const ff = (args: string[]) => { const r = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', ...args], { encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr); };
 const sha = (file: string) => crypto.createHash('sha256').update(readFileSync(file)).digest('hex');
 
-test.each(['360x640', '640x360', '360x360'])('watermarks copies of %s media outside the content while preserving aspect, duration and source', size => {
+test.each(['360x640', '640x360', '360x360'])('watermarks copies of %s media while preserving dimensions, duration and source', size => {
   const dir = mkdtempSync(path.join(tmpdir(), 'watermark-test-'));
   try {
     const source = path.join(dir, 'source.mp4'), video = path.join(dir, 'copy.mp4'), image = path.join(dir, 'copy.png');
@@ -21,7 +21,7 @@ test.each(['360x640', '640x360', '360x360'])('watermarks copies of %s media outs
     expect(sha(source)).toBe(before);
     const probe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', video], { encoding: 'utf8' });
     const data = JSON.parse(probe.stdout); const [width, height] = size.split('x').map(Number);
-    const outWidth = Math.ceil(width * 1.24 / 2) * 2, outHeight = Math.ceil(height * 1.24 / 2) * 2;
+    const outWidth = width, outHeight = height;
     expect(data.streams[0]).toMatchObject({ width: outWidth, height: outHeight });
     expect(Number(data.format.duration)).toBeCloseTo(9, 1);
     const frame = (time: number) => {
@@ -32,11 +32,44 @@ test.each(['360x640', '640x360', '360x360'])('watermarks copies of %s media outs
     const first = frame(1), later = frame(5);
     const redCentroid = (pixels: Buffer) => {
       let sum = 0, count = 0;
-      for (let i = 0; i < pixels.length; i += 3) if (pixels[i] > 100 && pixels[i] > pixels[i + 2] * 1.5) { const x = (i / 3) % outWidth, y = Math.floor(i / 3 / outWidth); expect(y < (outHeight - height) / 2 || y >= (outHeight + height) / 2).toBe(true); sum += x; count++; }
+      for (let i = 0; i < pixels.length; i += 3) if (pixels[i] > 100 && pixels[i] > pixels[i + 2] * 1.5) { const x = (i / 3) % outWidth; sum += x; count++; }
       expect(count).toBeGreaterThan(5); return sum / count;
     };
     expect(redCentroid(first)).toBeLessThan(outWidth / 2);
     expect(redCentroid(later)).toBeGreaterThan(outWidth / 2);
     expect(readFileSync(image).length).toBeGreaterThan(0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('image overlay preserves transparent background and dimensions', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'watermark-alpha-'));
+  try {
+    const source = path.join(dir, 'source.png'), output = path.join(dir, 'copy.png');
+    const logo = path.resolve(__dirname, '../../assets/carrot-tickets.png');
+    ff(['-f', 'lavfi', '-i', 'color=c=red@0.0:s=360x640,format=rgba', '-frames:v', '1', '-threads', '1', '-y', source]);
+    const before = sha(source);
+    ff(downloadArgs(source, logo, output, 'image'));
+    expect(sha(source)).toBe(before);
+    const pixels = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', output, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'], { maxBuffer: 360 * 640 * 4 + 1024 });
+    expect(pixels.status).toBe(0);
+    expect(pixels.stdout.length).toBe(360 * 640 * 4);
+    expect(pixels.stdout[3]).toBe(0);
+    let opaque = 0;
+    for (let i = 3; i < pixels.stdout.length; i += 4) if (pixels.stdout[i] > 0) opaque++;
+    expect(opaque).toBeGreaterThan(0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('encodes a WebM copy without changing its container or dimensions', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'watermark-webm-'));
+  try {
+    const source = path.join(dir, 'source.webm'), output = path.join(dir, 'copy.webm');
+    const logo = path.resolve(__dirname, '../../assets/carrot-tickets.png');
+    ff(['-f', 'lavfi', '-i', 'color=c=blue:s=360x640:d=1:r=5', '-c:v', 'libvpx-vp9', '-y', source]);
+    ff(downloadArgs(source, logo, output, 'video'));
+    const probe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width,height:format=format_name', '-of', 'json', output], { encoding: 'utf8' });
+    const data = JSON.parse(probe.stdout);
+    expect(data.format.format_name).toContain('webm');
+    expect(data.streams[0]).toMatchObject({ width: 360, height: 640 });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

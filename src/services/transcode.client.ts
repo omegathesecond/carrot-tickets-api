@@ -83,7 +83,7 @@ export async function reconcileStuckStories(): Promise<void> {
 }
 
 /** Generate a transient watermarked copy; the transcoder never writes the source. */
-export async function createDownloadCopy(key: string, kind: 'image' | 'video', source: 'updates' | 'avatar'): Promise<Buffer> {
+export async function createDownloadCopy(key: string, kind: 'image' | 'video', source: 'updates' | 'avatar'): Promise<{ bytes: Buffer; type: string; extension: string }> {
   const url = process.env['TRANSCODER_URL'];
   const secret = process.env['TRANSCODER_SHARED_SECRET'];
   if (!url || !secret) throw new Error('TRANSCODER_URL / TRANSCODER_SHARED_SECRET not configured');
@@ -93,5 +93,8 @@ export async function createDownloadCopy(key: string, kind: 'image' | 'video', s
     body: JSON.stringify({ key, kind, avatar }), signal: AbortSignal.timeout(240000),
   });
   if (!response.ok) throw new Error(`Transcoder download responded ${response.status}`);
-  return Buffer.from(await response.arrayBuffer());
+  const type = response.headers.get('content-type')?.split(';')[0];
+  const extension = response.headers.get('x-media-extension');
+  if (!type || !extension || !['png', 'mp4', 'mov', 'webm'].includes(extension)) throw new Error('Invalid transcoder media response');
+  return { bytes: Buffer.from(await response.arrayBuffer()), type, extension };
 }

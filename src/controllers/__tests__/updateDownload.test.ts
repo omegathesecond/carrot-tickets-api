@@ -10,7 +10,7 @@ jest.mock('@utils/socialActor.util', () => ({ resolveActorFromRequest: jest.fn()
 const media = { key: 'updates/raw/a.jpg', kind: 'image' };
 const request = () => ({ params: { id: '123456789012345678901234', index: '0' }, query: { surface: 'home' }, headers: {}, ip: 'test' } as any);
 const response = () => { const r: any = { req: { originalUrl: '/test' }, status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis(), setHeader: jest.fn(), send: jest.fn() }; return r; };
-beforeEach(() => { jest.resetAllMocks(); resetBuckets(); (resolveActorFromRequest as jest.Mock).mockResolvedValue(null); (resolveDownloadMedia as jest.Mock).mockResolvedValue(media); (createDownloadCopy as jest.Mock).mockResolvedValue(Buffer.from('copy')); });
+beforeEach(() => { jest.resetAllMocks(); resetBuckets(); (resolveActorFromRequest as jest.Mock).mockResolvedValue(null); (resolveDownloadMedia as jest.Mock).mockResolvedValue(media); (createDownloadCopy as jest.Mock).mockResolvedValue({ bytes: Buffer.from('copy'), type: 'image/png', extension: 'png' }); });
 test('returns only the generated copy after rechecking visibility', async () => {
   const res = response(); await UpdateController.download(request(), res);
   expect(resolveDownloadMedia).toHaveBeenCalledTimes(2);

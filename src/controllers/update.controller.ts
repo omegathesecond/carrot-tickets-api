@@ -178,9 +178,9 @@ export class UpdateController {
       const current = await resolveDownloadMedia(id, index, surface as 'home' | 'discover', actor);
       if (current.key !== media.key || current.kind !== media.kind || current.source !== media.source) return ApiResponseUtil.notFound(res, 'Media unavailable');
       res.setHeader('Cache-Control', 'private, no-store');
-      res.setHeader('Content-Type', media.kind === 'video' ? 'video/mp4' : 'image/png');
-      res.setHeader('Content-Disposition', `attachment; filename="carrot-${id}-${index + 1}.${media.kind === 'video' ? 'mp4' : 'png'}"`);
-      return res.send(copy);
+      res.setHeader('Content-Type', copy.type);
+      res.setHeader('Content-Disposition', `attachment; filename="carrot-${id}-${index + 1}.${copy.extension}"`);
+      return res.send(copy.bytes);
     } catch (err: any) {
       if (err?.statusCode === 404 || err?.status === 404) return ApiResponseUtil.notFound(res, 'Media unavailable');
       console.error('Download copy failed:', err);

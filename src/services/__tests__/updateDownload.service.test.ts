@@ -24,9 +24,9 @@ test('enforces discover moderation and blocks in either direction', async () => 
   setPost(post()); (BlockService.isBlockedEitherWay as jest.Mock).mockResolvedValue(true);
   await expect(resolveDownloadMedia(id, 0, 'home', actor)).rejects.toMatchObject({ statusCode: 404 });
 });
-test('uses optimized video instead of the original upload', async () => {
+test('uses the stored video even when its playback link has expired', async () => {
   setPost({ ...post(), kind: 'video', media: [{ status: 'ready', rawKey: 'updates/raw/original.mp4', video: { url: 'https://example.test/720.mp4' } }] });
-  await expect(resolveDownloadMedia(id, 0, 'discover', null)).resolves.toEqual({ kind: 'video', key: `updates/ready/${id}/720.mp4`, source: 'updates' });
+  await expect(resolveDownloadMedia(id, 0, 'discover', null)).resolves.toEqual({ kind: 'video', key: 'updates/raw/original.mp4', source: 'updates' });
 });
 
 test('resolves an author-owned avatar and rejects another buyer’s key', async () => {
