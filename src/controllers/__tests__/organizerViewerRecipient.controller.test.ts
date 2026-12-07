@@ -4,6 +4,7 @@ import { OrganizerViewerGrant } from '@models/organizerViewerGrant.model';
 import { OrganizerViewerGrantAudit } from '@models/organizerViewerGrantAudit.model';
 import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
 import { NotificationService } from '@services/notification.service';
+import { Event } from '@models/event.model';
 
 jest.mock('@utils/buyerRequest.util', () => ({ resolveBuyerFromRequest: jest.fn() }));
 const buyerId = 'aaaaaaaaaaaaaaaaaaaaaaaa';
@@ -23,6 +24,16 @@ describe('viewer invitation recipient', () => {
     const find = jest.spyOn(OrganizerViewerGrant, 'find').mockReturnValue({ sort: jest.fn().mockResolvedValue([]) } as any);
     await Controller.dashboards(req(), res(), jest.fn());
     expect(find).toHaveBeenCalledWith({ buyerId, status: 'accepted' });
+  });
+  it('includes only the owner’s granted event names and posters in an invitation', async () => {
+    const eventId = 'dddddddddddddddddddddddd';
+    jest.spyOn(OrganizerViewerGrant, 'find').mockReturnValue({ sort: jest.fn().mockResolvedValue([{ ownerId, allEvents: false, eventIds: [eventId], toObject: () => ({ _id: grantId }) }]) } as any);
+    const lean = jest.fn().mockResolvedValue([{ _id: eventId, name: 'Concert', posterUrl: 'https://example.com/poster.jpg' }]);
+    const find = jest.spyOn(Event, 'find').mockReturnValue({ select: () => ({ sort: () => ({ lean }) }) } as any);
+    const response = res();
+    await Controller.invitations(req(), response, jest.fn());
+    expect(find).toHaveBeenCalledWith({ vendorId: ownerId, _id: { $in: [eventId] } });
+    expect(response.json).toHaveBeenCalledWith(expect.objectContaining({ data: [expect.objectContaining({ events: [expect.objectContaining({ name: 'Concert', posterUrl: 'https://example.com/poster.jpg' })] })] }));
   });
   it('accepts only the buyer’s currently invited grant and records the actor atomically', async () => {
     const session = { withTransaction: jest.fn(async fn => fn()), endSession: jest.fn() };

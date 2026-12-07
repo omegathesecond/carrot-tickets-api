@@ -5,6 +5,7 @@ import { OrganizerViewerGrantAudit } from '@models/organizerViewerGrantAudit.mod
 import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
 import { NotificationService } from '@services/notification.service';
+import { Event } from '@models/event.model';
 
 /** Recipient endpoints use the authenticated buyer identity, never an id supplied by the caller. */
 export class OrganizerViewerRecipientController {
@@ -13,7 +14,13 @@ export class OrganizerViewerRecipientController {
       const buyer = await resolveBuyerFromRequest(req);
       if (!buyer) { ApiResponseUtil.unauthorized(res, 'Buyer account not found'); return; }
       const grants = await OrganizerViewerGrant.find({ buyerId: buyer._id, status: 'invited' }).sort({ invitedAt: -1 });
-      ApiResponseUtil.success(res, grants);
+      const invitations = await Promise.all(grants.map(async grant => {
+        const filter: Record<string, unknown> = { vendorId: grant.ownerId };
+        if (!grant.allEvents) filter._id = { $in: grant.eventIds };
+        const events = await Event.find(filter).select('_id name posterUrl').sort({ name: 1, _id: 1 }).lean();
+        return { ...grant.toObject(), events };
+      }));
+      ApiResponseUtil.success(res, invitations);
     } catch (error) { next(error); }
   }
 
