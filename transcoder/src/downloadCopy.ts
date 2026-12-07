@@ -5,12 +5,12 @@ import { getObject } from './r2';
 import { runFfmpeg } from './ffmpeg';
 
 /** Work only in a private temporary directory; no output is written to R2. */
-export async function makeDownloadCopy(key: string, kind: 'image' | 'video'): Promise<Buffer> {
+export async function makeDownloadCopy(key: string, kind: 'image' | 'video', source?: Buffer): Promise<Buffer> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'carrot-download-'));
   try {
     const input = path.join(dir, 'input');
     const output = path.join(dir, kind === 'video' ? 'output.mp4' : 'output.png');
-    await fs.writeFile(input, await getObject(key, 250 * 1024 * 1024));
+    await fs.writeFile(input, source ?? await getObject(key, 250 * 1024 * 1024));
     const logo = path.join(__dirname, '..', 'assets', 'carrot-tickets.png');
     await runFfmpeg(downloadArgs(input, logo, output, kind));
     if ((await fs.stat(output)).size > 300 * 1024 * 1024) throw new Error('Generated media exceeds size limit');

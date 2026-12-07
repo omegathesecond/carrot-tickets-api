@@ -22,5 +22,12 @@ export async function resolveDownloadMedia(id: string, index: number, surface: D
   const key = post.kind === 'image' && item.image?.url ? item.rawKey :
     post.kind === 'video' && item.video?.url ? `updates/ready/${id}/720.mp4` : null;
   if (!key) throw new HttpError(404, 'Media unavailable');
-  return { key, kind: post.kind };
+  const avatarPrefix = `buyers/${String(post.authorId)}/avatar/`;
+  const isAvatar = post.kind === 'image' && post.authorType === 'buyer' &&
+    key.startsWith(avatarPrefix) && /^\d{13}-avatar\.(jpg|jpeg|png|webp)$/i.test(key.slice(avatarPrefix.length));
+  if (!isAvatar && !/^updates\/(raw\/[a-zA-Z0-9.-]+|ready\/[a-f0-9]{24}\/720\.mp4)$/.test(key)) {
+    throw new HttpError(404, 'Media unavailable');
+  }
+  return { key, kind: post.kind, source: isAvatar ? 'avatar' as const : 'updates' as const };
+
 }

@@ -11,7 +11,7 @@ const setPost = (value: any) => (Update.findById as jest.Mock).mockReturnValue({
 beforeEach(() => { jest.resetAllMocks(); setPost(post()); (BlockService.isBlockedEitherWay as jest.Mock).mockResolvedValue(false); });
 
 test('resolves only the selected ready item from live state', async () => {
-  await expect(resolveDownloadMedia(id, 0, 'home', actor)).resolves.toEqual({ kind: 'image', key: 'updates/raw/a.jpg' });
+  await expect(resolveDownloadMedia(id, 0, 'home', actor)).resolves.toEqual({ kind: 'image', key: 'updates/raw/a.jpg', source: 'updates' });
   await expect(resolveDownloadMedia(id, 1, 'home', actor)).rejects.toMatchObject({ statusCode: 404 });
 });
 test.each([{ status: 'removed' }, { hiddenFromHomeAt: new Date() }, { activitySource: { id } }, { media: [{ status: 'processing' }] }])('refuses unavailable post state %j', async patch => {
@@ -26,5 +26,13 @@ test('enforces discover moderation and blocks in either direction', async () => 
 });
 test('uses optimized video instead of the original upload', async () => {
   setPost({ ...post(), kind: 'video', media: [{ status: 'ready', rawKey: 'updates/raw/original.mp4', video: { url: 'https://example.test/720.mp4' } }] });
-  await expect(resolveDownloadMedia(id, 0, 'discover', null)).resolves.toEqual({ kind: 'video', key: `updates/ready/${id}/720.mp4` });
+  await expect(resolveDownloadMedia(id, 0, 'discover', null)).resolves.toEqual({ kind: 'video', key: `updates/ready/${id}/720.mp4`, source: 'updates' });
+});
+
+test('resolves an author-owned avatar and rejects another buyer’s key', async () => {
+  const key = 'buyers/bbbbbbbbbbbbbbbbbbbbbbbb/avatar/1700000000000-avatar.jpg';
+  setPost({ ...post(), authorType: 'buyer', media: [{ status: 'ready', rawKey: key, image: { url: 'https://example.test/avatar' } }] });
+  await expect(resolveDownloadMedia(id, 0, 'home', actor)).resolves.toEqual({ kind: 'image', key, source: 'avatar' });
+  setPost({ ...post(), authorType: 'buyer', media: [{ status: 'ready', rawKey: key.replace('bbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccc'), image: { url: 'https://example.test/avatar' } }] });
+  await expect(resolveDownloadMedia(id, 0, 'home', actor)).rejects.toMatchObject({ statusCode: 404 });
 });

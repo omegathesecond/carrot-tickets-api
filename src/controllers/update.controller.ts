@@ -173,10 +173,10 @@ export class UpdateController {
       const actor = await resolveActorFromRequest(req);
       if (!consumeToken(`media-download:${actor?.id || req.ip}`, 10, 1 / 15)) return ApiResponseUtil.error(res, 'Too many downloads. Please try again shortly.', 429);
       const media = await resolveDownloadMedia(id, index, surface as 'home' | 'discover', actor);
-      const copy = await createDownloadCopy(media.key, media.kind);
+      const copy = await createDownloadCopy(media.key, media.kind, media.source);
       // A post can be deleted, moderated or blocked while a video is encoding.
       const current = await resolveDownloadMedia(id, index, surface as 'home' | 'discover', actor);
-      if (current.key !== media.key || current.kind !== media.kind) return ApiResponseUtil.notFound(res, 'Media unavailable');
+      if (current.key !== media.key || current.kind !== media.kind || current.source !== media.source) return ApiResponseUtil.notFound(res, 'Media unavailable');
       res.setHeader('Cache-Control', 'private, no-store');
       res.setHeader('Content-Type', media.kind === 'video' ? 'video/mp4' : 'image/png');
       res.setHeader('Content-Disposition', `attachment; filename="carrot-${id}-${index + 1}.${media.kind === 'video' ? 'mp4' : 'png'}"`);
