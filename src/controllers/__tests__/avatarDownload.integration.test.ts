@@ -13,7 +13,7 @@ jest.mock('@utils/socialActor.util', () => ({ resolveActorFromRequest: jest.fn()
 jest.setTimeout(30000);
 const id = '123456789012345678901234';
 const author = 'bbbbbbbbbbbbbbbbbbbbbbbb';
-const key = `buyers/${author}/avatar/1700000000000-avatar.jpg`;
+const key = `buyers/${author}/avatar/1700000000000-avatar.jfif`;
 let server: ChildProcess;
 beforeAll(async () => {
   process.env.TRANSCODER_URL = 'http://127.0.0.1:19183';
@@ -27,8 +27,8 @@ beforeAll(async () => {
   });
 });
 afterAll(() => { server?.kill(); delete process.env.TRANSCODER_URL; delete process.env.TRANSCODER_SHARED_SECRET; });
-test('downloads a watermarked copy of an authorized profile-picture post and refuses it after removal', async () => {
-  const generated = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=blue:s=360x640', '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', '-'], { maxBuffer: 5 * 1024 * 1024 });
+test('downloads an authorized JPEG avatar with a jfif filename and refuses it after removal', async () => {
+  const generated = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=blue:s=360x640', '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'mjpeg', '-'], { maxBuffer: 5 * 1024 * 1024 });
   if (generated.status !== 0) throw new Error(String(generated.stderr));
   const original = generated.stdout;
   const read = jest.spyOn(R2Service, 'getBuffer').mockResolvedValue(original);
