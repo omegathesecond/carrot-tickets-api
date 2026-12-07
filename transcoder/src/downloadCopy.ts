@@ -27,5 +27,5 @@ export function downloadArgs(input: string, logo: string, output: string, kind: 
   const y = kind === 'video' ? "if(lt(mod(t,16),8),H-h-H*0.04,H*0.04)" : 'H-h-H*0.04';
   const filter = `[1:v][0:v]scale2ref=w='min(main_w,main_h)*0.22':h='min(main_w,main_h)*0.22':force_original_aspect_ratio=decrease[mark][base];[base][mark]overlay=x='${x}':y='${y}'`;
   return ['-y', '-i', input, '-i', logo, '-filter_complex', filter,
-    ...(kind === 'video' ? ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-movflags', '+faststart'] : ['-frames:v', '1']), output];
+    ...(kind === 'video' ? ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-movflags', '+faststart'] : ['-frames:v', '1']), output];
 }
