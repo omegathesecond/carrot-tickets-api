@@ -15,9 +15,9 @@ export class MeetupController {
       if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in first');
       const targetId = String(req.body?.targetId || '');
       const result = await MeetupService.request(buyer, targetId);
-      return ApiResponseUtil.success(res, result, 'Meetup requested');
+      return ApiResponseUtil.success(res, result, 'Hangout requested');
     } catch (error: any) {
-      return failWithHttpError(res, error, 'Failed to send meetup request');
+      return failWithHttpError(res, error, 'Failed to send hangout request');
     }
   }
 
@@ -33,7 +33,7 @@ export class MeetupController {
       const meetups = await MeetupService.listByStatus(buyer, status);
       return ApiResponseUtil.success(res, { meetups });
     } catch (error: any) {
-      return failWithHttpError(res, error, 'Failed to load meetups');
+      return failWithHttpError(res, error, 'Failed to load hangouts');
     }
   }
 
@@ -43,9 +43,9 @@ export class MeetupController {
       const buyer = await resolveBuyerFromRequest(req);
       if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in first');
       await MeetupService.accept(buyer, String(req.params['id'] || ''));
-      return ApiResponseUtil.success(res, { status: 'accepted' }, 'Meetup accepted');
+      return ApiResponseUtil.success(res, { status: 'accepted' }, 'Hangout accepted');
     } catch (error: any) {
-      return failWithHttpError(res, error, 'Failed to accept meetup');
+      return failWithHttpError(res, error, 'Failed to accept hangout');
     }
   }
 
@@ -55,9 +55,9 @@ export class MeetupController {
       const buyer = await resolveBuyerFromRequest(req);
       if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in first');
       await MeetupService.decline(buyer, String(req.params['id'] || ''));
-      return ApiResponseUtil.success(res, { status: 'declined' }, 'Meetup declined');
+      return ApiResponseUtil.success(res, { status: 'declined' }, 'Hangout declined');
     } catch (error: any) {
-      return failWithHttpError(res, error, 'Failed to decline meetup');
+      return failWithHttpError(res, error, 'Failed to decline hangout');
     }
   }
 
@@ -67,9 +67,9 @@ export class MeetupController {
       const buyer = await resolveBuyerFromRequest(req);
       if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in first');
       await MeetupService.cancel(buyer, String(req.params['id'] || ''));
-      return ApiResponseUtil.success(res, { ok: true }, 'Meetup cancelled');
+      return ApiResponseUtil.success(res, { ok: true }, 'Hangout cancelled');
     } catch (error: any) {
-      return failWithHttpError(res, error, 'Failed to cancel meetup');
+      return failWithHttpError(res, error, 'Failed to cancel hangout');
     }
   }
 }
