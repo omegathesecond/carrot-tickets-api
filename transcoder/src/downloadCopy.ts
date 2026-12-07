@@ -21,11 +21,13 @@ export async function makeDownloadCopy(key: string, kind: 'image' | 'video'): Pr
 }
 
 export function downloadArgs(input: string, logo: string, output: string, kind: 'image' | 'video'): string[] {
-  // The mark fits within 22% of the shorter dimension. Its position cycles every
+  // The mark fits within 18% of the shorter dimension. Its position cycles every
   // four seconds for video; spacing scales with the source in either orientation.
-  const x = kind === 'video' ? "if(lt(mod(t,8),4),W*0.04,W-w-W*0.04)" : 'W-w-W*0.04';
-  const y = kind === 'video' ? "if(lt(mod(t,16),8),H-h-H*0.04,H*0.04)" : 'H-h-H*0.04';
-  const filter = `[1:v][0:v]scale2ref=w='min(main_w,main_h)*0.22':h='min(main_w,main_h)*0.22':force_original_aspect_ratio=decrease[mark][base];[base][mark]overlay=x='${x}':y='${y}'`;
+  // Padding leaves the original pixels untouched and gives the mark a safe
+  // margin outside the picture, so it cannot cover a face or other content.
+  const x = kind === 'video' ? "if(lt(mod(t,8),4),W*0.008,W-w-W*0.008)" : 'W-w-W*0.008';
+  const y = kind === 'video' ? "if(lt(mod(t,16),8),H-h-H*0.008,H*0.008)" : 'H-h-H*0.008';
+  const filter = `[0:v]pad=w='ceil(iw*1.24/2)*2':h='ceil(ih*1.24/2)*2':x='(ow-iw)/2':y='(oh-ih)/2':color=black[canvas];[1:v][canvas]scale2ref=w='min(main_w,main_h)*0.18':h='ow*427/1137'[scaled][base];[scaled]setsar=1[mark];[base][mark]overlay=x='${x}':y='${y}':format=auto`;
   return ['-y', '-i', input, '-i', logo, '-filter_complex', filter,
     ...(kind === 'video' ? ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-movflags', '+faststart'] : ['-frames:v', '1']), output];
 }
