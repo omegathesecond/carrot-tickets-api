@@ -20,6 +20,7 @@ router.delete('/comments/:commentId', optionalTicketsAuth, UpdateCommentControll
 router.get('/:id/comments', optionalTicketsAuth, UpdateCommentController.list);
 router.post('/:id/comments', optionalTicketsAuth, requireProfilePhoto, UpdateCommentController.create);
 
+router.get('/:id/media/:index/download', optionalTicketsAuth, UpdateController.download);
 router.get('/:id', optionalTicketsAuth, UpdateController.getOne);
 router.patch('/:id', optionalTicketsAuth, UpdateController.update);
 router.post('/:id/like', authenticateBuyer, requireProfilePhoto, UpdateController.react('like'));
