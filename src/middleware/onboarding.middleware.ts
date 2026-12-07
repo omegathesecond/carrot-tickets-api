@@ -23,7 +23,7 @@ export async function enforceOnboarding(req: Request, res: Response, next: NextF
   const organizerProfile = /^\/api\/public\/organizers\/[^/]+(?:\/reviews)?$/.test(path);
   const userProfile = profile && !organizerProfile && !['search'].includes(profile[1]!);
   const browse = /^\/api\/public\/(events|calendar|activity|activity-feed|trending|topics|question-events|questions|feed|updates|weekend-recaps|whats-hot|whats-hot-rankings|services)(\/|$)/.test(path)
-    || /^\/api\/(?:tickets\/)?social\/(recommendations|nearby|stories|users\/search|me\/following\/events|plans|weekend)(\/|$)/.test(path)
+    || /^\/api\/(?:tickets\/)?social\/(recommendations|nearby|stories|me\/following\/events|plans|weekend)(\/|$)/.test(path)
     || /^\/api\/(marketplace|community)(\/|$)/.test(path);
   if (!userProfile && !author && !browse) return next();
   // Buyers must be able to find an event, read its ticket/menu details and
