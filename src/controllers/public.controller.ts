@@ -50,7 +50,7 @@ export { blendedRecentSales };
 // posted in the last 14 days count toward a hashtag's volume, so the rail
 // reflects current conversation rather than all-time totals.
 const TRENDING_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
-const TRENDING_LIMIT = 15;
+const TRENDING_LIMIT = 20;
 const TRENDING_HOT_COUNT = 3;
 
 // Privacy-preserving display name for the public activity feed. Turns a stored
@@ -690,7 +690,7 @@ export class PublicController {
    * GET /api/public/trending
    * Trending hashtags for the TopicsPage rail. Aggregates REAL, currently
    * visible updates (active status, ready media) from the last 14 days,
-   * ranks tags by post volume, and returns the top 15. The top 3 by rank are
+   * ranks tags by post volume, and returns the top 20. The top 3 by rank are
    * flagged `hot` — no fabricated data, an empty result is just `[]`.
    */
   static async getTrending(_req: Request, res: Response): Promise<any> {

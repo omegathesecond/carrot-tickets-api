@@ -3,6 +3,8 @@ import { startTestRealtime, connectClient, TestRealtime } from './helpers';
 import { signBuyerSessionToken } from '../../__tests__/helpers/auth';
 import { Buyer } from '@models/buyer.model';
 import { BuyerPresence } from '@models/buyerPresence.model';
+import { VendorPresence } from '@models/vendorPresence.model';
+import { Types } from 'mongoose';
 import { isBuyerOnline } from '@utils/buyerOnline.util';
 import { Socket as ClientSocket } from 'socket.io-client';
 
@@ -47,6 +49,17 @@ describe('gateway presence', () => {
 
     client.close();
     await waitFor(async () => (await BuyerPresence.countDocuments({ buyerId: buyer._id })) === 0);
+  });
+
+  it('tracks and removes vendor socket presence', async () => {
+    const vendorId = new Types.ObjectId();
+    const listeners: Record<string, () => void> = {};
+    const socket: any = { id: 'vendor-socket', data: { actor: { type: 'vendor', id: String(vendorId) } }, disconnected: false, on: (event: string, cb: () => void) => { listeners[event] = cb; } };
+    const { trackConnection } = await import('../presence');
+    trackConnection(socket);
+    await waitFor(async () => !!(await VendorPresence.exists({ vendorId })));
+    listeners['disconnect']!();
+    await waitFor(async () => !(await VendorPresence.exists({ vendorId })));
   });
 
   it('a disconnect racing the create leaves no phantom row', async () => {

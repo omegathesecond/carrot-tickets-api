@@ -491,7 +491,9 @@ export class SocialProfileController {
       const { error, value } = presenceSchema.validate(req.body);
       if (error) return ApiResponseUtil.error(res, error.message, 400);
 
-      const online = await onlineBuyerIds(value.buyerIds);
+      const [blocked, blockers] = await Promise.all([BlockService.listBlockedIds(String(buyer._id)), BlockService.listBlockerIds(String(buyer._id))]);
+      const excluded = new Set([...blocked, ...blockers]);
+      const online = await onlineBuyerIds(value.buyerIds.filter((id: string) => !excluded.has(id)));
       return ApiResponseUtil.success(res, { online });
     } catch (error: any) {
       return SocialProfileController.failSocial(res, error, 'Failed to load presence');
