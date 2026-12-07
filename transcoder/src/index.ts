@@ -26,7 +26,7 @@ app.post('/download-copy', async (req, res) => {
   activeDownloads++;
   try {
     const copy = await makeDownloadCopy(key, kind, validAvatar ? Buffer.from(avatar, 'base64') : undefined);
-    return res.type(kind === 'video' ? 'video/mp4' : 'image/png').send(copy);
+    return res.type(copy.type).set('X-Media-Extension', copy.extension).send(copy.bytes);
   } catch (error) {
     console.error('Download copy failed:', error);
     return res.status(500).json({ error: 'processing failed' });
