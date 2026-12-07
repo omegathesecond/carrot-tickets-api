@@ -3,7 +3,7 @@ import Joi from 'joi';
 import { RegistrationService } from '@services/registration.service';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
 import { failWithHttpError, requireRouteParam } from '@utils/controllerHelpers.util';
-import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
+import { resolvePlanParticipant } from '@utils/planParticipant.util';
 import { emptyForm, type RegistrationForm } from '../registration/form';
 export class RegistrationController {
     static organizer(action: 'get' | 'save' | 'records' | 'export') {
@@ -37,7 +37,7 @@ export class RegistrationController {
     static buyer(action: 'get' | 'submit') {
         return async (req: Request, res: Response) => {
             try {
-                const buyer = await resolveBuyerFromRequest(req);
+                const buyer = await resolvePlanParticipant(req);
                 if (!buyer)
                     return ApiResponseUtil.unauthorized(res, 'Please sign in to complete registration');
                 const id = requireRouteParam(req, 'ticketId');
