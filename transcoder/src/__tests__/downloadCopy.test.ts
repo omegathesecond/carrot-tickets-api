@@ -1,9 +1,9 @@
 import { spawnSync } from 'child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import crypto from 'crypto';
-import { downloadArgs } from '../downloadCopy';
+import { downloadArgs, makeDownloadCopy } from '../downloadCopy';
 
 jest.setTimeout(30000);
 const ff = (args: string[]) => { const r = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', ...args], { encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr); };
@@ -71,5 +71,22 @@ test('encodes a WebM copy without changing its container or dimensions', () => {
     const data = JSON.parse(probe.stdout);
     expect(data.format.format_name).toContain('webm');
     expect(data.streams[0]).toMatchObject({ width: 360, height: 640 });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+
+test.each(['mp4', 'mov'])('prepares an odd-dimension %s video without resizing the original', async extension => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'watermark-odd-'));
+  try {
+    const source = path.join(dir, `source.${extension}`), output = path.join(dir, `copy.${extension}`);
+    ff(['-f', 'lavfi', '-i', 'testsrc=size=321x241:rate=5:duration=1', '-c:v', 'libx264', '-pix_fmt', 'yuv444p', '-y', source]);
+    const before = sha(source);
+    const copy = await makeDownloadCopy('synthetic', 'video', readFileSync(source));
+    expect(copy.extension).toBe(extension);
+    writeFileSync(output, copy.bytes);
+    const probe = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,pix_fmt', '-of', 'json', output], { encoding: 'utf8' });
+    expect(probe.status).toBe(0);
+    expect(JSON.parse(probe.stdout).streams[0]).toMatchObject({ width: 321, height: 241, pix_fmt: 'yuv444p' });
+    expect(sha(source)).toBe(before);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
