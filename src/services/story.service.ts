@@ -90,6 +90,7 @@ export async function finalizeMediaOnStory(story: IStory, mediaKind: 'image' | '
     await story.save();
     return;
   }
+  story.media.processingStep = 0;
   story.media.processingStartedAt = new Date();
   story.media.status = 'processing';
   await story.save();
@@ -396,6 +397,7 @@ export interface StoryItemDto {
    *  just silently not appearing (or, for a failed one, silently vanishing
    *  at the 48h TTL with no explanation). */
   mediaStatus: 'processing' | 'ready' | 'failed';
+  processingStep?: number;
 }
 
 export interface StoryGroupDto {
@@ -533,6 +535,7 @@ export async function listForViewer(actor: SocialActor | null): Promise<StoryGro
       createdAt: s.createdAt,
       viewerHasLiked: likedSet.has(String(s._id)),
       mediaStatus: s.media?.status ?? 'ready',
+      ...(isOwnStory && s.media?.status === 'processing' && s.media.processingStep != null ? { processingStep: s.media.processingStep } : {}),
       ...(s.caption ? { caption: s.caption } : {}),
       ...(s.background ? { background: s.background } : {}),
       ...(isOwnStory ? { viewerCount: viewerCounts.get(String(s._id)) ?? 0, likeCount: likeCounts.get(String(s._id)) ?? 0 } : {}),

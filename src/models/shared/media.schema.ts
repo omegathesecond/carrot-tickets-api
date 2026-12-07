@@ -29,5 +29,6 @@ export const mediaSchema = new Schema({
   video: { type: videoSchema },
   image: { type: imageSchema },
   error: { type: String, maxlength: 500 },
+  processingStep: { type: Number, min: 0, max: 7 },
   processingStartedAt: { type: Date },
 }, { _id: false });

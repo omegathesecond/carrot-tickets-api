@@ -30,18 +30,28 @@ async function transcode(updateId: string, rawKey: string, collection: MediaColl
   const Model = collection === 'stories' ? StoryTarget : collection === 'eventPlanMessages' ? EventPlanMessageTarget : Update;
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tc-'));
   const input = path.join(dir, 'in');
+  const progress = async (step: number) => {
+    if (collection === 'stories') await applyResult(Model, updateId, collection, { 'media.processingStep': step });
+  };
   try {
     await fs.writeFile(input, await getObject(rawKey));
+    await progress(1);
     const p720 = path.join(dir, '720.mp4'); const p480 = path.join(dir, '480.mp4'); const pj = path.join(dir, 'poster.jpg');
     await runFfmpeg(buildRenditionArgs(input, p720, 1280));
+    await progress(2);
     await runFfmpeg(buildRenditionArgs(input, p480, 854));
+    await progress(3);
     await runFfmpeg(buildPosterArgs(input, pj));
+    await progress(4);
     const { width, height, durationSec } = parseProbe(await runProbe(buildProbeArgs(p720)));
     const prefix = renditionKeyPrefix(collection, updateId);
     const k720 = `${prefix}/720.mp4`, k480 = `${prefix}/480.mp4`, kp = `${prefix}/poster.jpg`;
     await putObject(k720, await fs.readFile(p720), 'video/mp4');
+    await progress(5);
     await putObject(k480, await fs.readFile(p480), 'video/mp4');
+    await progress(6);
     await putObject(kp, await fs.readFile(pj), 'image/jpeg');
+    await progress(7);
     await applyResult(Model, updateId, collection, readyUpdateOps(collection, { url: publicUrl(k720), url480: publicUrl(k480), poster: publicUrl(kp), width, height, durationSec }));
   } catch (err: any) {
     // The failure write gets the same zero-match guard, but its own throw is

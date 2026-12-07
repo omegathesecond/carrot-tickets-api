@@ -257,7 +257,7 @@ describe('story.service', () => {
       const viewer = await seedBuyer('+26878400021');
       await Story.create({
         authorType: 'buyer', authorId: viewer._id, kind: 'video',
-        media: { rawKey: 'k', status: 'processing' },
+        media: { rawKey: 'k', status: 'processing', processingStep: 3 },
         expiresAt: new Date(Date.now() + 24 * 3600 * 1000),
       });
 
@@ -265,6 +265,7 @@ describe('story.service', () => {
       expect(groups).toHaveLength(1);
       expect(groups[0]!.isOwn).toBe(true);
       expect(groups[0]!.items[0]!.mediaStatus).toBe('processing');
+      expect(groups[0]!.items[0]!.processingStep).toBe(3);
       expect(groups[0]!.items[0]!.mediaUrl).toBe('');
     });
 

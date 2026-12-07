@@ -39,6 +39,7 @@ export interface UpdateMedia {
   video?: UpdateVideoMedia;
   image?: UpdateImageMedia;
   error?: string;
+  processingStep?: number; // completed transcoder steps, out of seven
   processingStartedAt?: Date;   // for the reconcile sweep
 }
 // Update.media is a 1..5 item carousel (photos-only; a video post is always
