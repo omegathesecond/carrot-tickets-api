@@ -108,6 +108,21 @@ export async function finalizeStory(id: string): Promise<IStory> {
     // own publish/notify side-effects don't belong in this generic path).
     throw new HttpError(400, 'Use the If I Go finalize endpoint for this story');
   }
+  if (story.kind === 'video') {
+    // Claim a new or failed attempt atomically. A lost response or concurrent
+    // finalize must observe the existing attempt instead of dispatching again.
+    const claimed = await Story.findOneAndUpdate(
+      { _id: id, $or: [
+        { 'media.status': 'processing', 'media.processingStartedAt': { $exists: false } },
+        { 'media.status': 'failed' },
+      ] },
+      { $set: { 'media.status': 'processing', 'media.processingStartedAt': new Date(), 'media.processingStep': 0 }, $unset: { 'media.error': 1 } },
+      { new: true },
+    );
+    if (!claimed) return (await Story.findById(id))!;
+    triggerTranscode({ id: claimed.id, media: [{ rawKey: claimed.media!.rawKey }], collection: 'stories' }).catch((err: any) => console.error('triggerTranscode (story) failed:', err?.message));
+    return claimed;
+  }
   await finalizeMediaOnStory(story, story.kind);
   if (story.kind === 'image' && story.authorType === 'buyer') {
     // Awaited (unlike triggerTranscode above, a real network call worth not

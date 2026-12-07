@@ -68,6 +68,24 @@ describe('story.service', () => {
       expect(mockTriggerTranscode).toHaveBeenCalledWith(expect.objectContaining({ id: story.id, collection: 'stories' }));
     });
 
+    it('reconciles a lost finalize response without another story or transcode', async () => {
+      const { story } = await createStory({ actor: { type: 'buyer', id: buyerId() }, kind: 'video', ext: 'mp4', contentType: 'video/mp4' });
+      await finalizeStory(story.id); // response lost
+      await Story.updateOne({ _id: story.id }, { $set: { 'media.status': 'ready' } });
+      const retry = await finalizeStory(story.id);
+      expect(retry.id).toBe(story.id);
+      expect(retry.media!.status).toBe('ready');
+      expect(await Story.countDocuments()).toBe(1);
+      expect(mockTriggerTranscode).toHaveBeenCalledTimes(1);
+    });
+
+    it('claims concurrent duplicate finalizations once', async () => {
+      const { story } = await createStory({ actor: { type: 'buyer', id: buyerId() }, kind: 'video', ext: 'mp4', contentType: 'video/mp4' });
+      await Promise.all([finalizeStory(story.id), finalizeStory(story.id)]);
+      expect(await Story.countDocuments()).toBe(1);
+      expect(mockTriggerTranscode).toHaveBeenCalledTimes(1);
+    });
+
     it('finalizeStory throws 404 for an unknown id', async () => {
       await expect(finalizeStory(new mongoose.Types.ObjectId().toString())).rejects.toMatchObject({ statusCode: 404 });
     });
