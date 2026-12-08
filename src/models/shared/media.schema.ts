@@ -25,9 +25,15 @@ const imageSchema = new Schema({
 
 export const mediaSchema = new Schema({
   rawKey: { type: String, required: true },
-  status: { type: String, enum: ['processing', 'ready', 'failed'], required: true, default: 'processing', index: true },
+  status: { type: String, enum: ['processing', 'stalled', 'ready', 'failed'], required: true, default: 'processing', index: true },
   video: { type: videoSchema },
   image: { type: imageSchema },
   error: { type: String, maxlength: 500 },
+  processingStep: { type: Number, min: 0, max: 7 },
   processingStartedAt: { type: Date },
+  transcodeClaimedAt: { type: Date },
+  transcodeOwner: { type: String },
+  transcodeClaims: { type: Number },
+  transcodeHeartbeatAt: { type: Date },
+  transcodeProgressAt: { type: Date },
 }, { _id: false });

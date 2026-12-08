@@ -21,67 +21,63 @@ export interface Transcodable {
   id?: unknown; // mongoose's Document.id is itself optional/`any` — matched here so real docs satisfy this structurally
   media: { rawKey: string }[]; // videos are always a single item — media[0]
   collection: 'updates' | 'stories' | 'eventPlanMessages';
+  attempt?: Date;
 }
+
+/** A request the transcoder explicitly rejected before accepting work. */
+export class TranscodeDispatchRejected extends Error {}
 
 export async function triggerTranscode(target: Transcodable): Promise<void> {
   const url = process.env['TRANSCODER_URL'];
   const secret = process.env['TRANSCODER_SHARED_SECRET'];
-  if (!url || !secret) throw new Error('TRANSCODER_URL / TRANSCODER_SHARED_SECRET not configured');
+  if (!url || !secret) throw new TranscodeDispatchRejected('TRANSCODER_URL / TRANSCODER_SHARED_SECRET not configured');
   const rawKey = target.media[0]?.rawKey;
-  if (!rawKey) throw new Error('Transcodable has no media[0].rawKey');
+  if (!rawKey) throw new TranscodeDispatchRejected('Transcodable has no media[0].rawKey');
   const res = await fetch(`${url}/transcode`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-transcoder-secret': secret },
-    body: JSON.stringify({ updateId: String(target.id), rawKey, collection: target.collection }),
+    body: JSON.stringify({ updateId: String(target.id), rawKey, collection: target.collection, attempt: target.attempt }),
+    signal: AbortSignal.timeout(15000),
   });
+  if (res.status >= 400 && res.status < 500) throw new TranscodeDispatchRejected(`Transcoder responded ${res.status}`);
   if (!res.ok) throw new Error(`Transcoder responded ${res.status}`);
+}
+
+async function reconcileAttempt(model: any, id: unknown, media: { rawKey: string; processingStartedAt?: Date; transcodeClaimedAt?: Date; transcodeHeartbeatAt?: Date; transcodeClaims?: number }, prefix: 'media' | 'media.0', collection: 'stories' | 'updates', now: number): Promise<void> {
+  if (!media.processingStartedAt) return;
+  const started = new Date(media.processingStartedAt).getTime();
+  const identity = { _id: id, ...(collection === 'updates' ? { status: 'active' } : {}), [`${prefix}.status`]: { $in: ['processing', 'stalled'] }, [`${prefix}.processingStartedAt`]: media.processingStartedAt };
+  const staleHeartbeat = new Date(now - 3 * 60000);
+  if (started < now - 10 * 60000) {
+    await model.updateOne({ ...identity, [`${prefix}.transcodeClaimedAt`]: { $exists: false } }, { $set: { [`${prefix}.status`]: 'failed', [`${prefix}.error`]: 'Video processing could not be started. Please retry.' } });
+    await model.updateOne({ ...identity, [`${prefix}.transcodeHeartbeatAt`]: { $lt: staleHeartbeat }, $or: [{ [`${prefix}.transcodeClaims`]: { $gte: 3 } }, { [`${prefix}.processingStartedAt`]: { $lt: new Date(now - 30 * 60000) } }] }, { $set: { [`${prefix}.status`]: 'failed', [`${prefix}.error`]: 'Video processing stopped. Please retry.' } });
+    await model.updateOne({ ...identity, [`${prefix}.transcodeClaimedAt`]: { $exists: true }, $or: [{ [`${prefix}.transcodeHeartbeatAt`]: { $lt: staleHeartbeat } }, { [`${prefix}.transcodeHeartbeatAt`]: { $exists: false }, [`${prefix}.transcodeClaimedAt`]: { $lt: staleHeartbeat } }, { [`${prefix}.transcodeProgressAt`]: { $lt: new Date(now - 10 * 60000) } }] }, { $set: { [`${prefix}.status`]: 'stalled', [`${prefix}.error`]: 'Processing status is unconfirmed. Retry to check again.' } });
+  }
+  const retryUnclaimed = !media.transcodeClaimedAt && started >= now - 10 * 60000 && started < now - 2 * 60000;
+  const retryStale = media.transcodeClaimedAt && (media.transcodeClaims ?? 0) < 3 && started >= now - 30 * 60000 && media.transcodeHeartbeatAt && new Date(media.transcodeHeartbeatAt).getTime() < staleHeartbeat.getTime();
+  if (retryUnclaimed || retryStale) {
+    triggerTranscode({ id, media: [{ rawKey: media.rawKey }], collection, attempt: media.processingStartedAt }).catch((e) => console.error(`recover transcode (${collection}) failed:`, e?.message));
+  }
 }
 
 export async function reconcileStuckUpdates(): Promise<void> {
   const now = Date.now();
-  const retryBefore = new Date(now - 10 * 60000);
-  const failBefore = new Date(now - 30 * 60000);
-  const stuck = await Update.find({ kind: 'video', status: 'active', 'media.status': 'processing' }).select('_id media createdAt').lean();
+  const stuck = await Update.find({ kind: 'video', status: 'active', 'media.status': { $in: ['processing', 'stalled'] } }).select('_id media').lean();
   for (const u of stuck) {
-    const started = u.media?.[0]?.processingStartedAt ? new Date(u.media[0].processingStartedAt).getTime() : new Date(u.createdAt).getTime();
-    if (!u.media?.[0]?.processingStartedAt && started < failBefore.getTime()) {
-      await Update.updateOne({ _id: u._id, 'media.0.processingStartedAt': { $exists: false }, 'media.0.status': 'processing' }, { $set: { 'media.0.status': 'failed', 'media.0.error': 'upload timed out' } });
-    } else if (u.media?.[0]?.processingStartedAt && started < failBefore.getTime()) {
-      await Update.updateOne({ _id: u._id, status: 'active', 'media.0.status': 'processing', 'media.0.processingStartedAt': u.media[0].processingStartedAt }, { $set: { 'media.0.status': 'failed', 'media.0.error': 'transcode timed out' } });
-    } else if (u.media?.[0]?.processingStartedAt && started < retryBefore.getTime()) {
-      const full = await Update.findById(u._id);
-      if (full) triggerTranscode({ id: full.id, media: full.media, collection: 'updates' }).catch((e) => console.error('re-trigger transcode failed:', e?.message));
-    }
+    const media = u.media?.[0];
+    if (!media) continue;
+    // A direct R2 upload can remain active while its browser's timers are
+    // throttled. Neither document age nor a missing browser heartbeat proves
+    // that transfer failed. Only reconcile an actual processing attempt;
+    // upload errors/cancellation remain explicit outcomes of the uploader.
+    await reconcileAttempt(Update, u._id, media, 'media.0', 'updates', now);
   }
 }
 
-/**
- * Same sweep as reconcileStuckUpdates, for Story's single embedded `media`
- * doc instead of Update's `media` array. Without this, a video Story whose
- * transcode job crashed (or never got dispatched — a transient
- * TRANSCODER_URL misconfig, a dropped request) stays 'processing' until its
- * 48h TTL quietly deletes it — the author never learns it failed. This flips
- * it to 'failed' after 30min so listForViewer can surface that to its
- * author (own items are never ready-filtered — see listForViewer), and
- * retries once (10-30min window) in case the first dispatch simply never
- * landed.
- */
 export async function reconcileStuckStories(): Promise<void> {
   const now = Date.now();
-  const retryBefore = new Date(now - 10 * 60000);
-  const failBefore = new Date(now - 30 * 60000);
-  const stuck = await Story.find({ kind: 'video', 'media.status': 'processing' }).select('_id media').lean();
-  for (const s of stuck) {
-    const started = s.media?.processingStartedAt ? new Date(s.media.processingStartedAt).getTime() : now;
-    if (started < failBefore.getTime()) {
-      await Story.updateOne({ _id: s._id }, { $set: { 'media.status': 'failed', 'media.error': 'transcode timed out' } });
-    } else if (started < retryBefore.getTime()) {
-      const full = await Story.findById(s._id);
-      // kind:'video' in the query above guarantees media is present — only
-      // 'if_i_go' Stories can ever have no media (see @models/story.model).
-      if (full?.media) triggerTranscode({ id: full.id, media: [{ rawKey: full.media.rawKey }], collection: 'stories' }).catch((e) => console.error('re-trigger transcode (story) failed:', e?.message));
-    }
-  }
+  const stuck = await Story.find({ kind: 'video', 'media.status': { $in: ['processing', 'stalled'] } }).select('_id media').lean();
+  for (const s of stuck) if (s.media) await reconcileAttempt(Story, s._id, s.media, 'media', 'stories', now);
 }
 
 /** Generate a transient watermarked copy; the transcoder never writes the source. */

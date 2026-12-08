@@ -1,4 +1,5 @@
-import { spawn } from 'child_process';
+import { spawn, fork } from 'child_process';
+import path from 'path';
 
 /**
  * Orientation: no explicit `transpose`/rotate filter here, and none needed.
@@ -27,29 +28,39 @@ export function buildPosterArgs(input: string, output: string): string[] {
   return ['-y', '-ss', '0', '-i', input, '-frames:v', '1', '-q:v', '3', output];
 }
 
-export function runFfmpeg(args: string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const p = spawn('ffmpeg', args);
-    let stderr = '';
-    p.stderr.on('data', (d) => { stderr += d.toString(); });
-    p.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited ${code}: ${stderr.slice(-500)}`))));
-    p.on('error', reject);
-  });
+export function runFfmpeg(args: string[], signal?: AbortSignal): Promise<void> {
+  return runProcess('ffmpeg', args, signal).then(() => undefined);
 }
 
 export function buildProbeArgs(input: string): string[] {
   return ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-show_entries', 'format=duration', '-of', 'json', input];
 }
 
-export function runProbe(args: string[]): Promise<string> {
+export function runProbe(args: string[], signal?: AbortSignal): Promise<string> {
+  return runProcess('ffprobe', args, signal);
+}
+
+function runProcess(command: string, args: string[], signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
-    const p = spawn('ffprobe', args);
+    const supervised = !!signal;
+    const p = supervised ? fork(path.join(__dirname, 'encoderSupervisor.js'), [String(Date.now() + 10 * 60000), command, ...args], { silent: true, detached: true }) : spawn(command, args);
+    let aborted = false;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    const abort = () => { aborted = true; if ('send' in p && p.connected) p.send('stop'); else p.kill('SIGTERM'); killTimer = setTimeout(() => { if (supervised && p.pid) { try { process.kill(-p.pid, 'SIGKILL'); } catch { p.kill('SIGKILL'); } } else p.kill('SIGKILL'); }, 10000); };
+    if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, { once: true });
+    const ping = supervised ? setInterval(() => { if ('send' in p && p.connected) p.send('ping'); }, 20000) : undefined;
     let stdout = '';
     let stderr = '';
-    p.stdout.on('data', (d) => { stdout += d.toString(); });
-    p.stderr.on('data', (d) => { stderr += d.toString(); });
-    p.on('close', (code) => (code === 0 ? resolve(stdout) : reject(new Error(`ffprobe exited ${code}: ${stderr.slice(-500)}`))));
-    p.on('error', reject);
+    let processError: Error | undefined;
+    p.stdout!.on('data', (d) => { stdout += d.toString(); });
+    p.stderr!.on('data', (d) => { stderr += d.toString(); });
+    p.on('close', (code) => {
+      signal?.removeEventListener('abort', abort); if (killTimer) clearTimeout(killTimer); if (ping) clearInterval(ping);
+      if (code === 0 && !aborted && !processError) return resolve(stdout);
+      if (supervised && p.pid) { try { process.kill(-p.pid, 'SIGKILL'); } catch (error: any) { if (error?.code !== 'ESRCH') return reject(error); } }
+      return reject(processError || new Error(aborted ? `${command} stopped after losing ownership` : `${command} exited ${code}: ${stderr.slice(-500)}`));
+    });
+    p.on('error', (error) => { processError = error; });
   });
 }
 

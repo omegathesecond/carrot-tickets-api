@@ -30,9 +30,13 @@ export async function applyResult(
   id: string,
   collection: MediaCollection,
   ops: Record<string, unknown>,
+  attempt?: Date,
+  owner?: string,
 ): Promise<void> {
-  const res = await model.updateOne({ _id: id }, { $set: ops });
+  const prefix = collection === 'stories' ? 'media' : 'media.0';
+  const res = await model.updateOne(attempt ? { _id: id, ...(collection === 'updates' ? { status: 'active' } : {}), [`${prefix}.processingStartedAt`]: attempt, [`${prefix}.transcodeOwner`]: owner, [`${prefix}.status`]: { $in: ['processing', 'stalled'] } } : { _id: id }, { $set: ops });
   if (res.matchedCount === 0) {
+    if (attempt) throw new Error(`transcode result discarded: no document matched the active story attempt for ${id}`);
     throw new Error(
       `transcode result discarded: no document matched _id=${id} in collection '${collection}'. ` +
       `The media was processed but nothing was updated — this is what a transcoder built ` +

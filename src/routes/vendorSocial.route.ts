@@ -58,6 +58,7 @@ router.get('/me/following/events', authenticateTickets, VendorConsumerReadsContr
 // actor is the brand (Story.authorType 'vendor'); story.service was
 // actor-shaped already, so nothing below the controller changed.
 router.post('/stories', authenticateTickets, requireProfilePhoto, StoryController.createAsVendor);
+router.post('/stories/:id/upload-url', authenticateTickets, requireProfilePhoto, StoryController.renewUploadAsVendor);
 router.post('/stories/:id/finalize', authenticateTickets, requireProfilePhoto, StoryController.finalizeAsVendor);
 router.get('/stories/new-users', authenticateTickets, StoryController.newUsersAsVendor);
 router.get('/stories/online', authenticateTickets, StoryController.onlineAsVendor);

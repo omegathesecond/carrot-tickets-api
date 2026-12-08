@@ -19,7 +19,7 @@ jest.mock('@utils/updatesR2', () => ({
   },
 }));
 const mockTriggerTranscode = jest.fn().mockResolvedValue(undefined);
-jest.mock('@services/transcode.client', () => ({ triggerTranscode: (...a: any[]) => mockTriggerTranscode(...a) }));
+jest.mock('@services/transcode.client', () => ({ triggerTranscode: (...a: any[]) => mockTriggerTranscode(...a), TranscodeDispatchRejected: class TranscodeDispatchRejected extends Error {} }));
 jest.mock('@services/push.service', () => ({
   PushService: { sendToBuyer: jest.fn().mockResolvedValue(undefined) },
 }));
@@ -66,6 +66,37 @@ describe('story.service', () => {
       // back to the `stories` collection, not the default `updates` one — see
       // transcode.client#Transcodable and the CAVEAT this used to carry.
       expect(mockTriggerTranscode).toHaveBeenCalledWith(expect.objectContaining({ id: story.id, collection: 'stories' }));
+    });
+
+    it('reconciles a lost finalize response without another story or transcode', async () => {
+      const { story } = await createStory({ actor: { type: 'buyer', id: buyerId() }, kind: 'video', ext: 'mp4', contentType: 'video/mp4' });
+      await finalizeStory(story.id); // response lost
+      await Story.updateOne({ _id: story.id }, { $set: { 'media.status': 'ready' } });
+      const retry = await finalizeStory(story.id);
+      expect(retry.id).toBe(story.id);
+      expect(retry.media!.status).toBe('ready');
+      expect(await Story.countDocuments()).toBe(1);
+      expect(mockTriggerTranscode).toHaveBeenCalledTimes(1);
+    });
+
+    it('surfaces a dispatch failure and retries the same story', async () => {
+      const { TranscodeDispatchRejected } = require('@services/transcode.client');
+      mockTriggerTranscode.mockRejectedValueOnce(new TranscodeDispatchRejected('dispatch rejected'));
+      const { story } = await createStory({ actor: { type: 'buyer', id: buyerId() }, kind: 'video', ext: 'mp4', contentType: 'video/mp4' });
+      await finalizeStory(story.id);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect((await Story.findById(story.id))!.media!.status).toBe('failed');
+      await finalizeStory(story.id);
+      expect((await Story.findById(story.id))!.media!.status).toBe('processing');
+      expect(await Story.countDocuments({ _id: story.id })).toBe(1);
+      expect(mockTriggerTranscode).toHaveBeenCalledTimes(2);
+    });
+
+    it('claims concurrent duplicate finalizations once', async () => {
+      const { story } = await createStory({ actor: { type: 'buyer', id: buyerId() }, kind: 'video', ext: 'mp4', contentType: 'video/mp4' });
+      await Promise.all([finalizeStory(story.id), finalizeStory(story.id)]);
+      expect(await Story.countDocuments()).toBe(1);
+      expect(mockTriggerTranscode).toHaveBeenCalledTimes(1);
     });
 
     it('finalizeStory throws 404 for an unknown id', async () => {
@@ -257,7 +288,7 @@ describe('story.service', () => {
       const viewer = await seedBuyer('+26878400021');
       await Story.create({
         authorType: 'buyer', authorId: viewer._id, kind: 'video',
-        media: { rawKey: 'k', status: 'processing' },
+        media: { rawKey: 'k', status: 'processing', processingStep: 3 },
         expiresAt: new Date(Date.now() + 24 * 3600 * 1000),
       });
 
@@ -265,6 +296,7 @@ describe('story.service', () => {
       expect(groups).toHaveLength(1);
       expect(groups[0]!.isOwn).toBe(true);
       expect(groups[0]!.items[0]!.mediaStatus).toBe('processing');
+      expect(groups[0]!.items[0]!.processingStep).toBe(3);
       expect(groups[0]!.items[0]!.mediaUrl).toBe('');
     });
 

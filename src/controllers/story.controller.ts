@@ -8,6 +8,7 @@ import { Buyer } from '@models/buyer.model';
 import { assertNotSuspended } from '@utils/socialSuspension.util';
 import { isActorAuthorOf, type SocialActor } from '@utils/socialActor.util';
 import { Story } from '@models/story.model';
+import { updatesR2 } from '@utils/updatesR2';
 import type { StoryKind } from '@interfaces/story.interface';
 
 const VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/webm'];
@@ -74,6 +75,37 @@ export class StoryController {
       return ApiResponseUtil.created(res, { storyId: story.id, uploadUrl });
     } catch (error: any) {
       return failWithHttpError(res, error, 'Failed to create story');
+    }
+  }
+
+  static async renewUpload(req: Request, res: Response): Promise<any> {
+    const buyer = await resolveBuyerFromRequest(req);
+    if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in first');
+    return StoryController.renewUploadFor({ type: 'buyer', id: String(buyer._id) }, req, res);
+  }
+
+  static async renewUploadAsVendor(req: Request, res: Response): Promise<any> {
+    const actor = StoryController.vendorActor(req);
+    if (!actor) return ApiResponseUtil.unauthorized(res, 'Vendor sign-in required');
+    return StoryController.renewUploadFor(actor, req, res);
+  }
+
+  private static async renewUploadFor(actor: SocialActor, req: Request, res: Response): Promise<any> {
+    const id = req.params['id'] as string;
+    if (!HEX24.test(id)) return ApiResponseUtil.validationError(res, 'Invalid story id');
+    try {
+      const story = await Story.findById(id);
+      if (!story) return ApiResponseUtil.notFound(res, 'Story not found');
+      if (!isActorAuthorOf(story.authorType, story.authorId, actor)) return ApiResponseUtil.forbidden(res, 'Not your story');
+      const contentType = req.body?.contentType;
+      if (story.kind !== 'video' || !VIDEO_TYPES.includes(contentType)) return ApiResponseUtil.validationError(res, 'Invalid video contentType');
+      if (!story.media?.rawKey || story.media.processingStartedAt || story.media.status !== 'processing') {
+        return ApiResponseUtil.error(res, 'Story upload can no longer be renewed', 409);
+      }
+      const uploadUrl = await updatesR2.presignPut(story.media.rawKey, contentType);
+      return ApiResponseUtil.success(res, { uploadUrl });
+    } catch (error: any) {
+      return failWithHttpError(res, error, 'Failed to renew story upload');
     }
   }
 

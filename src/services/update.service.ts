@@ -5,7 +5,7 @@ import { Vendor } from '@models/vendor.model';
 import { Buyer } from '@models/buyer.model';
 import { updatesR2 } from '@utils/updatesR2';
 import { extractHashtags } from '@utils/hashtags.util';
-import { triggerTranscode } from '@services/transcode.client';
+import { triggerTranscode, TranscodeDispatchRejected } from '@services/transcode.client';
 import type { UpdateAuthorType, UpdateCategory, UpdateFeature, UpdateKind } from '@interfaces/update.interface';
 import type { WhatsHotCategory } from '@/constants/whatsHotCategories';
 import { isActorAuthorOf, type SocialActor } from '@utils/socialActor.util';
@@ -58,7 +58,11 @@ export async function createUpdate(input: CreateInput): Promise<{ update: IUpdat
     if (!existing || existing.status !== 'active' || existing.authorType !== input.authorType || String(existing.authorId) !== input.authorId || existing.kind !== input.kind || existing.caption !== input.caption || existing.media.length !== input.items.length || existing.media.some((m) => m.status !== 'processing' || m.processingStartedAt)) {
       throw new Error('Draft cannot be reused');
     }
-    update = existing;
+    // Revalidate ownership and the unpublished state before renewing a URL.
+    // This is not a browser lease and does not impose an upload-age cutoff.
+    const reusable = await Update.findOne({ _id: existing._id, authorType: input.authorType, authorId: input.authorId, status: 'active', 'media.0.status': 'processing', 'media.0.processingStartedAt': { $exists: false } });
+    if (!reusable) throw new Error('Draft cannot be reused');
+    update = reusable;
     return { update, uploads: await Promise.all(existing.media.map(async (m, index) => ({ index, uploadUrl: await updatesR2.presignPut(m.rawKey, input.items[index]!.contentType) }))) };
   }
   return { update, uploads: prepared.map((p) => ({ index: p.index, uploadUrl: p.uploadUrl })) };
@@ -117,12 +121,13 @@ export async function finalizeUpdate(id: string): Promise<IUpdate> {
     { new: true },
   );
   if (!claimed) return (await Update.findById(id))!;
-  triggerTranscode({ id: claimed.id, media: claimed.media, collection: 'updates' }).catch(async (err) => {
+  triggerTranscode({ id: claimed.id, media: claimed.media, collection: 'updates', attempt: claimed.media[0]?.processingStartedAt }).catch(async (err) => {
     console.error('triggerTranscode failed:', err?.message);
-    // The transport can fail after acceptance. Never dispatch again here: a
-    // retry creates a new draft only after the failed one is removed.
+    // Transport failures may have accepted the job; the sweep reconciles the
+    // same attempt. Only an explicit rejection without a claim is terminal.
+    if (!(err instanceof TranscodeDispatchRejected)) return;
     try {
-      await Update.updateOne({ _id: id, status: 'active', 'media.0.status': 'processing', 'media.0.processingStartedAt': claimed.media[0]?.processingStartedAt }, { $set: { 'media.0.status': 'failed', 'media.0.error': 'Video processing could not be started. Please retry.' } });
+      await Update.updateOne({ _id: id, status: 'active', 'media.0.status': 'processing', 'media.0.processingStartedAt': claimed.media[0]?.processingStartedAt, 'media.0.transcodeClaimedAt': { $exists: false } }, { $set: { 'media.0.status': 'failed', 'media.0.error': 'Video processing could not be started. Please retry.' } });
     } catch (writeError) { console.error('Could not record transcode dispatch failure:', writeError); }
   });
   return claimed;
