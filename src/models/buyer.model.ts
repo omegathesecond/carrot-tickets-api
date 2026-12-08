@@ -41,6 +41,7 @@ export interface IBuyer extends Document {
   /** Internal participant profile for a services brand; has no buyer login. */
   sourceVendorId?: Types.ObjectId;
   authVersion: number;
+  viewerGrantRevision?: number;
   canHideFeedPosts?: boolean;
   phone?: string; // normalised, e.g. +26878422613 (optional — email-only buyers have none)
   email?: string; // lowercased, unique among buyers with an email
@@ -106,6 +107,7 @@ const buyerSchema = new Schema<IBuyer>(
     },
     emailVerifiedAt: { type: Date },
     phoneVerifiedAt: { type: Date },
+    viewerGrantRevision: { type: Number, default: 0 },
     authVersion: { type: Number, default: 0, required: true },
     password: {
       type: String,

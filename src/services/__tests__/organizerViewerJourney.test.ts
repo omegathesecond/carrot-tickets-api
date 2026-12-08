@@ -1,3 +1,4 @@
+import { migrateViewerGrantIndex } from '@/scripts/migrate-viewer-grant-index';
 import express from 'express';
 import request from 'supertest';
 import mongoose from 'mongoose';
@@ -131,4 +132,35 @@ it('rejects an organizer viewer after their existing account is disabled', async
   const { token: scoped } = await viewerFor('vendor');
   await Vendor.updateOne({ _id: ids.organizer }, { isActive: false });
   await request(app).get('/api/public/viewer-session/sections/events').set(bearer(scoped)).expect(401);
+});
+
+
+async function inviteEvents(eventIds: string[], allEvents = false) {
+  const user = await TicketsAuthService.validateSession(claims('vendor', ids.owner!));
+  let status = 0;
+  const res: any = { req: { originalUrl: '/' }, status: (value: number) => { status = value; return res; }, json: () => res };
+  const next = jest.fn();
+  await OrganizerViewerGrantController.invite({ params: { ownerId: String(ids.owner) }, ticketsUser: user, body: { buyerId: String(ids.buyer), allEvents, eventIds, sections: ['events'] } } as any, res, next);
+  expect(next).not.toHaveBeenCalled(); return status;
+}
+it('allows separate event grants, rejects concurrent overlap and permits reinvitation after expiry', async () => {
+  const second = new mongoose.Types.ObjectId();
+  await Event.collection.insertOne({ _id: second, vendorId: ids.owner, eventId: 'second-shared', name: 'Second concert' });
+  expect(await inviteEvents([String(ids.event)])).toBe(201);
+  expect(await inviteEvents([String(second)])).toBe(201);
+  expect(await inviteEvents([], true)).toBe(409);
+  await OrganizerViewerGrant.updateMany({}, { expiresAt: new Date(Date.now() - 1000) });
+  const result = await Promise.all([inviteEvents([String(ids.event)]), inviteEvents([String(ids.event)])]);
+  expect(result.sort()).toEqual([201, 409]);
+  expect(await OrganizerViewerGrant.countDocuments({ expiresAt: { $exists: false } })).toBe(1);
+});
+
+it('removes only the obsolete viewer uniqueness index before accepting separate events', async () => {
+  await OrganizerViewerGrant.collection.createIndex({ ownerId: 1, buyerId: 1 }, { unique: true, partialFilterExpression: { status: { $in: ['invited', 'accepted'] } } });
+  await migrateViewerGrantIndex(); await migrateViewerGrantIndex();
+  const indexes = await OrganizerViewerGrant.collection.indexes();
+  expect(indexes.some(index => index.name === 'ownerId_1_buyerId_1')).toBe(false);
+  expect(indexes.some(index => index.name === 'ownerId_1_buyerId_1_status_1')).toBe(true);
+  expect(await inviteEvents([], true)).toBe(201);
+  expect(await inviteEvents([String(ids.event)])).toBe(409);
 });

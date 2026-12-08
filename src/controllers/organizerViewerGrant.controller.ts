@@ -9,6 +9,7 @@ import { resolveVendorParticipant } from '@utils/planParticipant.util';
 import { Event } from '@models/event.model';
 import { OrganizerViewerGrant } from '@models/organizerViewerGrant.model';
 import { OrganizerViewerGrantAudit } from '@models/organizerViewerGrantAudit.model';
+import { liveViewerGrant } from '@services/organizerViewerPolicy';
 import { validateViewerScope } from '@services/organizerViewerScope';
 import { resolveOperatorEventScope } from '@services/operatorEventScope.service';
 import { NotificationService } from '@services/notification.service';
@@ -86,7 +87,12 @@ export class OrganizerViewerGrantController {
       try {
         let grant: any;
         await session.withTransaction(async () => {
-          if (!await Buyer.exists({ _id: buyerId }).session(session)) throw Object.assign(new Error('Buyer not found'), { statusCode: 404 });
+          // Serialize invitations for this recipient within the transaction. Two
+          // concurrent overlapping invites must not both pass the scope check.
+          const locked = await Buyer.updateOne({ _id: buyerId }, { $inc: { viewerGrantRevision: 1 } }, { session });
+          if (!locked.matchedCount) throw Object.assign(new Error('Buyer not found'), { statusCode: 404 });
+          const overlap = await OrganizerViewerGrant.exists({ ownerId: ctx.ownerId, buyerId, status: { $in: ['invited', 'accepted'] }, $and: [liveViewerGrant(), ...(allEvents ? [] : [{ $or: [{ allEvents: true }, { eventIds: { $in: eventIds } }] }])] }).session(session);
+          if (overlap) throw Object.assign(new Error('An active invitation already covers these events'), { statusCode: 409 });
           if (!allEvents && await Event.countDocuments({ _id: { $in: eventIds }, vendorId: ctx.ownerId }).session(session) !== eventIds.length) throw Object.assign(new Error('Events must belong to organizer'), { statusCode: 400 });
           const now = new Date();
           const firstEvent = await Event.findOne({ vendorId: ctx.ownerId, ...(allEvents ? {} : { _id: { $in: eventIds } }) }).select('_id name posterUrl').session(session).lean();
@@ -97,6 +103,7 @@ export class OrganizerViewerGrantController {
         ApiResponseUtil.created(res, grant);
       } catch (error: any) {
         if (error?.code === 11000) { res.status(409).json({ success: false, message: 'An active invitation already exists' }); return; }
+        if (error?.statusCode === 409) { res.status(409).json({ success: false, message: error.message }); return; }
         if (error?.statusCode === 404) { ApiResponseUtil.notFound(res, error.message); return; }
         if (error?.statusCode === 400) { ApiResponseUtil.badRequest(res, error.message); return; }
         throw error;

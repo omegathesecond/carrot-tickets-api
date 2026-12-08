@@ -27,6 +27,6 @@ const schema = new Schema<OrganizerViewerGrant>({
   revokedAt: Date,
   expiresAt: Date,
 }, { timestamps: true });
-schema.index({ ownerId: 1, buyerId: 1 }, { unique: true, partialFilterExpression: { status: { $in: ['invited', 'accepted'] } } });
+schema.index({ ownerId: 1, buyerId: 1, status: 1 });
 schema.index({ buyerId: 1, status: 1 });
 export const OrganizerViewerGrant = model<OrganizerViewerGrant>('OrganizerViewerGrant', schema);
