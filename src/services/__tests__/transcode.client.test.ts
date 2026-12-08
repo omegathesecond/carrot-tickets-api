@@ -23,6 +23,31 @@ describe('reconcileStuckUpdates', () => {
     expect(after!.media[0]!.error).toBeTruthy();
   });
 
+  it('marks an abandoned upload as failed without dispatching it', async () => {
+    const u = await Update.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', caption: '', media: [{ rawKey: 'k', status: 'processing' }] });
+    await Update.collection.updateOne({ _id: u._id }, { $set: { createdAt: new Date(Date.now() - 31 * 60000) } });
+    await reconcileStuckUpdates();
+    const after = await Update.findById(u.id);
+    expect(after!.media[0]!.status).toBe('failed');
+    expect(after!.media[0]!.error).toBe('upload timed out');
+  });
+
+  it('does not overwrite a video completed after the sweep reads it', async () => {
+    const u = await Update.create({
+      authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', caption: '',
+      media: [{ rawKey: 'k', status: 'processing', processingStartedAt: new Date(Date.now() - 31 * 60000) }],
+    });
+    const original = Update.updateOne.bind(Update);
+    const write = jest.spyOn(Update, 'updateOne').mockImplementationOnce((async (...args: any[]) => {
+      await Update.collection.updateOne({ _id: u._id }, { $set: { 'media.0.status': 'ready' } });
+      return original(...args as Parameters<typeof Update.updateOne>);
+    }) as any);
+    try {
+      await reconcileStuckUpdates();
+      expect((await Update.findById(u.id))!.media[0]!.status).toBe('ready');
+    } finally { write.mockRestore(); }
+  });
+
   it('leaves a fresh processing update alone', async () => {
     const u = await Update.create({
       authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', caption: '',
