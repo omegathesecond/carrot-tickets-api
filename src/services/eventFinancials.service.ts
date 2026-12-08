@@ -168,12 +168,12 @@ export class EventFinancialsService {
     // so the method rows, the channel rows and the paid/free split can never
     // disagree about which sales they counted.
     //
-    // The $match is by event ONLY — the completed-vs-failed filter lives inside
+    // The match scopes organizer reads to both the event and its owner. The completed-vs-failed filter lives inside
     // each sub-pipeline, because `failed` is the one facet that needs the sales
     // all the others must exclude.
     const COMPLETED_ONLY = { $match: { paymentStatus: PaymentStatus.COMPLETED } };
     const [facet] = await TicketSale.aggregate([
-      { $match: { eventId: eventOid } },
+      { $match: { eventId: eventOid, ...(!isSuperAdmin ? { vendorId: new mongoose.Types.ObjectId(vendorId) } : {}) } },
       {
         $facet: {
           byMethod: [COMPLETED_ONLY, { $group: { _id: '$paymentMethod', ...MONEY_SUMS } }],

@@ -5,7 +5,7 @@ interface GrantAudit {
   ownerId: Types.ObjectId;
   actorId: string;
   actorType: string;
-  action: 'invite' | 'accept' | 'revoke' | 'view';
+  action: 'invite' | 'accept' | 'reject' | 'revoke' | 'view';
   section?: string;
   occurredAt: Date;
 }
@@ -14,7 +14,7 @@ const schema = new Schema<GrantAudit>({
   ownerId: { type: Schema.Types.ObjectId, required: true, immutable: true },
   actorId: { type: String, required: true, immutable: true },
   actorType: { type: String, required: true, immutable: true },
-  action: { type: String, enum: ['invite', 'accept', 'revoke', 'view'], required: true, immutable: true },
+  action: { type: String, enum: ['invite', 'accept', 'reject', 'revoke', 'view'], required: true, immutable: true },
   section: { type: String, immutable: true },
   occurredAt: { type: Date, required: true, immutable: true },
 }, { versionKey: false });

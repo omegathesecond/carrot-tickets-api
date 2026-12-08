@@ -1,4 +1,4 @@
-import { buildRenditionArgs, buildProbeArgs, parseProbe } from '../ffmpeg';
+import { buildRenditionArgs, buildProbeArgs, parseProbe, validateVideoDuration } from '../ffmpeg';
 
 describe('buildRenditionArgs', () => {
   it('builds 720p H.264 faststart args', () => {
@@ -30,5 +30,14 @@ describe('parseProbe', () => {
   it('defaults durationSec to 0 when format.duration is absent', () => {
     const json = JSON.stringify({ streams: [{ width: 480, height: 854 }], format: {} });
     expect(parseProbe(json)).toEqual({ width: 480, height: 854, durationSec: 0 });
+  });
+});
+
+describe('validateVideoDuration', () => {
+  const probe = (duration: string) => JSON.stringify({ format: { duration } });
+  it('accepts 60 seconds and rejects longer or unreadable videos', () => {
+    expect(() => validateVideoDuration(probe('60'))).not.toThrow();
+    expect(() => validateVideoDuration(probe('60.01'))).toThrow('Video must be 1 minute or shorter.');
+    expect(() => validateVideoDuration(probe('N/A'))).toThrow('Could not read this video');
   });
 });

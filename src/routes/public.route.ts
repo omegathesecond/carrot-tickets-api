@@ -1,3 +1,4 @@
+import { OrganizerViewerSessionController as ViewerSession } from '@controllers/organizerViewerSession.controller';
 import { getWhatsHotRanking } from '@controllers/whatsHotRankings.controller';
 import { StoryController } from '@controllers/story.controller';
 import { ConsumerReadsController } from '@controllers/consumerReads.controller';
@@ -30,10 +31,16 @@ import { WeekendRecapController } from '@controllers/weekendRecap.controller';
 import { ShareEarnController } from '@controllers/shareEarn.controller';
 
 const router = Router();
-router.get('/dashboard-invitations', authenticateBuyer, OrganizerViewerRecipientController.invitations);
-router.post('/dashboard-invitations/:grantId/accept', authenticateBuyer, OrganizerViewerRecipientController.accept);
-router.get('/shared-dashboards', authenticateBuyer, OrganizerViewerRecipientController.dashboards);
-router.use('/shared-dashboards/:grantId', authenticateBuyer, OrganizerViewerDashboardController.readOnly);
+router.get('/dashboard-invitations', authenticatePlanParticipant, OrganizerViewerRecipientController.invitations);
+router.post('/dashboard-invitations/:grantId/accept', authenticatePlanParticipant, OrganizerViewerRecipientController.accept);
+router.post('/dashboard-invitations/:grantId/reject', authenticatePlanParticipant, OrganizerViewerRecipientController.reject);
+router.get('/shared-dashboards', authenticatePlanParticipant, OrganizerViewerRecipientController.dashboards);
+router.post('/shared-dashboards/:grantId/handoff', authenticatePlanParticipant, ViewerSession.mint);
+router.post('/viewer-session/exchange', ViewerSession.exchange);
+router.use('/viewer-session', ViewerSession.authenticate);
+router.get('/viewer-session', ViewerSession.current);
+router.get('/viewer-session/sections/:section', OrganizerViewerDashboardController.section);
+router.use('/shared-dashboards/:grantId', authenticatePlanParticipant, OrganizerViewerDashboardController.readOnly);
 router.get('/shared-dashboards/:grantId/sections/:section', OrganizerViewerDashboardController.section);
 router.get('/tickets/:ticketId/registration', authenticatePlanParticipant, RegistrationController.buyer('get'));
 router.post('/tickets/:ticketId/registration', authenticatePlanParticipant, RegistrationController.buyer('submit'));

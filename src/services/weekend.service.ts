@@ -1,3 +1,4 @@
+import { validateUploadedVideo } from '@services/transcode.client';
 import { WeekendReaction } from '@models/weekendEngagement.model';
 import { Types } from 'mongoose';
 import { WeekendStatus, IWeekendStatus, IWeekendStatusMedia, IWeekendPlanMediaItem } from '@models/weekendStatus.model';
@@ -432,7 +433,7 @@ export class WeekendService {
     }
 
     const common = await WeekendService.buildCommonFields(input);
-    const media = WeekendService.validatePlanMedia(input.media);
+    const media = await WeekendService.validatePlanMedia(input.media);
 
     try {
       const doc = await WeekendStatus.create({
@@ -489,7 +490,7 @@ export class WeekendService {
   static async updatePlan(buyer: IBuyer, id: string, input: CreatePlanInput): Promise<WeekendPlanDto> {
     const doc = await WeekendService.loadOwnPlan(buyer, id);
     const common = await WeekendService.buildCommonFields(input);
-    const media = WeekendService.validatePlanMedia(input.media);
+    const media = await WeekendService.validatePlanMedia(input.media);
 
     doc.statusType = common.statusType;
     doc.message = common.message;
@@ -512,23 +513,27 @@ export class WeekendService {
     await WeekendStatus.deleteOne({ _id: id, buyerId: buyer._id, source: 'plan_post' });
   }
 
-  private static validatePlanMedia(media: { url: string; width?: number; height?: number; type: string }[] | undefined): IWeekendPlanMediaItem[] {
+  private static async validatePlanMedia(media: { url: string; width?: number; height?: number; type: string }[] | undefined): Promise<IWeekendPlanMediaItem[]> {
     const items = media ?? [];
     if (items.length === 0) throw new HttpError(400, 'Attach at least one picture or video');
     if (items.length > WEEKEND_PLAN_MEDIA_MAX) throw new HttpError(400, `Attach at most ${WEEKEND_PLAN_MEDIA_MAX} pictures or videos`);
     const publicBase = process.env['UPDATES_R2_PUBLIC_URL'];
-    return items.map((item) => {
+    const validated: IWeekendPlanMediaItem[] = [];
+    for (const item of items) {
       const url = String(item.url || '');
-      if (!publicBase || !url.startsWith(publicBase)) throw new HttpError(400, 'Invalid media — upload it through the plan media endpoint first');
+      const prefix = publicBase?.replace(/\/$/, '') + '/';
+      if (!publicBase || !url.startsWith(prefix)) throw new HttpError(400, 'Invalid media — upload it through the plan media endpoint first');
       if (!WEEKEND_PLAN_MEDIA_TYPES.includes(item.type as WeekendPlanMediaType)) throw new HttpError(400, 'Invalid media type');
-      return {
+      if (item.type === 'video') await validateUploadedVideo(url.slice(prefix.length));
+      validated.push({
         _id: new Types.ObjectId(),
         url,
         width: Number(item.width) || 0,
         height: Number(item.height) || 0,
         type: item.type as WeekendPlanMediaType,
-      } as IWeekendPlanMediaItem;
-    });
+      } as IWeekendPlanMediaItem);
+    }
+    return validated;
   }
 
   /** image/jpeg|png|webp only — video is a known follow-up (needs the same

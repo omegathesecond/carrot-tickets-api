@@ -23,6 +23,17 @@ describe('POST /api/public/updates', () => {
   afterEach(clearTestDb);
   afterAll(disconnectTestDb);
 
+  it('reuses the same buyer video draft on a repeated request', async () => {
+    await Buyer.create({ phone: PHONE, password: 'secret1', avatarUrl: 'https://cdn.carrottickets.com/test/avatar.jpg', name: 'Poster' });
+    const id = new mongoose.Types.ObjectId().toString();
+    const token = await signBuyerSessionToken(PHONE);
+    const body = { kind: 'video', caption: 'clip', items: [{ ext: 'mp4', contentType: 'video/mp4' }] };
+    await request(app).put(`/api/public/updates/drafts/${id}`).set('Authorization', `Bearer ${token}`).send(body).expect(200);
+    const retry = await request(app).put(`/api/public/updates/drafts/${id}`).set('Authorization', `Bearer ${token}`).send(body).expect(200);
+    expect(retry.body.data.updateId).toBe(id);
+    expect(await Update.countDocuments({ _id: id })).toBe(1);
+  });
+
   it('creates a processing video update and returns a presigned upload url', async () => {
     await Buyer.create({ phone: PHONE, password: 'secret1', avatarUrl: 'https://cdn.carrottickets.com/test/avatar.jpg', name: 'Poster' });
     const res = await request(app)

@@ -3,6 +3,7 @@ import { connectTestDb, clearTestDb, disconnectTestDb } from '../../__tests__/he
 import { signBuyerSessionToken, seedVendorSessionToken } from '../../__tests__/helpers/auth';
 import { Buyer } from '@models/buyer.model';
 import { startTestRealtime, connectClient, TestRealtime } from './helpers';
+import { actorRoom } from '../rooms';
 
 const PHONE = '+26878422613';
 
@@ -29,6 +30,8 @@ describe('socketAuthMiddleware', () => {
 
     const serverSocket = rt.io.sockets.sockets.get(client.id!)!;
     expect(serverSocket.data.actor).toEqual({ type: 'vendor', id: vendorId });
+    expect(serverSocket.rooms.has(actorRoom('vendor', vendorId))).toBe(true);
+    expect(serverSocket.rooms.has(actorRoom('buyer', vendorId))).toBe(false);
     expect(serverSocket.data.buyerId).toBeUndefined(); // presence stays buyer-only
 
     client.close();
@@ -50,6 +53,8 @@ describe('socketAuthMiddleware', () => {
     expect(typeof serverSocket.data.buyerId).toBe('string');
     expect(serverSocket.data.username).toMatch(/^[a-z0-9_]{3,20}$/);
     expect(serverSocket.data.actor).toEqual({ type: 'buyer', id: serverSocket.data.buyerId });
+    expect(serverSocket.rooms.has(actorRoom('buyer', serverSocket.data.buyerId))).toBe(true);
+    expect(serverSocket.rooms.has(actorRoom('vendor', serverSocket.data.buyerId))).toBe(false);
 
     client.close();
   });

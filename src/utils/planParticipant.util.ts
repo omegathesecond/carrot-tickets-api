@@ -32,7 +32,12 @@ async function resolveParticipant(req: Request, operatorTypes: OperatorType[]): 
   if (user?.userType === 'buyer') return resolveBuyerFromRequest(req);
   if (user?.userType !== 'vendor' || !user.vendorId ||
       !user.permissions?.includes(TicketsPermission.EDIT_BRAND)) return null;
-  const vendor = await Vendor.findOne({ _id: user.vendorId, operatorType: { $in: operatorTypes }, isActive: true });
+  return resolveVendorParticipant(user.vendorId, operatorTypes);
+}
+
+/** Resolve the same non-login profile when an owner invites an existing brand. */
+export async function resolveVendorParticipant(vendorId: string, operatorTypes = [OperatorType.EVENTS, OperatorType.BOTH, OperatorType.SERVICES]): Promise<IBuyer | null> {
+  const vendor = await Vendor.findOne({ _id: vendorId, operatorType: { $in: operatorTypes }, isActive: true, 'apps.tickets.enabled': true });
   if (!vendor) return null;
   // Ensure uniqueness before the first upsert, including with autoIndex off.
   indexReady ??= Buyer.collection.createIndex({ sourceVendorId: 1 }, PROVIDER_PARTICIPANT_INDEX_OPTIONS)

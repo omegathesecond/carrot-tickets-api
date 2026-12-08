@@ -8,7 +8,7 @@ import { Follow } from '@models/follow.model';
 import { Buyer } from '@models/buyer.model';
 import { Vendor } from '@models/vendor.model';
 import { updatesR2 } from '@utils/updatesR2';
-import { triggerTranscode } from '@services/transcode.client';
+import { triggerTranscode, TranscodeDispatchRejected } from '@services/transcode.client';
 import { awardStoryPointsIfEligible } from '@services/storyPoints.service';
 import { BlockService } from '@services/block.service';
 import { NotificationService } from '@services/notification.service';
@@ -33,16 +33,16 @@ export const STORY_TTL_MS = 48 * 60 * 60 * 1000;
  */
 const IMAGE_DURATION_SEC = 5;
 /** Ceiling on a video's own duration, so one long upload can't wedge the rail. */
-const MAX_DURATION_SEC = 30;
+const MAX_DURATION_SEC = 60;
 /** An 'if_i_go' card stays up longer than a plain image — there's a question
  *  and several response buttons to read, not just a photo to glance at. The
  *  client also pauses autoplay while the viewer is actively interacting with
  *  it (same affordance as a long-press pause), so this is only the default. */
 const IF_I_GO_DURATION_SEC = 20;
 
-/** Playback seconds for one story item — never null, always within [1, 30]. */
+/** Playback seconds for one story item — never null, always within [1, 60]. */
 function playbackDurationSec(story: Pick<IStory, 'kind' | 'media'>): number {
-  if (story.kind === 'if_i_go') return IF_I_GO_DURATION_SEC;
+  if (story.kind === 'if_i_go' && !story.media?.video) return IF_I_GO_DURATION_SEC;
   if (story.kind === 'image') return IMAGE_DURATION_SEC;
   const raw = story.media?.video?.durationSec ?? IMAGE_DURATION_SEC;
   return Math.min(MAX_DURATION_SEC, Math.max(1, Math.round(raw)));
@@ -90,12 +90,13 @@ export async function finalizeMediaOnStory(story: IStory, mediaKind: 'image' | '
     await story.save();
     return;
   }
+  story.media.processingStep = 0;
   story.media.processingStartedAt = new Date();
   story.media.status = 'processing';
   await story.save();
   // fire-and-forget; durability comes from reconcileStuckStories, same as
   // finalizeUpdate relies on reconcileStuckUpdates.
-  triggerTranscode({ id: story.id, media: [{ rawKey: story.media.rawKey }], collection: 'stories' }).catch((err: any) => console.error('triggerTranscode (story) failed:', err?.message));
+  triggerTranscode({ id: story.id, media: [{ rawKey: story.media.rawKey }], collection: 'stories', attempt: story.media.processingStartedAt }).catch((err: any) => console.error('triggerTranscode (story) failed:', err?.message));
 }
 
 /** Mirrors update.service#finalizeUpdate for a plain image/video Story. */
@@ -106,6 +107,34 @@ export async function finalizeStory(id: string): Promise<IStory> {
     // 'if_i_go' Stories finalize via ifIGo.service#finalizeIfIGoStory (its
     // own publish/notify side-effects don't belong in this generic path).
     throw new HttpError(400, 'Use the If I Go finalize endpoint for this story');
+  }
+  if (story.kind === 'video') {
+    // Claim a new or failed attempt atomically. A lost response or concurrent
+    // finalize must observe the existing attempt instead of dispatching again.
+    const claimed = await Story.findOneAndUpdate(
+      { _id: id, $or: [
+        { 'media.status': 'processing', 'media.processingStartedAt': { $exists: false } },
+        { 'media.status': 'failed' },
+      ] },
+      { $set: { 'media.status': 'processing', 'media.processingStartedAt': new Date(Math.max(Date.now(), (story.media?.processingStartedAt?.getTime() ?? 0) + 1)), 'media.processingStep': 0 }, $unset: { 'media.error': 1, 'media.transcodeClaimedAt': 1, 'media.transcodeOwner': 1, 'media.transcodeClaims': 1, 'media.transcodeHeartbeatAt': 1, 'media.transcodeProgressAt': 1 } },
+      { new: true },
+    );
+    if (!claimed) return (await Story.findById(id))!;
+    triggerTranscode({ id: claimed.id, media: [{ rawKey: claimed.media!.rawKey }], collection: 'stories', attempt: claimed.media!.processingStartedAt }).catch(async (err: any) => {
+      console.error('triggerTranscode (story) failed:', err?.message);
+      // A lost response may have accepted the job. Do not mark it as a
+      // confirmed rejection and invite an immediate duplicate dispatch.
+      if (!(err instanceof TranscodeDispatchRejected)) return;
+      try {
+        await Story.updateOne(
+          { _id: claimed._id, 'media.status': 'processing', 'media.processingStartedAt': claimed.media!.processingStartedAt, 'media.transcodeClaimedAt': { $exists: false } },
+          { $set: { 'media.status': 'failed', 'media.error': 'Video processing could not be started. Please retry.' } },
+        );
+      } catch (writeErr) {
+        console.error('Could not record story dispatch failure:', writeErr);
+      }
+    });
+    return claimed;
   }
   await finalizeMediaOnStory(story, story.kind);
   if (story.kind === 'image' && story.authorType === 'buyer') {
@@ -395,7 +424,8 @@ export interface StoryItemDto {
    *  your video…" / a failure state on your own pending story instead of it
    *  just silently not appearing (or, for a failed one, silently vanishing
    *  at the 48h TTL with no explanation). */
-  mediaStatus: 'processing' | 'ready' | 'failed';
+  mediaStatus: 'processing' | 'stalled' | 'ready' | 'failed';
+  processingStep?: number;
 }
 
 export interface StoryGroupDto {
@@ -533,6 +563,7 @@ export async function listForViewer(actor: SocialActor | null): Promise<StoryGro
       createdAt: s.createdAt,
       viewerHasLiked: likedSet.has(String(s._id)),
       mediaStatus: s.media?.status ?? 'ready',
+      ...(isOwnStory && s.media?.status === 'processing' && s.media.processingStep != null ? { processingStep: s.media.processingStep } : {}),
       ...(s.caption ? { caption: s.caption } : {}),
       ...(s.background ? { background: s.background } : {}),
       ...(isOwnStory ? { viewerCount: viewerCounts.get(String(s._id)) ?? 0, likeCount: likeCounts.get(String(s._id)) ?? 0 } : {}),
