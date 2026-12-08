@@ -3,7 +3,7 @@ import { OrganizerViewerGrant } from '@models/organizerViewerGrant.model';
 import { OrganizerViewerGrantAudit } from '@models/organizerViewerGrantAudit.model';
 import { Event } from '@models/event.model';
 import { TicketSale } from '@models/ticketSale.model';
-import { Ticket } from '@models/ticket.model';
+import { TicketScan } from '@models/ticketScan.model';
 import { MarketApplication, MarketOpportunity } from '@/marketplace/models';
 import { resolvePlanParticipant } from '@utils/planParticipant.util';
 jest.mock('@utils/planParticipant.util', () => ({ resolvePlanParticipant: jest.fn() }));
@@ -13,7 +13,7 @@ const ownerId = 'cccccccccccccccccccccccc';
 const eventId = 'dddddddddddddddddddddddd';
 const request = (section = 'events') => ({ method: 'GET', ticketsUser: { userType: 'buyer' }, query: {}, params: { grantId, section } } as any);
 const response = () => ({ req: { originalUrl: '/' }, setHeader: jest.fn(), status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis() } as any);
-const chain = (rows: unknown[]) => { const q: any = {}; for (const key of ['select', 'sort', 'skip', 'limit']) q[key] = jest.fn(() => q); q.lean = jest.fn(async () => rows); return q; };
+const chain = (rows: unknown[]) => { const q: any = {}; for (const key of ['select', 'populate', 'sort', 'skip', 'limit']) q[key] = jest.fn(() => q); q.lean = jest.fn(async () => rows); return q; };
 const grant = () => ({ _id: grantId, ownerId, status: 'accepted', allEvents: false, eventIds: [eventId], sections: ['events', 'dashboard', 'applications', 'attendance', 'reports', 'ticket_sales', 'financial'] });
 
 describe('shared dashboard live grant and data scope', () => {
@@ -59,12 +59,13 @@ describe('shared dashboard live grant and data scope', () => {
     await Controller.section(request('financial'), response(), jest.fn());
     expect(find).toHaveBeenCalledWith({ vendorId: ownerId, eventId: { $in: [] } });
   });
-  it('scopes attendance and excludes ticket documents and registration attachments', async () => {
-    const q = chain([]); const find = jest.spyOn(Ticket, 'find').mockReturnValue(q);
-    jest.spyOn(Ticket, 'countDocuments').mockResolvedValue(0 as never);
+  it('scopes attendance scans and ticket code lookup to the owner and shared events', async () => {
+    const q = chain([]); const find = jest.spyOn(TicketScan, 'find').mockReturnValue(q);
+    jest.spyOn(TicketScan, 'countDocuments').mockResolvedValue(0 as never);
     await Controller.section(request('attendance'), response(), jest.fn());
     expect(find).toHaveBeenCalledWith({ vendorId: ownerId, eventId: { $in: [eventId] } });
     expect(q.select.mock.calls[0][0]).not.toMatch(/pdf|registration/);
+    expect(q.populate).toHaveBeenCalledWith({ path: 'ticketId', select: 'ticketId', match: { vendorId: ownerId, eventId: { $in: [eventId] } } });
   });
   it('scopes applications through owner-owned opportunities and omits proof/certificates', async () => {
     const opportunityId = 'eeeeeeeeeeeeeeeeeeeeeeee';

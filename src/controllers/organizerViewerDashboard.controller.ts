@@ -1,7 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 import mongoose from 'mongoose';
 import { Event } from '@models/event.model';
-import { Ticket } from '@models/ticket.model';
+import { TicketScan } from '@models/ticketScan.model';
 import { TicketSale } from '@models/ticketSale.model';
 import { MarketApplication, MarketOpportunity } from '@/marketplace/models';
 import { OrganizerViewerGrant } from '@models/organizerViewerGrant.model';
@@ -62,10 +62,11 @@ export class OrganizerViewerDashboardController {
           .sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean();
         total = await MarketApplication.countDocuments(applicationFilter);
       } else if (section === 'attendance') {
-        rows = await Ticket.find(dataFilter)
-          .select('_id ticketId eventId ticketType customerName customerEmail customerPhone status checkedInAt')
-          .sort({ _id: -1 }).skip(skip).limit(limit).lean();
-        total = await Ticket.countDocuments(dataFilter);
+        rows = await TicketScan.find(dataFilter)
+          .select('_id ticketId eventId isValid scanResult scannedAt createdAt')
+          .populate({ path: 'ticketId', select: 'ticketId', match: { vendorId: grant.ownerId, eventId: { $in: eventIds } } })
+          .sort({ scannedAt: -1, _id: -1 }).skip(skip).limit(limit).lean();
+        total = await TicketScan.countDocuments(dataFilter);
       } else if (section === 'reports') {
         // Keep currencies and payment statuses separate. These are recorded
         // gross sale amounts, not an invented available/withdrawable balance.
