@@ -49,7 +49,7 @@ describe('shared dashboard live grant and data scope', () => {
     const q = chain([]); const find = jest.spyOn(TicketSale, 'find').mockReturnValue(q);
     jest.spyOn(TicketSale, 'countDocuments').mockResolvedValue(0 as never);
     await Controller.section(request(section), response(), jest.fn());
-    expect(find).toHaveBeenCalledWith({ vendorId: ownerId, eventId: { $in: [eventId] } });
+    expect(find).toHaveBeenCalledWith({ vendorId: ownerId, eventId: { $in: [eventId] }, ...(section === 'ticket_sales' ? { paymentStatus: 'completed' } : {}) });
     expect(q.select.mock.calls[0][0]).not.toMatch(/pdf|walletTransaction|Reference|registrations/);
   });
   it('does not read data for an event transferred to another owner', async () => {

@@ -79,9 +79,10 @@ export class OrganizerViewerDashboardController {
       } else {
         const projection = section === 'financial'
           ? '_id saleId eventId quantity totalAmount currency paymentStatus paymentMethod soldAt refundedQuantity refundedAmount organizerProceeds fundsCustody'
-          : '_id saleId eventId customerName customerEmail customerPhone quantity totalAmount currency paymentStatus paymentMethod soldAt';
-        rows = await TicketSale.find(dataFilter).select(projection).sort({ soldAt: -1, _id: -1 }).skip(skip).limit(limit).lean();
-        total = await TicketSale.countDocuments(dataFilter);
+          : '_id saleId eventId customerName customerPhone quantity totalAmount currency settlementCurrency amountCharged paymentStatus paymentMethod soldAt createdAt channel';
+        const saleFilter = section === 'ticket_sales' ? { ...dataFilter, paymentStatus: 'completed' } : dataFilter;
+        rows = await TicketSale.find(saleFilter).select(projection).sort({ soldAt: -1, _id: -1 }).skip(skip).limit(limit).lean();
+        total = await TicketSale.countDocuments(saleFilter);
       }
       await OrganizerViewerGrantAudit.create({ grantId: grant._id, ownerId: grant.ownerId, actorId: String(buyer.sourceVendorId || buyer._id), actorType: (req as any).ticketsUser?.userType, action: 'view', section, occurredAt: new Date() });
       ApiResponseUtil.success(res, { section, rows, total, page, limit, events: visible.map(event => ({ _id: event._id, name: event.name })) });
