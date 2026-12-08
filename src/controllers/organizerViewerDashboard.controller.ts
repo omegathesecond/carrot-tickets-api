@@ -37,7 +37,7 @@ export class OrganizerViewerDashboardController {
       const filter: Record<string, unknown> = { vendorId: grant.ownerId };
       if (!grant.allEvents) filter._id = { $in: grant.eventIds };
       // Resolve from Event, never trust a stored ID after ownership changes.
-      const events = await Event.find(filter).select('_id name venue eventDate status currency capacity totalTicketsSold').lean();
+      const events = await Event.find(filter).select('_id name venue eventDate startTime endTime isMultiDay eventLocation category description status currency capacity totalTicketsSold').lean();
       const scope = { status: grant.status, allEvents: grant.allEvents, eventIds: grant.eventIds.map(String), sections: grant.sections, expiresAt: grant.expiresAt };
       const visible = events.filter(event => viewerCanRead(scope, req.method, section, String(event._id)));
       const eventId = req.query.eventId;
