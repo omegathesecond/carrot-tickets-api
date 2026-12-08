@@ -65,22 +65,27 @@ export async function reconcileStuckUpdates(): Promise<void> {
  * transcode job crashed (or never got dispatched — a transient
  * TRANSCODER_URL misconfig, a dropped request) stays 'processing' until its
  * 48h TTL quietly deletes it — the author never learns it failed. This flips
- * Unclaimed dispatches fail after ten minutes. Claimed jobs retain ownership:
- * a missing heartbeat makes their status unconfirmed rather than freeing the
- * claim, because an unreachable worker may still be transcoding.
+ * Unclaimed dispatches fail after ten minutes. A stale claim is redispatched
+ * with the same attempt; the transcoder atomically transfers ownership and
+ * fences writes and rendition keys from the old worker.
  */
 export async function reconcileStuckStories(): Promise<void> {
   const now = Date.now();
   const retryBefore = new Date(now - 2 * 60000);
   const failBefore = new Date(now - 10 * 60000);
-  const stuck = await Story.find({ kind: 'video', 'media.status': 'processing' }).select('_id media').lean();
+  const recoveryDeadline = new Date(now - 30 * 60000);
+  const stuck = await Story.find({ kind: 'video', 'media.status': { $in: ['processing', 'stalled'] } }).select('_id media').lean();
   for (const s of stuck) {
     const started = s.media?.processingStartedAt ? new Date(s.media.processingStartedAt).getTime() : now;
     if (started < failBefore.getTime()) {
-      const identity = { _id: s._id, 'media.status': 'processing', 'media.processingStartedAt': s.media?.processingStartedAt };
+      const identity = { _id: s._id, 'media.status': { $in: ['processing', 'stalled'] }, 'media.processingStartedAt': s.media?.processingStartedAt };
       await Story.updateOne({ ...identity, 'media.transcodeClaimedAt': { $exists: false } }, { $set: { 'media.status': 'failed', 'media.error': 'Video processing could not be started. Please retry.' } });
       const staleHeartbeat = new Date(now - 3 * 60000);
+      await Story.updateOne({ ...identity, 'media.transcodeHeartbeatAt': { $lt: staleHeartbeat }, $or: [{ 'media.transcodeClaims': { $gte: 3 } }, { 'media.processingStartedAt': { $lt: recoveryDeadline } }] }, { $set: { 'media.status': 'failed', 'media.error': 'Video processing stopped. Please retry.' } });
       await Story.updateOne({ ...identity, 'media.transcodeClaimedAt': { $exists: true }, $or: [{ 'media.transcodeHeartbeatAt': { $lt: staleHeartbeat } }, { 'media.transcodeHeartbeatAt': { $exists: false }, 'media.transcodeClaimedAt': { $lt: staleHeartbeat } }, { 'media.transcodeProgressAt': { $lt: failBefore } }] }, { $set: { 'media.status': 'stalled', 'media.error': 'Processing status is unconfirmed. Retry to check again.' } });
+      if (s.media?.transcodeClaimedAt && (s.media.transcodeClaims ?? 0) < 3 && started >= recoveryDeadline.getTime() && s.media?.transcodeHeartbeatAt && new Date(s.media.transcodeHeartbeatAt).getTime() < staleHeartbeat.getTime() && s.media.processingStartedAt) {
+        triggerTranscode({ id: s._id, media: [{ rawKey: s.media.rawKey }], collection: 'stories', attempt: s.media.processingStartedAt }).catch((e) => console.error('recover transcode (story) failed:', e?.message));
+      }
     } else if (started < retryBefore.getTime()) {
       const full = await Story.findById(s._id);
       // kind:'video' in the query above guarantees media is present — only

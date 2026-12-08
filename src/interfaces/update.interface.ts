@@ -42,6 +42,8 @@ export interface UpdateMedia {
   processingStep?: number; // completed transcoder steps, out of seven
   processingStartedAt?: Date;   // for the reconcile sweep
   transcodeClaimedAt?: Date;
+  transcodeOwner?: string;
+  transcodeClaims?: number;
   transcodeHeartbeatAt?: Date;
   transcodeProgressAt?: Date;
 }

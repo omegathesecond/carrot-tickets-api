@@ -9,6 +9,7 @@ import { connect, Update, StoryTarget, EventPlanMessageTarget } from './db';
 import { renditionKeyPrefix, readyUpdateOps, failedUpdateOps, type MediaCollection } from './mediaTarget';
 import { applyResult } from './writeResult';
 import { claimStoryAttempt } from './storyClaim';
+import { randomUUID } from 'crypto';
 
 const app = express();
 app.use(express.json({ limit: '7mb' }));
@@ -44,12 +45,14 @@ app.post('/transcode', async (req, res) => {
   const target: MediaCollection =
     collection === 'stories' ? 'stories' : collection === 'eventPlanMessages' ? 'eventPlanMessages' : 'updates';
   let storyAttempt: Date | undefined;
+  let owner: string | undefined;
   if (target === 'stories') {
     storyAttempt = new Date(attempt);
     if (!attempt || Number.isNaN(storyAttempt.getTime())) return res.status(400).json({ error: 'valid story attempt required' });
     try {
       await connect();
-      const claim = await claimStoryAttempt(StoryTarget, updateId, rawKey, storyAttempt);
+      owner = randomUUID();
+      const claim = await claimStoryAttempt(StoryTarget, updateId, rawKey, storyAttempt, owner);
       if (claim === 'existing') return res.status(202).json({ accepted: true });
       if (claim === 'stale') return res.status(409).json({ error: 'story attempt is no longer processing' });
     } catch (error) {
@@ -58,51 +61,56 @@ app.post('/transcode', async (req, res) => {
     }
   }
   res.status(202).json({ accepted: true });
-  process.nextTick(() => transcode(updateId, rawKey, target, storyAttempt).catch((e) => console.error('transcode job failed:', e?.message)));
+  process.nextTick(() => transcode(updateId, rawKey, target, storyAttempt, owner).catch((e) => console.error('transcode job failed:', e?.message)));
 });
 
-async function transcode(updateId: string, rawKey: string, collection: MediaCollection, attempt?: Date): Promise<void> {
+async function transcode(updateId: string, rawKey: string, collection: MediaCollection, attempt?: Date, owner?: string): Promise<void> {
   await connect();
   const Model = collection === 'stories' ? StoryTarget : collection === 'eventPlanMessages' ? EventPlanMessageTarget : Update;
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tc-'));
-  // A claim is never revoked on a heartbeat timeout. Heartbeats make live
-  // long-running work visible; if the worker disappears its ownership remains
-  // uncertain until it can report a terminal result.
+  const controller = new AbortController();
+  let heartbeatPending = false;
   const heartbeat = attempt ? setInterval(() => {
-    applyResult(Model, updateId, collection, { 'media.transcodeHeartbeatAt': new Date() }, attempt)
-      .catch((e) => console.error('story transcode heartbeat failed:', e?.message));
+    if (heartbeatPending) return;
+    heartbeatPending = true;
+    let deadline: ReturnType<typeof setTimeout>;
+    Promise.race([
+      applyResult(Model, updateId, collection, { 'media.transcodeHeartbeatAt': new Date() }, attempt, owner),
+      new Promise<never>((_, reject) => { deadline = setTimeout(() => reject(new Error('heartbeat timed out')), 30000); }),
+    ]).catch((e) => { console.error('story transcode heartbeat failed:', e?.message); controller.abort(); })
+      .finally(() => { clearTimeout(deadline); heartbeatPending = false; });
   }, 30000) : undefined;
   heartbeat?.unref();
   const input = path.join(dir, 'in');
   const progress = async (step: number) => {
-    if (collection === 'stories') await applyResult(Model, updateId, collection, { 'media.processingStep': step, 'media.transcodeHeartbeatAt': new Date(), 'media.transcodeProgressAt': new Date(), 'media.status': 'processing' }, attempt);
+    if (collection === 'stories') await applyResult(Model, updateId, collection, { 'media.processingStep': step, 'media.transcodeHeartbeatAt': new Date(), 'media.transcodeProgressAt': new Date(), 'media.status': 'processing' }, attempt, owner);
   };
   try {
-    await fs.writeFile(input, await getObject(rawKey, Infinity));
+    await fs.writeFile(input, await getObject(rawKey, Infinity, attempt ? controller.signal : undefined));
     await progress(1);
     const p720 = path.join(dir, '720.mp4'); const p480 = path.join(dir, '480.mp4'); const pj = path.join(dir, 'poster.jpg');
-    await runFfmpeg(buildRenditionArgs(input, p720, 1280));
+    await runFfmpeg(buildRenditionArgs(input, p720, 1280), attempt ? controller.signal : undefined);
     await progress(2);
-    await runFfmpeg(buildRenditionArgs(input, p480, 854));
+    await runFfmpeg(buildRenditionArgs(input, p480, 854), attempt ? controller.signal : undefined);
     await progress(3);
-    await runFfmpeg(buildPosterArgs(input, pj));
+    await runFfmpeg(buildPosterArgs(input, pj), attempt ? controller.signal : undefined);
     await progress(4);
-    const { width, height, durationSec } = parseProbe(await runProbe(buildProbeArgs(p720)));
-    const prefix = renditionKeyPrefix(collection, updateId) + (attempt ? `/${attempt.getTime()}` : '');
+    const { width, height, durationSec } = parseProbe(await runProbe(buildProbeArgs(p720), attempt ? controller.signal : undefined));
+    const prefix = renditionKeyPrefix(collection, updateId) + (attempt ? `/${attempt.getTime()}/${owner}` : '');
     const k720 = `${prefix}/720.mp4`, k480 = `${prefix}/480.mp4`, kp = `${prefix}/poster.jpg`;
-    await putObject(k720, await fs.readFile(p720), 'video/mp4');
+    await putObject(k720, await fs.readFile(p720), 'video/mp4', attempt ? controller.signal : undefined);
     await progress(5);
-    await putObject(k480, await fs.readFile(p480), 'video/mp4');
+    await putObject(k480, await fs.readFile(p480), 'video/mp4', attempt ? controller.signal : undefined);
     await progress(6);
-    await putObject(kp, await fs.readFile(pj), 'image/jpeg');
+    await putObject(kp, await fs.readFile(pj), 'image/jpeg', attempt ? controller.signal : undefined);
     await progress(7);
-    await applyResult(Model, updateId, collection, readyUpdateOps(collection, { url: publicUrl(k720), url480: publicUrl(k480), poster: publicUrl(kp), width, height, durationSec }), attempt);
+    await applyResult(Model, updateId, collection, readyUpdateOps(collection, { url: publicUrl(k720), url480: publicUrl(k480), poster: publicUrl(kp), width, height, durationSec }), attempt, owner);
   } catch (err: any) {
     // The failure write gets the same zero-match guard, but its own throw is
     // swallowed and logged: we are already unwinding a real error, and
     // replacing it with "couldn't record the error" would lose the cause.
     try {
-      await applyResult(Model, updateId, collection, failedUpdateOps(collection, err?.message?.slice(0, 400) || 'transcode failed'), attempt);
+      await applyResult(Model, updateId, collection, failedUpdateOps(collection, err?.message?.slice(0, 400) || 'transcode failed'), attempt, owner);
     } catch (writeErr: any) {
       console.error('could not record transcode failure:', writeErr?.message);
     }

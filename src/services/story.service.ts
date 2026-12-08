@@ -116,7 +116,7 @@ export async function finalizeStory(id: string): Promise<IStory> {
         { 'media.status': 'processing', 'media.processingStartedAt': { $exists: false } },
         { 'media.status': 'failed' },
       ] },
-      { $set: { 'media.status': 'processing', 'media.processingStartedAt': new Date(Math.max(Date.now(), (story.media?.processingStartedAt?.getTime() ?? 0) + 1)), 'media.processingStep': 0 }, $unset: { 'media.error': 1, 'media.transcodeClaimedAt': 1, 'media.transcodeHeartbeatAt': 1, 'media.transcodeProgressAt': 1 } },
+      { $set: { 'media.status': 'processing', 'media.processingStartedAt': new Date(Math.max(Date.now(), (story.media?.processingStartedAt?.getTime() ?? 0) + 1)), 'media.processingStep': 0 }, $unset: { 'media.error': 1, 'media.transcodeClaimedAt': 1, 'media.transcodeOwner': 1, 'media.transcodeClaims': 1, 'media.transcodeHeartbeatAt': 1, 'media.transcodeProgressAt': 1 } },
       { new: true },
     );
     if (!claimed) return (await Story.findById(id))!;

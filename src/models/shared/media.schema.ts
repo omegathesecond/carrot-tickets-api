@@ -32,6 +32,8 @@ export const mediaSchema = new Schema({
   processingStep: { type: Number, min: 0, max: 7 },
   processingStartedAt: { type: Date },
   transcodeClaimedAt: { type: Date },
+  transcodeOwner: { type: String },
+  transcodeClaims: { type: Number },
   transcodeHeartbeatAt: { type: Date },
   transcodeProgressAt: { type: Date },
 }, { _id: false });

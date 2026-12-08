@@ -42,60 +42,101 @@ describe('reconcileStuckStories', () => {
   it('durably claims a lost-response attempt only once under concurrent retries', async () => {
     const started = new Date(Date.now() - 3 * 60000);
     const s = await Story.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', media: { rawKey: 'k', status: 'processing', processingStartedAt: started }, expiresAt: new Date(Date.now() + 3600000) });
-    const results = await Promise.all(Array.from({ length: 8 }, () => claimStoryAttempt(Story, s.id, 'k', started)));
+    const results = await Promise.all(Array.from({ length: 8 }, () => claimStoryAttempt(Story, s.id, 'k', started, 'owner')));
     expect(results.filter((r) => r === 'claimed')).toHaveLength(1);
     expect(results.filter((r) => r === 'existing')).toHaveLength(7);
-    expect(await claimStoryAttempt(Story, s.id, 'k', started)).toBe('existing');
+    expect(await claimStoryAttempt(Story, s.id, 'k', started, 'owner')).toBe('existing');
   });
 
   it('allows the claimed attempt to complete and fences a late worker after retry', async () => {
     const first = new Date(Date.now() - 60000), next = new Date();
     const s = await Story.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', media: { rawKey: 'k', status: 'processing', processingStartedAt: first }, expiresAt: new Date(Date.now() + 3600000) });
-    expect(await claimStoryAttempt(Story, s.id, 'k', first)).toBe('claimed');
+    expect(await claimStoryAttempt(Story, s.id, 'k', first, 'owner')).toBe('claimed');
     await Story.updateOne({ _id: s._id }, { $set: { 'media.processingStartedAt': next }, $unset: { 'media.transcodeClaimedAt': 1 } });
-    expect(await claimStoryAttempt(Story, s.id, 'k', next)).toBe('claimed');
-    await expect(applyResult(Story as any, s.id, 'stories', { 'media.status': 'ready' }, first)).rejects.toThrow(/no document matched/);
-    await applyResult(Story as any, s.id, 'stories', { 'media.status': 'ready' }, next);
+    expect(await claimStoryAttempt(Story, s.id, 'k', next, 'owner')).toBe('claimed');
+    await expect(applyResult(Story as any, s.id, 'stories', { 'media.status': 'ready' }, first, 'owner')).rejects.toThrow(/no document matched/);
+    await applyResult(Story as any, s.id, 'stories', { 'media.status': 'ready' }, next, 'owner');
     expect((await Story.findById(s.id))!.media!.status).toBe('ready');
   });
 
   it('keeps a long-running accepted job claimed across repeated sweeps and retries', async () => {
     const started = new Date(Date.now() - 20 * 60000);
     const s = await Story.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', media: { rawKey: 'k', status: 'processing', processingStartedAt: started }, expiresAt: new Date(Date.now() + 3600000) });
-    expect(await claimStoryAttempt(Story, s.id, 'k', started)).toBe('claimed');
+    expect(await claimStoryAttempt(Story, s.id, 'k', started, 'owner')).toBe('claimed');
     for (let step = 1; step <= 3; step++) {
-      await applyResult(Story as any, s.id, 'stories', { 'media.processingStep': step, 'media.transcodeHeartbeatAt': new Date() }, started);
+      await applyResult(Story as any, s.id, 'stories', { 'media.processingStep': step, 'media.transcodeHeartbeatAt': new Date() }, started, 'owner');
       await reconcileStuckStories();
       const retry = await finalizeStory(s.id);
       expect(retry.media!.status).toBe('processing');
       expect(retry.media!.processingStartedAt!.getTime()).toBe(started.getTime());
-      expect(await claimStoryAttempt(Story, s.id, 'k', started)).toBe('existing');
+      expect(await claimStoryAttempt(Story, s.id, 'k', started, 'owner')).toBe('existing');
     }
-    await applyResult(Story as any, s.id, 'stories', { 'media.status': 'ready' }, started);
+    await applyResult(Story as any, s.id, 'stories', { 'media.status': 'ready' }, started, 'owner');
     expect((await Story.findById(s.id))!.media!.status).toBe('ready');
   });
 
-  it('shows an unconfirmed claim without releasing it and accepts its later result', async () => {
+  it('recovers a dead claimed worker once and fences its late result', async () => {
     const started = new Date(Date.now() - 20 * 60000);
     const s = await Story.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', media: { rawKey: 'k', status: 'processing', processingStartedAt: started }, expiresAt: new Date(Date.now() + 3600000) });
-    await claimStoryAttempt(Story, s.id, 'k', started);
+    await claimStoryAttempt(Story, s.id, 'k', started, 'owner');
     await Story.updateOne({ _id: s._id }, { $set: { 'media.transcodeHeartbeatAt': new Date(Date.now() - 5 * 60000) } });
     await reconcileStuckStories();
     expect((await finalizeStory(s.id)).media!.status).toBe('stalled');
-    expect(await claimStoryAttempt(Story, s.id, 'k', started)).toBe('existing');
-    await applyResult(Story as any, s.id, 'stories', { 'media.status': 'ready' }, started);
+    const results = await Promise.all(['replacement-a', 'replacement-b'].map(owner => claimStoryAttempt(Story, s.id, 'k', started, owner)));
+    expect(results.filter(result => result === 'claimed')).toHaveLength(1);
+    const replacement = (await Story.findById(s.id))!.media!.transcodeOwner!;
+    await expect(applyResult(Story as any, s.id, 'stories', { 'media.status': 'ready' }, started, 'owner')).rejects.toThrow(/no document matched/);
+    await applyResult(Story as any, s.id, 'stories', { 'media.status': 'ready' }, started, replacement);
     expect((await Story.findById(s.id))!.media!.status).toBe('ready');
+  });
+
+  it('redispatches a dead worker using the same attempt and makes recovery terminal after three dead claims', async () => {
+    const started = new Date(Date.now() - 20 * 60000);
+    const s = await Story.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', media: { rawKey: 'k', status: 'processing', processingStartedAt: started }, expiresAt: new Date(Date.now() + 3600000) });
+    await claimStoryAttempt(Story, s.id, 'k', started, 'dead');
+    await Story.updateOne({ _id: s._id }, { $set: { 'media.transcodeHeartbeatAt': new Date(Date.now() - 5 * 60000) } });
+    const previousUrl = process.env.TRANSCODER_URL, previousSecret = process.env.TRANSCODER_SHARED_SECRET;
+    process.env.TRANSCODER_URL = 'https://transcoder.invalid'; process.env.TRANSCODER_SHARED_SECRET = 'test-secret';
+    const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (_url, init) => {
+      expect(JSON.parse(String(init!.body)).attempt).toBe(started.toISOString());
+      expect(await claimStoryAttempt(Story, s.id, 'k', started, 'replacement')).toBe('claimed');
+      return { status: 202, ok: true } as Response;
+    });
+    try {
+      await reconcileStuckStories();
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect((await Story.findById(s.id))!.media!.transcodeOwner).toBe('replacement');
+      await Story.updateOne({ _id: s._id }, { $set: { 'media.transcodeClaims': 3, 'media.transcodeHeartbeatAt': new Date(Date.now() - 5 * 60000) } });
+      await reconcileStuckStories();
+      expect((await Story.findById(s.id))!.media!.status).toBe('failed');
+      await expect(applyResult(Story as any, s.id, 'stories', { 'media.status': 'ready' }, started, 'replacement')).rejects.toThrow();
+    } finally {
+      fetchMock.mockRestore();
+      if (previousUrl === undefined) delete process.env.TRANSCODER_URL; else process.env.TRANSCODER_URL = previousUrl;
+      if (previousSecret === undefined) delete process.env.TRANSCODER_SHARED_SECRET; else process.env.TRANSCODER_SHARED_SECRET = previousSecret;
+    }
+  });
+
+  it('ends a stale claim after the recovery deadline when redispatch cannot reach the transcoder', async () => {
+    const started = new Date(Date.now() - 31 * 60000);
+    const s = await Story.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', media: { rawKey: 'k', status: 'processing', processingStartedAt: started }, expiresAt: new Date(Date.now() + 3600000) });
+    await claimStoryAttempt(Story, s.id, 'k', started, 'unreachable');
+    await Story.updateOne({ _id: s._id }, { $set: { 'media.transcodeHeartbeatAt': new Date(Date.now() - 5 * 60000) } });
+    await reconcileStuckStories();
+    expect((await Story.findById(s.id))!.media!.status).toBe('failed');
+    await expect(applyResult(Story as any, s.id, 'stories', { 'media.status': 'ready' }, started, 'unreachable')).rejects.toThrow();
   });
 
   it('surfaces a worker with no progress even when its heartbeat remains alive', async () => {
     const started = new Date(Date.now() - 20 * 60000);
     const s = await Story.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', media: { rawKey: 'k', status: 'processing', processingStartedAt: started }, expiresAt: new Date(Date.now() + 3600000) });
-    await claimStoryAttempt(Story, s.id, 'k', started);
+    await claimStoryAttempt(Story, s.id, 'k', started, 'owner');
     await Story.updateOne({ _id: s._id }, { $set: { 'media.transcodeProgressAt': new Date(Date.now() - 11 * 60000) } });
     await reconcileStuckStories();
     expect((await finalizeStory(s.id)).media!.status).toBe('stalled');
-    expect(await claimStoryAttempt(Story, s.id, 'k', started)).toBe('existing');
-    await applyResult(Story as any, s.id, 'stories', { 'media.status': 'processing', 'media.processingStep': 2, 'media.transcodeProgressAt': new Date() }, started);
+    expect(await claimStoryAttempt(Story, s.id, 'k', started, 'owner')).toBe('existing');
+    await applyResult(Story as any, s.id, 'stories', { 'media.status': 'processing', 'media.processingStep': 2, 'media.transcodeProgressAt': new Date() }, started, 'owner');
     expect((await Story.findById(s.id))!.media!.status).toBe('processing');
   });
 
