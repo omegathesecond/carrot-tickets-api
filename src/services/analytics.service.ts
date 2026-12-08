@@ -125,7 +125,7 @@ export class AnalyticsService {
    */
   static async getDashboardStats(query: AnalyticsQuery): Promise<any> {
     try {
-      const { vendorId, startDate, endDate, isSuperAdmin = false, channel } = query;
+      const { vendorId, startDate, endDate, eventId, isSuperAdmin = false, channel } = query;
 
       // Build date filter
       const dateFilter: any = {};
@@ -143,7 +143,7 @@ export class AnalyticsService {
 
       // Get event stats
       const eventStats = await Event.aggregate([
-        { $match: { ...vendorFilter, ...dateFilter } },
+        { $match: { ...vendorFilter, ...dateFilter, ...(eventId ? { _id: new mongoose.Types.ObjectId(eventId) } : {}) } },
         {
           $group: {
             _id: '$status',
@@ -171,7 +171,7 @@ export class AnalyticsService {
       // Everything a customer can be scanned in with — wristband/tag batches
       // included. Only the check-in rate uses this, so its denominator matches
       // the scans it is compared against.
-      const admissionsFilter: any = { ...vendorFilter, paymentStatus: PaymentStatus.COMPLETED };
+      const admissionsFilter: any = { ...vendorFilter, paymentStatus: PaymentStatus.COMPLETED, ...(eventId ? { eventId: new mongoose.Types.ObjectId(eventId) } : {}) };
       if (startDate || endDate) {
         admissionsFilter.soldAt = {};
         if (startDate) admissionsFilter.soldAt.$gte = startDate;
@@ -186,7 +186,7 @@ export class AnalyticsService {
         : { ...admissionsFilter, channel: { $ne: SalesChannel.WRISTBAND } };
 
       // Build ticket filter for count
-      const ticketFilter: any = { status: TicketStatus.CHECKED_IN, ...dateFilter };
+      const ticketFilter: any = { status: TicketStatus.CHECKED_IN, ...dateFilter, ...(eventId ? { eventId: new mongoose.Types.ObjectId(eventId) } : {}) };
       if (!isSuperAdmin) {
         ticketFilter.vendorId = vendorId;
       }
@@ -256,7 +256,7 @@ export class AnalyticsService {
       });
 
       // Get recent activity
-      const recentActivityFilter: any = isSuperAdmin ? {} : { vendorId: new mongoose.Types.ObjectId(vendorId) };
+      const recentActivityFilter: any = { ...(isSuperAdmin ? {} : { vendorId: new mongoose.Types.ObjectId(vendorId) }), ...(eventId ? { eventId: new mongoose.Types.ObjectId(eventId) } : {}) };
       // Organizers only see paid sales in the Recent Sales widget; failed and
       // pending payment attempts are visible to Carrot super-admins only.
       // (Scans have no paymentStatus, so keep this off the shared filter.)
@@ -265,7 +265,8 @@ export class AnalyticsService {
         : { ...recentActivityFilter, paymentStatus: PaymentStatus.COMPLETED };
       const upcomingEventsFilter: any = {
         status: EventStatus.PUBLISHED,
-        eventDate: { $gte: new Date() }
+        eventDate: { $gte: new Date() },
+        ...(eventId ? { _id: new mongoose.Types.ObjectId(eventId) } : {})
       };
       if (!isSuperAdmin) {
         upcomingEventsFilter.vendorId = new mongoose.Types.ObjectId(vendorId);

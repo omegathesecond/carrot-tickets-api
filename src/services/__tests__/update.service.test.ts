@@ -2,6 +2,7 @@ import { connectTestDb, clearTestDb, disconnectTestDb } from '../../__tests__/he
 import { createUpdate, finalizeUpdate, getUpdate } from '@services/update.service';
 import { Update } from '@models/update.model';
 import mongoose from 'mongoose';
+import { TranscodeDispatchRejected } from '@services/transcode.client';
 
 jest.mock('@utils/updatesR2', () => ({
   updatesR2: {
@@ -11,7 +12,7 @@ jest.mock('@utils/updatesR2', () => ({
   },
 }));
 const mockTriggerTranscode = jest.fn().mockResolvedValue(undefined);
-jest.mock('@services/transcode.client', () => ({ triggerTranscode: (...a: any[]) => mockTriggerTranscode(...a), reconcileStuckUpdates: jest.fn() }));
+jest.mock('@services/transcode.client', () => ({ triggerTranscode: (...a: any[]) => mockTriggerTranscode(...a), reconcileStuckUpdates: jest.fn(), TranscodeDispatchRejected: class extends Error {} }));
 
 describe('update.service', () => {
   beforeAll(connectTestDb);
@@ -66,6 +67,40 @@ describe('update.service', () => {
     // (explicit now that Transcodable.collection also serves Story — see
     // transcode.client#Transcodable), not fall through to some default.
     expect(mockTriggerTranscode).toHaveBeenCalledWith(expect.objectContaining({ id: update.id, collection: 'updates' }));
+  });
+
+  it('reuses a video draft and atomically dispatches only once', async () => {
+    const draftId = new mongoose.Types.ObjectId().toString();
+    const input = { draftId, authorType: 'buyer' as const, authorId: buyerId, kind: 'video' as const, caption: 'hello', items: [{ ext: 'mp4', contentType: 'video/mp4' }] };
+    const first = await createUpdate(input);
+    const oldLease = new Date(Date.now() - 31 * 60000);
+    await Update.collection.updateOne({ _id: first.update._id }, { $set: { updatedAt: oldLease } });
+    const retried = await createUpdate(input);
+    expect(retried.update.media[0]!.status).toBe('processing');
+    expect(first.update.id).toBe(draftId);
+    expect(retried.update.id).toBe(draftId);
+    expect(await Update.countDocuments({ _id: draftId })).toBe(1);
+    await Promise.all([finalizeUpdate(draftId), finalizeUpdate(draftId)]);
+    expect(mockTriggerTranscode).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an ambiguous dispatch on the same processing attempt', async () => {
+    mockTriggerTranscode.mockRejectedValueOnce(new Error('network error'));
+    const { update } = await createUpdate({ authorType: 'buyer', authorId: buyerId, kind: 'video', caption: '', items: [{ ext: 'mp4', contentType: 'video/mp4' }] });
+    await finalizeUpdate(update.id);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect((await Update.findById(update.id))?.media[0]?.status).toBe('processing');
+    await finalizeUpdate(update.id);
+    expect(mockTriggerTranscode).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports an explicitly rejected unclaimed dispatch', async () => {
+    mockTriggerTranscode.mockRejectedValueOnce(new TranscodeDispatchRejected('rejected'));
+    const { update } = await createUpdate({ authorType: 'buyer', authorId: buyerId, kind: 'video', caption: '', items: [{ ext: 'mp4', contentType: 'video/mp4' }] });
+    await finalizeUpdate(update.id);
+    let after = await Update.findById(update.id);
+    for (let i = 0; i < 30 && after?.media[0]?.status !== 'failed'; i++) { await new Promise((resolve) => setTimeout(resolve, 10)); after = await Update.findById(update.id); }
+    expect(after?.media[0]?.status).toBe('failed');
   });
 
   it('finalizeUpdate(image) marks ready immediately with an image url', async () => {

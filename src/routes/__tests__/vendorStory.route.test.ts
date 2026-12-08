@@ -90,6 +90,21 @@ describe('Brand stories API (/api/tickets/social/stories)', () => {
     });
   });
 
+  it('renews only the author’s unfinalized video upload', async () => {
+    const author = await makeVendor();
+    const stranger = await makeVendor();
+    const token = `Bearer ${await seedVendorSessionToken(String(author._id))}`;
+    const created = await request(app).post('/api/tickets/social/stories').set('Authorization', token)
+      .send({ kind: 'video', ext: 'mp4', contentType: 'video/mp4' }).expect(201);
+    const url = `/api/tickets/social/stories/${created.body.data.storyId}/upload-url`;
+    await request(app).post(url).set('Authorization', `Bearer ${await seedVendorSessionToken(String(stranger._id))}`)
+      .send({ contentType: 'video/mp4' }).expect(403);
+    const renewed = await request(app).post(url).set('Authorization', token).send({ contentType: 'video/mp4' }).expect(200);
+    expect(renewed.body.data.uploadUrl).toContain('https://r2.example/put');
+    await request(app).post(`/api/tickets/social/stories/${created.body.data.storyId}/finalize`).set('Authorization', token).expect(200);
+    await request(app).post(url).set('Authorization', token).send({ contentType: 'video/mp4' }).expect(409);
+  });
+
   describe('POST /api/tickets/social/stories/:id/finalize', () => {
     it('finalizes an image story the brand authored', async () => {
       const vendor = await makeVendor();

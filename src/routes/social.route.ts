@@ -58,6 +58,7 @@ router.delete('/meetups/:id', authenticateBuyer, MeetupController.cancel);
 // Ephemeral 24h Stories — registered above '/users/:username' alongside the
 // rest of the fixed-segment routes, same reasoning as '/users/search' below.
 router.post('/stories', authenticateBuyer, requireProfilePhoto, StoryController.create);
+router.post('/stories/:id/upload-url', authenticateBuyer, requireProfilePhoto, StoryController.renewUpload);
 router.post('/stories/:id/finalize', authenticateBuyer, requireProfilePhoto, StoryController.finalize);
 router.get('/stories/new-users', authenticateBuyer, StoryController.newUsers);
 router.get('/stories/online', authenticateBuyer, StoryController.online);

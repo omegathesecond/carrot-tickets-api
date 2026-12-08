@@ -21,6 +21,16 @@ describe('POST /api/tickets/updates (vendor)', () => {
   afterEach(clearTestDb);
   afterAll(disconnectTestDb);
 
+  it('creates a retryable draft for a vendor and rejects buyer tokens', async () => {
+    const vendorId = String((await Vendor.create({ businessName: 'Author', password: 'secret123', logoUrl: 'https://cdn.carrottickets.com/test/logo.jpg' }))._id);
+    await Buyer.create({ phone: '+26878422613', password: 'secret123', avatarUrl: 'https://cdn.carrottickets.com/test/avatar.jpg' });
+    const id = new mongoose.Types.ObjectId().toString();
+    const body = { kind: 'video', caption: 'clip', items: [{ ext: 'mp4', contentType: 'video/mp4' }] };
+    await request(app).put(`/api/tickets/updates/drafts/${id}`).set('Authorization', `Bearer ${await signBuyerSessionToken('+26878422613')}`).send(body).expect(401);
+    await request(app).put(`/api/tickets/updates/drafts/${id}`).set('Authorization', `Bearer ${await signVendorSessionToken(vendorId)}`).send(body).expect(200);
+    expect((await Update.findById(id))?.authorType).toBe('vendor');
+  });
+
   it('creates a vendor-authored update', async () => {
     const vendorId = String((await Vendor.create({ businessName: 'Author', password: 'secret123', logoUrl: 'https://cdn.carrottickets.com/test/logo.jpg' }))._id);
     const res = await request(app)

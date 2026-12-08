@@ -39,6 +39,29 @@ function validatePostMeta(body: any): { ok: true; category: UpdateCategory; loca
 }
 
 export class UpdateController {
+  static createVideoDraftBuyer(req: Request, res: Response) { return UpdateController.createVideoDraft(req, res, 'buyer'); }
+  static createVideoDraftVendor(req: Request, res: Response) { return UpdateController.createVideoDraft(req, res, 'vendor'); }
+
+  private static async createVideoDraft(req: Request, res: Response, expectedType: 'buyer' | 'vendor'): Promise<any> {
+    const id = String(req.params['id']);
+    if (!HEX24.test(id)) return ApiResponseUtil.validationError(res, 'Invalid draft ID');
+    const actor = await resolveActorFromRequest(req);
+    if (!actor || actor.type !== expectedType) return ApiResponseUtil.unauthorized(res, 'Please sign in first');
+    const { caption = '', eventId, items } = req.body || {};
+    if (typeof caption !== 'string' || caption.length > MAX_CAPTION_LENGTH) return ApiResponseUtil.validationError(res, 'Invalid caption');
+    const v = validateCreateItems(req.body?.kind, items);
+    if (!v.ok) return ApiResponseUtil.validationError(res, v.message);
+    if (v.kind !== 'video') return ApiResponseUtil.validationError(res, 'A video is required');
+    const meta = validatePostMeta(req.body);
+    if (!meta.ok) return ApiResponseUtil.validationError(res, meta.message);
+    const hot = validateWhatsHotFields(req.body);
+    if (!hot.ok) return ApiResponseUtil.validationError(res, hot.message);
+    try {
+      const { update, uploads } = await createUpdate({ authorType: actor.type === 'vendor' ? 'vendor' : 'buyer', authorId: String(actor.id), kind: v.kind, category: meta.category, caption, location: meta.location, eventId, items: v.items, ...hot.fields, draftId: id });
+      return ApiResponseUtil.success(res, { updateId: update.id, uploads });
+    } catch (err: any) { return ApiResponseUtil.error(res, err?.message || 'Failed to create draft', 500); }
+  }
+
   static async create(req: Request, res: Response): Promise<any> {
     const buyer = await resolveBuyerFromRequest(req);
     if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in first');
