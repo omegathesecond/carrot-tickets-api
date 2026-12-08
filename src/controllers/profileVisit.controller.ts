@@ -8,12 +8,8 @@ export class ProfileVisitController {
   static async visit(req: Request, res: Response): Promise<any> {
     try {
       const actor = await resolveActorFromRequest(req);
-      const result = await ProfileVisitService.visit(
-        String(req.params['targetType']) as SocialActorType,
-        String(req.params['targetId']),
-        typeof req.body?.visitorId === 'string' ? req.body.visitorId : '',
-        actor,
-      );
+      const result = await ProfileVisitService.count(String(req.params['targetType']) as SocialActorType,
+        String(req.params['targetId']), actor, req.method === 'POST' ? (typeof req.body?.visitId === 'string' ? req.body.visitId : '') : undefined);
       res.setHeader('Cache-Control', 'no-store');
       return ApiResponseUtil.success(res, result);
     } catch (error) {
