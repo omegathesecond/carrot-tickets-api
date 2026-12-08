@@ -65,9 +65,17 @@ async function transcode(updateId: string, rawKey: string, collection: MediaColl
   await connect();
   const Model = collection === 'stories' ? StoryTarget : collection === 'eventPlanMessages' ? EventPlanMessageTarget : Update;
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tc-'));
+  // A claim is never revoked on a heartbeat timeout. Heartbeats make live
+  // long-running work visible; if the worker disappears its ownership remains
+  // uncertain until it can report a terminal result.
+  const heartbeat = attempt ? setInterval(() => {
+    applyResult(Model, updateId, collection, { 'media.transcodeHeartbeatAt': new Date() }, attempt)
+      .catch((e) => console.error('story transcode heartbeat failed:', e?.message));
+  }, 30000) : undefined;
+  heartbeat?.unref();
   const input = path.join(dir, 'in');
   const progress = async (step: number) => {
-    if (collection === 'stories') await applyResult(Model, updateId, collection, { 'media.processingStep': step }, attempt);
+    if (collection === 'stories') await applyResult(Model, updateId, collection, { 'media.processingStep': step, 'media.transcodeHeartbeatAt': new Date(), 'media.transcodeProgressAt': new Date(), 'media.status': 'processing' }, attempt);
   };
   try {
     await fs.writeFile(input, await getObject(rawKey, Infinity));
@@ -100,6 +108,7 @@ async function transcode(updateId: string, rawKey: string, collection: MediaColl
     }
     throw err;
   } finally {
+    if (heartbeat) clearInterval(heartbeat);
     await fs.rm(dir, { recursive: true, force: true });
   }
 }

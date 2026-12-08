@@ -1,6 +1,6 @@
 export type UpdateAuthorType = 'vendor' | 'buyer';
 export type UpdateKind = 'video' | 'image';
-export type UpdateMediaStatus = 'processing' | 'ready' | 'failed';
+export type UpdateMediaStatus = 'processing' | 'stalled' | 'ready' | 'failed';
 
 /** Content category, distinct from `kind` (which is media-shape only).
  *  'general' is the default for every ordinary post; 'weekend_recap' opts a
@@ -41,6 +41,9 @@ export interface UpdateMedia {
   error?: string;
   processingStep?: number; // completed transcoder steps, out of seven
   processingStartedAt?: Date;   // for the reconcile sweep
+  transcodeClaimedAt?: Date;
+  transcodeHeartbeatAt?: Date;
+  transcodeProgressAt?: Date;
 }
 // Update.media is a 1..5 item carousel (photos-only; a video post is always
 // a length-1 array — see update.model.ts's validator). Story.media stays a

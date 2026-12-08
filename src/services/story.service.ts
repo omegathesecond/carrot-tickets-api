@@ -116,7 +116,7 @@ export async function finalizeStory(id: string): Promise<IStory> {
         { 'media.status': 'processing', 'media.processingStartedAt': { $exists: false } },
         { 'media.status': 'failed' },
       ] },
-      { $set: { 'media.status': 'processing', 'media.processingStartedAt': new Date(Math.max(Date.now(), (story.media?.processingStartedAt?.getTime() ?? 0) + 1)), 'media.processingStep': 0 }, $unset: { 'media.error': 1, 'media.transcodeClaimedAt': 1 } },
+      { $set: { 'media.status': 'processing', 'media.processingStartedAt': new Date(Math.max(Date.now(), (story.media?.processingStartedAt?.getTime() ?? 0) + 1)), 'media.processingStep': 0 }, $unset: { 'media.error': 1, 'media.transcodeClaimedAt': 1, 'media.transcodeHeartbeatAt': 1, 'media.transcodeProgressAt': 1 } },
       { new: true },
     );
     if (!claimed) return (await Story.findById(id))!;
@@ -127,7 +127,7 @@ export async function finalizeStory(id: string): Promise<IStory> {
       if (!(err instanceof TranscodeDispatchRejected)) return;
       try {
         await Story.updateOne(
-          { _id: claimed._id, 'media.status': 'processing', 'media.processingStartedAt': claimed.media!.processingStartedAt },
+          { _id: claimed._id, 'media.status': 'processing', 'media.processingStartedAt': claimed.media!.processingStartedAt, 'media.transcodeClaimedAt': { $exists: false } },
           { $set: { 'media.status': 'failed', 'media.error': 'Video processing could not be started. Please retry.' } },
         );
       } catch (writeErr) {
@@ -424,7 +424,7 @@ export interface StoryItemDto {
    *  your video…" / a failure state on your own pending story instead of it
    *  just silently not appearing (or, for a failed one, silently vanishing
    *  at the 48h TTL with no explanation). */
-  mediaStatus: 'processing' | 'ready' | 'failed';
+  mediaStatus: 'processing' | 'stalled' | 'ready' | 'failed';
   processingStep?: number;
 }
 
