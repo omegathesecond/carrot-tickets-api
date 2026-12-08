@@ -1,4 +1,4 @@
-import { mediaPathPrefix, renditionKeyPrefix, readyUpdateOps, failedUpdateOps } from '../mediaTarget';
+import { isDownloadableUpdateKey, mediaPathPrefix, renditionKeyPrefix, readyUpdateOps, failedUpdateOps } from '../mediaTarget';
 
 const video = { url: 'https://cdn/a/720.mp4', url480: 'https://cdn/a/480.mp4', poster: 'https://cdn/a/poster.jpg', width: 720, height: 1280, durationSec: 12 };
 
@@ -34,4 +34,12 @@ describe('failedUpdateOps', () => {
   it('writes Story.media.status/error for the stories collection', () => {
     expect(failedUpdateOps('stories', 'boom')).toEqual({ 'media.status': 'failed', 'media.error': 'boom' });
   });
+});
+
+
+describe('downloadable Update keys', () => {
+  const id = 'abcdef0123456789abcdef01';
+  const attempt = '1796734000123/12345678-1234-4234-8234-123456789abc';
+  it.each([`updates/ready/${id}/720.mp4`, `updates/ready/${id}/${attempt}/720.mp4`, 'updates/raw/abc-123.mp4'])('accepts an actual stored media key %s', key => expect(isDownloadableUpdateKey(key)).toBe(true));
+  it.each([`stories/ready/${id}/${attempt}/720.mp4`, `updates/ready/${id}/${attempt}/../720.mp4`, `updates/ready/${id}/${attempt}/480.mp4`, 'updates/raw/a/b'])('denies other objects %s', key => expect(isDownloadableUpdateKey(key)).toBe(false));
 });

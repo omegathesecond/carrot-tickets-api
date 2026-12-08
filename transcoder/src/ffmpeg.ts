@@ -43,7 +43,7 @@ export function runProbe(args: string[], signal?: AbortSignal): Promise<string> 
 function runProcess(command: string, args: string[], signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
     const supervised = !!signal;
-    const p = supervised ? fork(path.join(__dirname, 'encoderSupervisor.js'), [command, ...args], { silent: true, detached: true }) : spawn(command, args);
+    const p = supervised ? fork(path.join(__dirname, 'encoderSupervisor.js'), [String(Date.now() + 10 * 60000), command, ...args], { silent: true, detached: true }) : spawn(command, args);
     let aborted = false;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
     const abort = () => { aborted = true; if ('send' in p && p.connected) p.send('stop'); else p.kill('SIGTERM'); killTimer = setTimeout(() => { if (supervised && p.pid) { try { process.kill(-p.pid, 'SIGKILL'); } catch { p.kill('SIGKILL'); } } else p.kill('SIGKILL'); }, 10000); };

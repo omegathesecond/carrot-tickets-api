@@ -36,3 +36,8 @@ export function failedUpdateOps(collection: MediaCollection, message: string): R
   const p = mediaPathPrefix(collection);
   return { [`${p}.status`]: 'failed', [`${p}.error`]: message };
 }
+
+/** Only source uploads and actual generated Update renditions may be copied. */
+export function isDownloadableUpdateKey(key: unknown): key is string {
+  return typeof key === 'string' && /^updates\/(raw\/[a-zA-Z0-9.-]+|ready\/[a-f0-9]{24}\/(?:\d{13}\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/)?720\.mp4)$/.test(key);
+}

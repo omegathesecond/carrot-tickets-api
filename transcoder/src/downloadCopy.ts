@@ -42,5 +42,5 @@ export function downloadArgs(input: string, logo: string, output: string, kind: 
   const y = kind === 'video' ? "if(lt(mod(t,16),8),H-h-H*0.008,H*0.008)" : '(H-h)/2';
   const filter = `[1:v][0:v]scale2ref=w='min(main_w,main_h)*0.18':h='ow*427/1137'[scaled][base];[scaled]setsar=1[mark];[base][mark]overlay=x='${x}':y='${y}':format=auto`;
   return ['-y', '-i', input, '-i', logo, '-filter_complex', filter,
-    ...(kind === 'video' ? (output.endsWith('.webm') ? ['-c:v', 'libvpx-vp9', '-crf', '18', '-b:v', '0', '-c:a', 'libopus'] : ['-c:v', 'libx264', '-pix_fmt', oddDimensions ? 'yuv444p' : 'yuv420p', '-preset', 'veryfast', '-crf', '18', '-c:a', 'aac', '-movflags', '+faststart']) : ['-frames:v', '1']), output];
+    ...(kind === 'video' ? (output.endsWith('.webm') ? ['-c:v', 'libvpx-vp9', '-pix_fmt', 'yuv420p', '-crf', '18', '-b:v', '0', '-c:a', 'libopus'] : ['-c:v', 'libx264', '-pix_fmt', oddDimensions ? 'yuv444p' : 'yuv420p', '-preset', 'veryfast', '-crf', '18', '-c:a', 'aac', '-movflags', '+faststart']) : ['-frames:v', '1']), output];
 }

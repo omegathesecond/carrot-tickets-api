@@ -58,12 +58,11 @@ export async function createUpdate(input: CreateInput): Promise<{ update: IUpdat
     if (!existing || existing.status !== 'active' || existing.authorType !== input.authorType || String(existing.authorId) !== input.authorId || existing.kind !== input.kind || existing.caption !== input.caption || existing.media.length !== input.items.length || existing.media.some((m) => m.status !== 'processing' || m.processingStartedAt)) {
       throw new Error('Draft cannot be reused');
     }
-    update = existing;
-    // Renew the upload lease atomically; the abandonment sweep uses the same
-    // timestamp and cannot expire a draft while this renewal wins the race.
-    const renewed = await Update.findOneAndUpdate({ _id: existing._id, status: 'active', 'media.0.status': 'processing', 'media.0.processingStartedAt': { $exists: false } }, { $set: { updatedAt: new Date() } }, { new: true });
-    if (!renewed) throw new Error('Draft cannot be reused');
-    update = renewed;
+    // Revalidate ownership and the unpublished state before renewing a URL.
+    // This is not a browser lease and does not impose an upload-age cutoff.
+    const reusable = await Update.findOne({ _id: existing._id, authorType: input.authorType, authorId: input.authorId, status: 'active', 'media.0.status': 'processing', 'media.0.processingStartedAt': { $exists: false } });
+    if (!reusable) throw new Error('Draft cannot be reused');
+    update = reusable;
     return { update, uploads: await Promise.all(existing.media.map(async (m, index) => ({ index, uploadUrl: await updatesR2.presignPut(m.rawKey, input.items[index]!.contentType) }))) };
   }
   return { update, uploads: prepared.map((p) => ({ index: p.index, uploadUrl: p.uploadUrl })) };

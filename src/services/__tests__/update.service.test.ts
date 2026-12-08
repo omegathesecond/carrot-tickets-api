@@ -76,7 +76,7 @@ describe('update.service', () => {
     const oldLease = new Date(Date.now() - 31 * 60000);
     await Update.collection.updateOne({ _id: first.update._id }, { $set: { updatedAt: oldLease } });
     const retried = await createUpdate(input);
-    expect(retried.update.updatedAt.getTime()).toBeGreaterThan(oldLease.getTime());
+    expect(retried.update.media[0]!.status).toBe('processing');
     expect(first.update.id).toBe(draftId);
     expect(retried.update.id).toBe(draftId);
     expect(await Update.countDocuments({ _id: draftId })).toBe(1);

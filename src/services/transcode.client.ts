@@ -62,13 +62,15 @@ async function reconcileAttempt(model: any, id: unknown, media: { rawKey: string
 
 export async function reconcileStuckUpdates(): Promise<void> {
   const now = Date.now();
-  const stuck = await Update.find({ kind: 'video', status: 'active', 'media.status': { $in: ['processing', 'stalled'] } }).select('_id media updatedAt').lean();
+  const stuck = await Update.find({ kind: 'video', status: 'active', 'media.status': { $in: ['processing', 'stalled'] } }).select('_id media').lean();
   for (const u of stuck) {
     const media = u.media?.[0];
     if (!media) continue;
-    if (!media.processingStartedAt && new Date(u.updatedAt).getTime() < now - 30 * 60000) {
-      await Update.updateOne({ _id: u._id, status: 'active', updatedAt: { $lt: new Date(now - 30 * 60000) }, 'media.0.processingStartedAt': { $exists: false }, 'media.0.status': 'processing' }, { $set: { 'media.0.status': 'failed', 'media.0.error': 'upload timed out' } });
-    } else await reconcileAttempt(Update, u._id, media, 'media.0', 'updates', now);
+    // A direct R2 upload can remain active while its browser's timers are
+    // throttled. Neither document age nor a missing browser heartbeat proves
+    // that transfer failed. Only reconcile an actual processing attempt;
+    // upload errors/cancellation remain explicit outcomes of the uploader.
+    await reconcileAttempt(Update, u._id, media, 'media.0', 'updates', now);
   }
 }
 

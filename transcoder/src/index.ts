@@ -6,7 +6,7 @@ import path from 'path';
 import { getObject, putObject, publicUrl } from './r2';
 import { buildRenditionArgs, buildPosterArgs, runFfmpeg, buildProbeArgs, runProbe, parseProbe } from './ffmpeg';
 import { connect, Update, StoryTarget, EventPlanMessageTarget } from './db';
-import { renditionKeyPrefix, readyUpdateOps, failedUpdateOps, type MediaCollection } from './mediaTarget';
+import { isDownloadableUpdateKey, renditionKeyPrefix, readyUpdateOps, failedUpdateOps, type MediaCollection } from './mediaTarget';
 import { applyResult } from './writeResult';
 import { claimMediaAttempt } from './storyClaim';
 import { randomUUID } from 'crypto';
@@ -21,7 +21,7 @@ app.post('/download-copy', async (req, res) => {
   if (!secret || req.header('x-transcoder-secret') !== secret) return res.status(401).json({ error: 'unauthorized' });
   const { key, kind, avatar } = req.body || {};
   const validAvatar = kind === 'image' && typeof key === 'string' && /^buyers\/[a-f0-9]{24}\/avatar\/\d{13}-avatar\.[a-zA-Z0-9_]+$/.test(key) && typeof avatar === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(avatar) && Buffer.byteLength(avatar, 'base64') <= 5 * 1024 * 1024;
-  if (!validAvatar && (typeof key !== 'string' || !/^updates\/(raw\/[a-zA-Z0-9.-]+|ready\/[a-f0-9]{24}\/720\.mp4)$/.test(key) || !['image', 'video'].includes(kind) || avatar !== undefined)) {
+  if (!validAvatar && (!isDownloadableUpdateKey(key) || !['image', 'video'].includes(kind) || avatar !== undefined)) {
     return res.status(400).json({ error: 'invalid media' });
   }
   if (activeDownloads >= 2) return res.status(503).json({ error: 'busy' });

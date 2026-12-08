@@ -5,6 +5,7 @@ import { reconcileStuckUpdates, reconcileStuckStories } from '@services/transcod
 import mongoose from 'mongoose';
 import { claimMediaAttempt } from '../../../transcoder/src/storyClaim';
 import { applyResult } from '../../../transcoder/src/writeResult';
+import { finalizeUpdate } from '@services/update.service';
 import { finalizeStory } from '@services/story.service';
 
 describe('reconcileStuckUpdates', () => {
@@ -36,20 +37,42 @@ describe('reconcileStuckUpdates', () => {
     expect(after!.media[0]!.error).toBeTruthy();
   });
 
-  it('marks an abandoned upload as failed without dispatching it', async () => {
+  it.each([31, 120, 48 * 60])('does not infer upload failure from %i minutes without a browser heartbeat', async minutes => {
     const u = await Update.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', caption: '', media: [{ rawKey: 'k', status: 'processing' }] });
-    await Update.collection.updateOne({ _id: u._id }, { $set: { updatedAt: new Date(Date.now() - 31 * 60000) } });
+    const old = new Date(Date.now() - minutes * 60000);
+    await Update.collection.updateOne({ _id: u._id }, { $set: { createdAt: old, updatedAt: old } });
     await reconcileStuckUpdates();
     const after = await Update.findById(u.id);
-    expect(after!.media[0]!.status).toBe('failed');
-    expect(after!.media[0]!.error).toBe('upload timed out');
+    expect(after!.media[0]!.status).toBe('processing');
+    expect(after!.media[0]!.processingStartedAt).toBeUndefined();
+    expect(after!.media[0]!.error).toBeUndefined();
   });
 
-  it('does not expire an old draft whose upload lease was renewed', async () => {
-    const u = await Update.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', caption: '', media: [{ rawKey: 'k', status: 'processing' }] });
-    await Update.collection.updateOne({ _id: u._id }, { $set: { createdAt: new Date(Date.now() - 31 * 60000), updatedAt: new Date() } });
-    await reconcileStuckUpdates();
-    expect((await Update.findById(u.id))!.media[0]!.status).toBe('processing');
+  it('finishes a slow background upload on the same draft and dispatches one fenced transcode', async () => {
+    const oldUrl = process.env.TRANSCODER_URL; const oldSecret = process.env.TRANSCODER_SHARED_SECRET;
+    process.env.TRANSCODER_URL = 'https://transcoder.example.test'; process.env.TRANSCODER_SHARED_SECRET = 'isolated-test-secret';
+    const dispatch = jest.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, status: 202 } as Response);
+    try {
+      const u = await Update.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', caption: 'Slow upload', media: [{ rawKey: 'slow.mp4', status: 'processing' }] });
+      const old = new Date(Date.now() - 2 * 60 * 60000);
+      await Update.collection.updateOne({ _id: u._id }, { $set: { createdAt: old, updatedAt: old } });
+      await reconcileStuckUpdates();
+      expect(dispatch).not.toHaveBeenCalled();
+      await Promise.all([finalizeUpdate(u.id), finalizeUpdate(u.id)]);
+      await new Promise(resolve => setImmediate(resolve));
+      expect(dispatch).toHaveBeenCalledTimes(1);
+      const current = (await Update.findById(u.id))!;
+      const attempt = current.media[0]!.processingStartedAt!;
+      expect(attempt.getTime()).toBeGreaterThan(old.getTime());
+      expect(await Update.countDocuments({ _id: u._id })).toBe(1);
+      expect(await claimMediaAttempt(Update, u.id, 'slow.mp4', attempt, 'upload-worker', 'media.0')).toBe('claimed');
+      await applyResult(Update, u.id, 'updates', { 'media.0.status': 'ready' }, attempt, 'upload-worker');
+      expect((await Update.findById(u.id))!.media[0]!.status).toBe('ready');
+    } finally {
+      dispatch.mockRestore();
+      if (oldUrl === undefined) delete process.env.TRANSCODER_URL; else process.env.TRANSCODER_URL = oldUrl;
+      if (oldSecret === undefined) delete process.env.TRANSCODER_SHARED_SECRET; else process.env.TRANSCODER_SHARED_SECRET = oldSecret;
+    }
   });
 
   it('does not overwrite a video completed after the sweep reads it', async () => {
