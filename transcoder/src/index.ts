@@ -1,4 +1,5 @@
 import express from 'express';
+import { randomUUID } from 'crypto';
 import { makeDownloadCopy } from './downloadCopy';
 import { promises as fs } from 'fs';
 import os from 'os';
@@ -42,16 +43,44 @@ app.post('/transcode', async (req, res) => {
   // predates this field — everything on the api side now sends it explicitly.
   const target: MediaCollection =
     collection === 'stories' ? 'stories' : collection === 'eventPlanMessages' ? 'eventPlanMessages' : 'updates';
-  res.status(202).json({ accepted: true });          // ack immediately; work continues async
-  process.nextTick(() => transcode(updateId, rawKey, target).catch((e) => console.error('transcode job failed:', e?.message)));
+  // Updates use a database claim before acknowledging. Repeated dispatches
+  // cannot start a second worker, even after an ambiguous HTTP response.
+  let leaseId: string | undefined;
+  if (target === 'updates') {
+    try {
+      await connect();
+      leaseId = randomUUID();
+      const claimed = await Update.findOneAndUpdate(
+        { _id: updateId, status: 'active', 'media.0.status': 'processing', 'media.0.rawKey': rawKey, 'media.0.processingStartedAt': { $exists: true }, 'media.0.transcodeLeaseId': { $exists: false } },
+        { $set: { 'media.0.transcodeLeaseId': leaseId, 'media.0.transcodeLeaseUntil': new Date(Date.now() + 120000) } },
+      );
+      if (!claimed) {
+        const existing = await Update.findById(updateId).lean();
+        const media = (existing as any)?.media?.[0];
+        if ((existing as any)?.status === 'active' && media?.rawKey === rawKey && (media?.status === 'ready' || (media?.status === 'processing' && media?.transcodeLeaseId))) {
+          return res.status(202).json({ accepted: true });
+        }
+        return res.status(409).json({ error: 'Update cannot be claimed for processing' });
+      }
+    } catch (error) {
+      console.error('Could not claim transcode:', error);
+      return res.status(503).json({ error: 'Could not claim transcode' });
+    }
+  }
+  res.status(202).json({ accepted: true });
+  process.nextTick(() => transcode(updateId, rawKey, target, leaseId).catch((e) => console.error('transcode job failed:', e?.message)));
 });
 
-async function transcode(updateId: string, rawKey: string, collection: MediaCollection): Promise<void> {
+async function transcode(updateId: string, rawKey: string, collection: MediaCollection, leaseId?: string): Promise<void> {
   await connect();
   const Model = collection === 'stories' ? StoryTarget : collection === 'eventPlanMessages' ? EventPlanMessageTarget : Update;
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tc-'));
-  const input = path.join(dir, 'in');
+  const heartbeat = leaseId ? setInterval(() => {
+    void Update.updateOne({ _id: updateId, status: 'active', 'media.0.status': 'processing', 'media.0.transcodeLeaseId': leaseId, 'media.0.transcodeLeaseUntil': { $gt: new Date() } }, { $set: { 'media.0.transcodeLeaseUntil': new Date(Date.now() + 120000) } }).catch((e) => console.error('Transcode heartbeat failed:', e));
+  }, 30000) : undefined;
+  let dir: string | undefined;
   try {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tc-'));
+    const input = path.join(dir, 'in');
     await fs.writeFile(input, await getObject(rawKey, Infinity));
     const p720 = path.join(dir, '720.mp4'); const p480 = path.join(dir, '480.mp4'); const pj = path.join(dir, 'poster.jpg');
     await runFfmpeg(buildRenditionArgs(input, p720, 1280));
@@ -63,19 +92,20 @@ async function transcode(updateId: string, rawKey: string, collection: MediaColl
     await putObject(k720, await fs.readFile(p720), 'video/mp4');
     await putObject(k480, await fs.readFile(p480), 'video/mp4');
     await putObject(kp, await fs.readFile(pj), 'image/jpeg');
-    await applyResult(Model, updateId, collection, readyUpdateOps(collection, { url: publicUrl(k720), url480: publicUrl(k480), poster: publicUrl(kp), width, height, durationSec }));
+    await applyResult(Model, updateId, collection, readyUpdateOps(collection, { url: publicUrl(k720), url480: publicUrl(k480), poster: publicUrl(kp), width, height, durationSec }), leaseId);
   } catch (err: any) {
     // The failure write gets the same zero-match guard, but its own throw is
     // swallowed and logged: we are already unwinding a real error, and
     // replacing it with "couldn't record the error" would lose the cause.
     try {
-      await applyResult(Model, updateId, collection, failedUpdateOps(collection, err?.message?.slice(0, 400) || 'transcode failed'));
+      await applyResult(Model, updateId, collection, failedUpdateOps(collection, err?.message?.slice(0, 400) || 'transcode failed'), leaseId);
     } catch (writeErr: any) {
       console.error('could not record transcode failure:', writeErr?.message);
     }
     throw err;
   } finally {
-    await fs.rm(dir, { recursive: true, force: true });
+    if (heartbeat) clearInterval(heartbeat);
+    if (dir) await fs.rm(dir, { recursive: true, force: true });
   }
 }
 

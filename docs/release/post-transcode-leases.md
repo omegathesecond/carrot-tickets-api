@@ -1,0 +1,5 @@
+# Post transcoder lease rollout
+
+The API reconciliation and transcoder claim/fencing changes are one release. An API-only deployment does not protect an active worker. Before enabling the new API reconciliation, deploy and verify the transcoder from the reviewed API commit. Drain or otherwise establish termination of every in-flight update transcode from the previous transcoder revision: that revision does not hold a lease or fence its writes. Do not infer termination from an old processing timestamp. Keep the existing API revision serving until this condition is established. If it cannot be established, stop the rollout and retain the current traffic.
+
+After the worker is serving, verify a newly accepted update holds and renews a lease, that duplicate dispatch does not start another worker, and that an expired lease prevents a late result. Deploy the reviewed API, verify its exact revision and the public Home feed before traffic promotion, then deploy the website. Do not use real customer posts as test data without authorization.

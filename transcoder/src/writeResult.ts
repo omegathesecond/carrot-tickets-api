@@ -30,13 +30,11 @@ export async function applyResult(
   id: string,
   collection: MediaCollection,
   ops: Record<string, unknown>,
+  leaseId?: string,
 ): Promise<void> {
-  const res = await model.updateOne({ _id: id }, { $set: ops });
+  const filter = leaseId ? { _id: id, status: 'active', 'media.0.status': 'processing', 'media.0.transcodeLeaseId': leaseId, 'media.0.transcodeLeaseUntil': { $gt: new Date() } } : { _id: id };
+  const res = await model.updateOne(filter, { $set: ops });
   if (res.matchedCount === 0) {
-    throw new Error(
-      `transcode result discarded: no document matched _id=${id} in collection '${collection}'. ` +
-      `The media was processed but nothing was updated — this is what a transcoder built ` +
-      `from a stale tree looks like. Redeploy the transcoder from origin/main.`,
-    );
+    throw new Error(`transcode result discarded: no document matched _id=${id} in collection '${collection}' (missing, removed, or lease expired)`);
   }
 }

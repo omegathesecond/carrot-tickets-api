@@ -80,16 +80,12 @@ describe('update.service', () => {
     expect(mockTriggerTranscode).toHaveBeenCalledTimes(1);
   });
 
-  it('surfaces a failed dispatch on the post without retrying it', async () => {
+  it('preserves an ambiguous dispatch for reconciliation instead of failing an accepted worker', async () => {
     mockTriggerTranscode.mockRejectedValueOnce(new Error('network error'));
     const { update } = await createUpdate({ authorType: 'buyer', authorId: buyerId, kind: 'video', caption: '', items: [{ ext: 'mp4', contentType: 'video/mp4' }] });
     await finalizeUpdate(update.id);
-    let after = await Update.findById(update.id);
-    for (let i = 0; i < 30 && after?.media[0]?.status !== 'failed'; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      after = await Update.findById(update.id);
-    }
-    expect(after?.media[0]?.status).toBe('failed');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect((await Update.findById(update.id))?.media[0]?.status).toBe('processing');
     expect(mockTriggerTranscode).toHaveBeenCalledTimes(1);
   });
 

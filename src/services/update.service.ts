@@ -119,11 +119,9 @@ export async function finalizeUpdate(id: string): Promise<IUpdate> {
   if (!claimed) return (await Update.findById(id))!;
   triggerTranscode({ id: claimed.id, media: claimed.media, collection: 'updates' }).catch(async (err) => {
     console.error('triggerTranscode failed:', err?.message);
-    // The transport can fail after acceptance. Never dispatch again here: a
-    // retry creates a new draft only after the failed one is removed.
-    try {
-      await Update.updateOne({ _id: id, status: 'active', 'media.0.status': 'processing', 'media.0.processingStartedAt': claimed.media[0]?.processingStartedAt }, { $set: { 'media.0.status': 'failed', 'media.0.error': 'Video processing could not be started. Please retry.' } });
-    } catch (writeError) { console.error('Could not record transcode dispatch failure:', writeError); }
+    // A transport failure may happen after acceptance. The reconciler retries
+    // dispatch idempotently; only an expired worker lease can fail the job.
+
   });
   return claimed;
 }

@@ -9,15 +9,16 @@ describe('reconcileStuckUpdates', () => {
   afterEach(clearTestDb);
   afterAll(disconnectTestDb);
 
-  it('marks a >30min-stuck processing video as failed (fail-loud)', async () => {
-    const u = await Update.create({
-      authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', caption: '',
-      media: [{ rawKey: 'k', status: 'processing', processingStartedAt: new Date(Date.now() - 31 * 60000) }],
-    });
+  it('keeps a long-running accepted worker with a live lease processing', async () => {
+    const u = await Update.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', caption: '', media: [{ rawKey: 'k', status: 'processing', processingStartedAt: new Date(Date.now() - 31 * 60000), transcodeLeaseId: 'live', transcodeLeaseUntil: new Date(Date.now() + 60000) }] });
     await reconcileStuckUpdates();
-    const after = await Update.findById(u.id);
-    expect(after!.media[0]!.status).toBe('failed');
-    expect(after!.media[0]!.error).toBeTruthy();
+    expect((await Update.findById(u.id))!.media[0]!.status).toBe('processing');
+  });
+
+  it('fails a dead worker only after its lease expires', async () => {
+    const u = await Update.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', caption: '', media: [{ rawKey: 'k', status: 'processing', processingStartedAt: new Date(Date.now() - 31 * 60000), transcodeLeaseId: 'dead', transcodeLeaseUntil: new Date(Date.now() - 1000) }] });
+    await reconcileStuckUpdates();
+    expect((await Update.findById(u.id))!.media[0]!.status).toBe('failed');
   });
 
   it('marks an abandoned upload as failed without dispatching it', async () => {
@@ -32,7 +33,7 @@ describe('reconcileStuckUpdates', () => {
   it('does not overwrite a video completed after the sweep reads it', async () => {
     const u = await Update.create({
       authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', caption: '',
-      media: [{ rawKey: 'k', status: 'processing', processingStartedAt: new Date(Date.now() - 31 * 60000) }],
+      media: [{ rawKey: 'k', status: 'processing', processingStartedAt: new Date(Date.now() - 31 * 60000), transcodeLeaseId: 'dead', transcodeLeaseUntil: new Date(Date.now() - 1000) }],
     });
     const original = Update.updateOne.bind(Update);
     const write = jest.spyOn(Update, 'updateOne').mockImplementationOnce((async (...args: any[]) => {
