@@ -9,6 +9,7 @@ import { UpdateController } from '@controllers/update.controller';
 // shadowed.
 const router = Router();
 
+router.put('/drafts/:id', authenticateTickets, requireProfilePhoto, UpdateController.createVideoDraftVendor);
 router.post('/', authenticateTickets, requireProfilePhoto, UpdateController.createAsVendor);
 router.post('/:id/finalize', authenticateTickets, requireProfilePhoto, UpdateController.finalizeAsVendor);
 router.post('/:id/like', authenticateTickets, requireProfilePhoto, UpdateController.reactAsVendor('like'));

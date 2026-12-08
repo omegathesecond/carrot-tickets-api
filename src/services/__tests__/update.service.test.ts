@@ -68,6 +68,31 @@ describe('update.service', () => {
     expect(mockTriggerTranscode).toHaveBeenCalledWith(expect.objectContaining({ id: update.id, collection: 'updates' }));
   });
 
+  it('reuses a video draft and atomically dispatches only once', async () => {
+    const draftId = new mongoose.Types.ObjectId().toString();
+    const input = { draftId, authorType: 'buyer' as const, authorId: buyerId, kind: 'video' as const, caption: 'hello', items: [{ ext: 'mp4', contentType: 'video/mp4' }] };
+    const first = await createUpdate(input);
+    const retried = await createUpdate(input);
+    expect(first.update.id).toBe(draftId);
+    expect(retried.update.id).toBe(draftId);
+    expect(await Update.countDocuments({ _id: draftId })).toBe(1);
+    await Promise.all([finalizeUpdate(draftId), finalizeUpdate(draftId)]);
+    expect(mockTriggerTranscode).toHaveBeenCalledTimes(1);
+  });
+
+  it('surfaces a failed dispatch on the post without retrying it', async () => {
+    mockTriggerTranscode.mockRejectedValueOnce(new Error('network error'));
+    const { update } = await createUpdate({ authorType: 'buyer', authorId: buyerId, kind: 'video', caption: '', items: [{ ext: 'mp4', contentType: 'video/mp4' }] });
+    await finalizeUpdate(update.id);
+    let after = await Update.findById(update.id);
+    for (let i = 0; i < 30 && after?.media[0]?.status !== 'failed'; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      after = await Update.findById(update.id);
+    }
+    expect(after?.media[0]?.status).toBe('failed');
+    expect(mockTriggerTranscode).toHaveBeenCalledTimes(1);
+  });
+
   it('finalizeUpdate(image) marks ready immediately with an image url', async () => {
     const { update } = await createUpdate({ authorType: 'buyer', authorId: buyerId, kind: 'image', caption: '', items: [{ ext: 'jpg', contentType: 'image/jpeg' }] });
     const out = await finalizeUpdate(update.id);
