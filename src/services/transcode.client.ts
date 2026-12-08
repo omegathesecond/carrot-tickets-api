@@ -45,7 +45,7 @@ export async function reconcileStuckUpdates(): Promise<void> {
   for (const u of stuck) {
     const started = u.media?.[0]?.processingStartedAt ? new Date(u.media[0].processingStartedAt).getTime() : new Date(u.createdAt).getTime();
     if (!u.media?.[0]?.processingStartedAt && started < failBefore.getTime()) {
-      await Update.updateOne({ _id: u._id, 'media.0.processingStartedAt': { $exists: false }, 'media.0.status': 'processing' }, { $set: { 'media.0.status': 'failed', 'media.0.error': 'upload timed out' } });
+      await Update.updateOne({ _id: u._id, status: 'active', 'media.0.processingStartedAt': { $exists: false }, 'media.0.status': 'processing', $or: [{ 'media.0.uploadLeaseUntil': { $exists: false } }, { 'media.0.uploadLeaseUntil': { $lt: new Date(now) } }] }, { $set: { 'media.0.status': 'failed', 'media.0.error': 'upload timed out' } });
     } else if (u.media?.[0]?.processingStartedAt && started < retryBefore.getTime()) {
       // A claim is owned by a worker until its heartbeat expires. A late
       // worker is fenced from writing results after this conditional failure.

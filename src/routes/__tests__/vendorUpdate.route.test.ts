@@ -29,6 +29,7 @@ describe('POST /api/tickets/updates (vendor)', () => {
     await request(app).put(`/api/tickets/updates/drafts/${id}`).set('Authorization', `Bearer ${await signBuyerSessionToken('+26878422613')}`).send(body).expect(401);
     await request(app).put(`/api/tickets/updates/drafts/${id}`).set('Authorization', `Bearer ${await signVendorSessionToken(vendorId)}`).send(body).expect(200);
     expect((await Update.findById(id))?.authorType).toBe('vendor');
+    await request(app).post(`/api/tickets/updates/drafts/${id}/heartbeat`).set('Authorization', `Bearer ${await signVendorSessionToken(vendorId)}`).expect(200);
   });
 
   it('creates a vendor-authored update', async () => {

@@ -30,6 +30,7 @@ export const mediaSchema = new Schema({
   image: { type: imageSchema },
   error: { type: String, maxlength: 500 },
   processingStartedAt: { type: Date },
+  uploadLeaseUntil: { type: Date },
   transcodeLeaseId: { type: String },
   transcodeLeaseUntil: { type: Date },
 }, { _id: false });

@@ -6,6 +6,7 @@ import { UpdateCommentController } from '@controllers/updateComment.controller';
 
 const router = Router();
 
+router.post('/drafts/:id/heartbeat', authenticateBuyer, requireProfilePhoto, UpdateController.renewUpload);
 router.put('/drafts/:id', authenticateBuyer, requireProfilePhoto, UpdateController.createVideoDraftBuyer);
 router.post('/', authenticateBuyer, requireProfilePhoto, UpdateController.create);
 router.post('/:id/finalize', authenticateBuyer, requireProfilePhoto, UpdateController.finalize);

@@ -34,6 +34,19 @@ describe('POST /api/public/updates', () => {
     expect(await Update.countDocuments({ _id: id })).toBe(1);
   });
 
+  it('renews only the owner’s live upload and rejects expired drafts', async () => {
+    await Buyer.create({ phone: PHONE, password: 'secret1', avatarUrl: 'https://cdn.carrottickets.com/test/avatar.jpg' });
+    const token = await signBuyerSessionToken(PHONE);
+    const id = new mongoose.Types.ObjectId().toString();
+    await request(app).put(`/api/public/updates/drafts/${id}`).set('Authorization', `Bearer ${token}`).send({ kind: 'video', caption: 'clip', items: [{ ext: 'mp4', contentType: 'video/mp4' }] }).expect(200);
+    await request(app).post(`/api/public/updates/drafts/${id}/heartbeat`).expect(401);
+    await Buyer.create({ phone: '+26876000001', password: 'secret1', avatarUrl: 'https://cdn.carrottickets.com/test/avatar.jpg' });
+    await request(app).post(`/api/public/updates/drafts/${id}/heartbeat`).set('Authorization', `Bearer ${await signBuyerSessionToken('+26876000001')}`).expect(409);
+    await request(app).post(`/api/public/updates/drafts/${id}/heartbeat`).set('Authorization', `Bearer ${token}`).expect(200);
+    await Update.collection.updateOne({ _id: new mongoose.Types.ObjectId(id) }, { $set: { 'media.0.uploadLeaseUntil': new Date(Date.now() - 1000) } });
+    await request(app).post(`/api/public/updates/drafts/${id}/heartbeat`).set('Authorization', `Bearer ${token}`).expect(409);
+  });
+
   it('creates a processing video update and returns a presigned upload url', async () => {
     await Buyer.create({ phone: PHONE, password: 'secret1', avatarUrl: 'https://cdn.carrottickets.com/test/avatar.jpg', name: 'Poster' });
     const res = await request(app)

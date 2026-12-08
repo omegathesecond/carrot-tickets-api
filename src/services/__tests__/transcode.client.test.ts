@@ -21,6 +21,28 @@ describe('reconcileStuckUpdates', () => {
     expect((await Update.findById(u.id))!.media[0]!.status).toBe('failed');
   });
 
+  it('preserves a slow active upload beyond 30 minutes and expires it after renewal stops', async () => {
+    const u = await Update.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', caption: '', media: [{ rawKey: 'k', status: 'processing', uploadLeaseUntil: new Date(Date.now() + 60000) }] });
+    await Update.collection.updateOne({ _id: u._id }, { $set: { createdAt: new Date(Date.now() - 31 * 60000) } });
+    await reconcileStuckUpdates();
+    expect((await Update.findById(u.id))!.media[0]!.status).toBe('processing');
+    await Update.collection.updateOne({ _id: u._id }, { $set: { 'media.0.uploadLeaseUntil': new Date(Date.now() - 1000) } });
+    await reconcileStuckUpdates();
+    expect((await Update.findById(u.id))!.media[0]!.status).toBe('failed');
+  });
+
+  it('does not expire an upload renewed after the sweep reads it', async () => {
+    const u = await Update.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', caption: '', media: [{ rawKey: 'k', status: 'processing', uploadLeaseUntil: new Date(Date.now() - 1000) }] });
+    await Update.collection.updateOne({ _id: u._id }, { $set: { createdAt: new Date(Date.now() - 31 * 60000) } });
+    const original = Update.updateOne.bind(Update);
+    const write = jest.spyOn(Update, 'updateOne').mockImplementationOnce((async (...args: any[]) => {
+      await Update.collection.updateOne({ _id: u._id }, { $set: { 'media.0.uploadLeaseUntil': new Date(Date.now() + 60000) } });
+      return original(...args as Parameters<typeof Update.updateOne>);
+    }) as any);
+    try { await reconcileStuckUpdates(); expect((await Update.findById(u.id))!.media[0]!.status).toBe('processing'); }
+    finally { write.mockRestore(); }
+  });
+
   it('marks an abandoned upload as failed without dispatching it', async () => {
     const u = await Update.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', caption: '', media: [{ rawKey: 'k', status: 'processing' }] });
     await Update.collection.updateOne({ _id: u._id }, { $set: { createdAt: new Date(Date.now() - 31 * 60000) } });

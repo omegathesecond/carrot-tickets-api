@@ -62,6 +62,24 @@ export class UpdateController {
     } catch (err: any) { return ApiResponseUtil.error(res, err?.message || 'Failed to create draft', 500); }
   }
 
+  static async renewUpload(req: Request, res: Response): Promise<any> {
+    const id = String(req.params['id']);
+    if (!HEX24.test(id)) return ApiResponseUtil.validationError(res, 'Invalid draft ID');
+    const actor = await resolveActorFromRequest(req);
+    if (!actor) return ApiResponseUtil.unauthorized(res, 'Please sign in first');
+    try {
+      const renewed = await Update.findOneAndUpdate(
+        { _id: id, authorType: actor.type, authorId: actor.id, kind: 'video', status: 'active', 'media.0.status': 'processing', 'media.0.processingStartedAt': { $exists: false }, 'media.0.uploadLeaseUntil': { $gt: new Date() } },
+        { $set: { 'media.0.uploadLeaseUntil': new Date(Date.now() + 30 * 60000) } },
+      );
+      if (!renewed) {
+        await Update.updateOne({ _id: id, authorType: actor.type, authorId: actor.id, kind: 'video', status: 'active', 'media.0.status': 'processing', 'media.0.processingStartedAt': { $exists: false }, 'media.0.uploadLeaseUntil': { $lte: new Date() } }, { $set: { 'media.0.status': 'failed', 'media.0.error': 'upload timed out' } });
+        return ApiResponseUtil.error(res, 'Upload session expired. Please retry.', 409);
+      }
+      return ApiResponseUtil.success(res, { renewed: true });
+    } catch (error) { return ApiResponseUtil.error(res, 'Could not renew upload session', 500); }
+  }
+
   static async create(req: Request, res: Response): Promise<any> {
     const buyer = await resolveBuyerFromRequest(req);
     if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in first');

@@ -46,7 +46,7 @@ export async function createUpdate(input: CreateInput): Promise<{ update: IUpdat
     location: input.location || null,
     hashtags: extractHashtags(input.caption),
     eventId: input.eventId,
-    media: prepared.map((p) => ({ rawKey: p.rawKey, status: 'processing' })),
+    media: prepared.map((p) => ({ rawKey: p.rawKey, status: 'processing', ...(input.draftId && input.kind === 'video' ? { uploadLeaseUntil: new Date(Date.now() + 30 * 60000) } : {}) })),
     feature: input.feature ?? null,
     hotCategory: input.hotCategory ?? null,
     venue: input.venue ?? null,
