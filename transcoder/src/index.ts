@@ -1,3 +1,4 @@
+import { progressDeadline } from './progressDeadline';
 import express from 'express';
 import { makeDownloadCopy } from './downloadCopy';
 import { promises as fs } from 'fs';
@@ -11,7 +12,7 @@ import { applyResult } from './writeResult';
 import { claimMediaAttempt } from './storyClaim';
 import { randomUUID } from 'crypto';
 
-const app = express();
+export const app = express();
 app.use(express.json({ limit: '7mb' }));
 app.get('/health', (_req, res) => res.status(200).json({ ok: true }));
 
@@ -69,6 +70,7 @@ async function transcode(updateId: string, rawKey: string, collection: MediaColl
   const Model = collection === 'stories' ? StoryTarget : collection === 'eventPlanMessages' ? EventPlanMessageTarget : Update;
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tc-'));
   const controller = new AbortController();
+  const deadline = attempt ? progressDeadline(controller) : undefined;
   const mediaPrefix = collection === 'stories' ? 'media' : 'media.0';
   let heartbeatPending = false;
   const heartbeat = attempt ? setInterval(() => {
@@ -84,7 +86,11 @@ async function transcode(updateId: string, rawKey: string, collection: MediaColl
   heartbeat?.unref();
   const input = path.join(dir, 'in');
   const progress = async (step: number) => {
-    if (attempt) await applyResult(Model, updateId, collection, { [`${mediaPrefix}.processingStep`]: step, [`${mediaPrefix}.transcodeHeartbeatAt`]: new Date(), [`${mediaPrefix}.transcodeProgressAt`]: new Date(), [`${mediaPrefix}.status`]: 'processing' }, attempt, owner);
+    controller.signal.throwIfAborted();
+    if (attempt) {
+      await applyResult(Model, updateId, collection, { [`${mediaPrefix}.processingStep`]: step, [`${mediaPrefix}.transcodeHeartbeatAt`]: new Date(), [`${mediaPrefix}.transcodeProgressAt`]: new Date(), [`${mediaPrefix}.status`]: 'processing' }, attempt, owner);
+      deadline?.reset();
+    }
   };
   try {
     await fs.writeFile(input, await getObject(rawKey, Infinity, attempt ? controller.signal : undefined));
@@ -105,6 +111,7 @@ async function transcode(updateId: string, rawKey: string, collection: MediaColl
     await progress(6);
     await putObject(kp, await fs.readFile(pj), 'image/jpeg', attempt ? controller.signal : undefined);
     await progress(7);
+    controller.signal.throwIfAborted();
     await applyResult(Model, updateId, collection, readyUpdateOps(collection, { url: publicUrl(k720), url480: publicUrl(k480), poster: publicUrl(kp), width, height, durationSec }), attempt, owner);
   } catch (err: any) {
     // The failure write gets the same zero-match guard, but its own throw is
@@ -118,9 +125,10 @@ async function transcode(updateId: string, rawKey: string, collection: MediaColl
     throw err;
   } finally {
     if (heartbeat) clearInterval(heartbeat);
+    deadline?.clear();
     await fs.rm(dir, { recursive: true, force: true });
   }
 }
 
 const port = process.env.PORT || 8080;
-app.listen(port, () => console.log(`transcoder on :${port}`));
+if (require.main === module) app.listen(port, () => console.log(`transcoder on :${port}`));
