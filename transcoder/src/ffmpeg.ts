@@ -74,3 +74,10 @@ export function parseProbe(json: string): { width: number; height: number; durat
     durationSec: Math.round(duration || 0),
   };
 }
+
+/** Validate the actual uploaded file before spending resources on renditions. */
+export function validateVideoDuration(json: string): void {
+  const duration = Number(JSON.parse(json).format?.duration);
+  if (!Number.isFinite(duration) || duration <= 0) throw new Error('Could not read this video. Please choose another file.');
+  if (duration > 60) throw new Error('Video must be 1 minute or shorter.');
+}

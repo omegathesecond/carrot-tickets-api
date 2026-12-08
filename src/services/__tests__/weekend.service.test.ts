@@ -8,6 +8,7 @@ import { WeekendRequest } from '@models/weekendRequest.model';
 import { FollowService } from '@services/follow.service';
 import { BlockService } from '@services/block.service';
 import { WeekendService } from '@services/weekend.service';
+import * as transcode from '@services/transcode.client';
 
 const PLAN_MEDIA = [{ url: 'https://cdn.carrottickets.com/plan.jpg', type: 'image' as const }];
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -40,7 +41,8 @@ describe('WeekendService', () => {
     await WeekendStatus.init();
     await WeekendRequest.init();
   });
-  afterEach(clearTestDb);
+  beforeEach(() => { jest.spyOn(transcode, 'validateUploadedVideo').mockResolvedValue(); });
+  afterEach(async () => { jest.restoreAllMocks(); await clearTestDb(); });
   afterAll(disconnectTestDb);
 
   describe('upsertStatus', () => {
@@ -661,6 +663,13 @@ describe('WeekendService', () => {
     const OLD_ENV = process.env;
     beforeEach(() => { process.env = { ...OLD_ENV, UPDATES_R2_PUBLIC_URL: 'https://cdn.carrottickets.com' }; });
     afterEach(() => { process.env = OLD_ENV; });
+
+    it('does not save a plan when video validation fails', async () => {
+      const buyer = await seedBuyer('invalid_video');
+      jest.mocked(transcode.validateUploadedVideo).mockRejectedValueOnce(new Error('Video must be 1 minute or shorter.'));
+      await expect(WeekendService.createPlan(buyer, { statusType: 'have_plans', media: [{ url: 'https://cdn.carrottickets.com/updates/raw/clip.mp4', type: 'video' }] })).rejects.toThrow('Video must be 1 minute or shorter.');
+      expect(await WeekendStatus.countDocuments({ buyerId: buyer._id })).toBe(0);
+    });
 
     it('requires media on create and update, preserving the saved plan on failure', async () => {
       const buyer = await seedBuyer('media_required');

@@ -222,7 +222,7 @@ describe('Stories API', () => {
       expect(res.body.data.stories[0].items[0].durationSec).toBe(5);
     });
 
-    it('clamps a long video story to 30s', async () => {
+    it('clamps a long video story to 60s', async () => {
       const viewer = await Buyer.create({ phone: PHONE, password: 'secret1', avatarUrl: 'https://cdn.carrottickets.com/test/avatar.jpg', name: 'Viewer' });
       const author = await Buyer.create({ phone: AUTHOR_PHONE, password: 'secret1', avatarUrl: 'https://cdn.carrottickets.com/test/avatar.jpg', name: 'Author' });
       await FollowService.follow(viewer, 'buyer', String(author._id));
@@ -239,7 +239,7 @@ describe('Stories API', () => {
         .get('/api/social/stories')
         .set('Authorization', `Bearer ${await signBrowsingSessionToken(PHONE)}`)
         .expect(200);
-      expect(res.body.data.stories[0].items[0].durationSec).toBe(30);
+      expect(res.body.data.stories[0].items[0].durationSec).toBe(60);
     });
 
     it('reports viewerCount on your OWN items but never on other authors\' items', async () => {
