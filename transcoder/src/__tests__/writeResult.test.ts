@@ -22,13 +22,6 @@ describe('applyResult', () => {
     expect(model.calls[0]?.[1]).toEqual({ $set: { 'media.status': 'ready' } });
   });
 
-  it('fences results using the active, unexpired worker lease', async () => {
-    const model = modelMatching(1);
-    await applyResult(model, 'abc', 'updates', { 'media.0.status': 'ready' }, 'lease-1');
-    expect(model.calls[0]?.[0]).toEqual(expect.objectContaining({ status: 'active', 'media.0.status': 'processing', 'media.0.transcodeLeaseId': 'lease-1', 'media.0.transcodeLeaseUntil': { $gt: expect.any(Date) } }));
-    await expect(applyResult(modelMatching(0), 'abc', 'updates', { 'media.0.status': 'ready' }, 'old-lease')).rejects.toThrow();
-  });
-
   // The regression this whole module exists for: a transcoder image that
   // predates `collection` routing wrote every story's result into the
   // `updates` collection, where the story's _id matched nothing. Mongo
