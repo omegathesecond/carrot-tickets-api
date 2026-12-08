@@ -12,7 +12,7 @@ import { applyResult } from './writeResult';
 import { claimMediaAttempt } from './storyClaim';
 import { randomUUID } from 'crypto';
 
-const app = express();
+export const app = express();
 app.use(express.json({ limit: '7mb' }));
 app.get('/health', (_req, res) => res.status(200).json({ ok: true }));
 
@@ -131,4 +131,4 @@ async function transcode(updateId: string, rawKey: string, collection: MediaColl
 }
 
 const port = process.env.PORT || 8080;
-app.listen(port, () => console.log(`transcoder on :${port}`));
+if (require.main === module) app.listen(port, () => console.log(`transcoder on :${port}`));
