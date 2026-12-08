@@ -25,6 +25,7 @@ interface CreateInput {
   hotCategory?: WhatsHotCategory;
   venue?: string;
   activityDate?: Date;
+  draftId?: string;
 }
 
 export async function createUpdate(input: CreateInput): Promise<{ update: IUpdate; uploads: { index: number; uploadUrl: string }[] }> {
@@ -33,7 +34,10 @@ export async function createUpdate(input: CreateInput): Promise<{ update: IUpdat
     const uploadUrl = await updatesR2.presignPut(rawKey, it.contentType);
     return { index, rawKey, uploadUrl };
   }));
-  const update = await Update.create({
+  let update: IUpdate;
+  try {
+  update = await Update.create({
+    ...(input.draftId ? { _id: input.draftId } : {}),
     authorType: input.authorType,
     authorId: input.authorId,
     kind: input.kind,
@@ -48,6 +52,15 @@ export async function createUpdate(input: CreateInput): Promise<{ update: IUpdat
     venue: input.venue ?? null,
     activityDate: input.activityDate ?? null,
   });
+  } catch (error: any) {
+    if (!input.draftId || error?.code !== 11000) throw error;
+    const existing = await Update.findById(input.draftId);
+    if (!existing || existing.status !== 'active' || existing.authorType !== input.authorType || String(existing.authorId) !== input.authorId || existing.kind !== input.kind || existing.caption !== input.caption || existing.media.length !== input.items.length || existing.media.some((m) => m.status !== 'processing' || m.processingStartedAt)) {
+      throw new Error('Draft cannot be reused');
+    }
+    update = existing;
+    return { update, uploads: await Promise.all(existing.media.map(async (m, index) => ({ index, uploadUrl: await updatesR2.presignPut(m.rawKey, input.items[index]!.contentType) }))) };
+  }
   return { update, uploads: prepared.map((p) => ({ index: p.index, uploadUrl: p.uploadUrl })) };
 }
 
@@ -96,14 +109,23 @@ export async function finalizeUpdate(id: string): Promise<IUpdate> {
     await update.save();
     return update;
   }
-  const video = update.media[0]; // videos are always a single item
-  if (!video) throw new Error('Update has no media');
-  video.processingStartedAt = new Date();
-  video.status = 'processing';
-  await update.save();
-  // fire-and-forget; durability comes from reconcileStuckUpdates (Task 8)
-  triggerTranscode({ id: update.id, media: update.media, collection: 'updates' }).catch((err) => console.error('triggerTranscode failed:', err?.message));
-  return update;
+  // Claim the initial dispatch atomically. An uncertain HTTP response can be
+  // retried without dispatching the same post twice.
+  const claimed = await Update.findOneAndUpdate(
+    { _id: id, status: 'active', 'media.0.processingStartedAt': { $exists: false }, 'media.0.status': 'processing' },
+    { $set: { 'media.0.processingStartedAt': new Date() } },
+    { new: true },
+  );
+  if (!claimed) return (await Update.findById(id))!;
+  triggerTranscode({ id: claimed.id, media: claimed.media, collection: 'updates' }).catch(async (err) => {
+    console.error('triggerTranscode failed:', err?.message);
+    // The transport can fail after acceptance. Never dispatch again here: a
+    // retry creates a new draft only after the failed one is removed.
+    try {
+      await Update.updateOne({ _id: id, status: 'active', 'media.0.status': 'processing', 'media.0.processingStartedAt': claimed.media[0]?.processingStartedAt }, { $set: { 'media.0.status': 'failed', 'media.0.error': 'Video processing could not be started. Please retry.' } });
+    } catch (writeError) { console.error('Could not record transcode dispatch failure:', writeError); }
+  });
+  return claimed;
 }
 
 export async function getUpdate(id: string): Promise<IUpdate | null> {
