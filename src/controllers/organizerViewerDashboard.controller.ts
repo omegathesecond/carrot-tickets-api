@@ -8,7 +8,7 @@ import { OrganizerViewerGrant } from '@models/organizerViewerGrant.model';
 import { OrganizerViewerGrantAudit } from '@models/organizerViewerGrantAudit.model';
 import { VIEWER_SECTIONS } from '@services/organizerViewerScope';
 import { liveViewerGrant, viewerCanRead } from '@services/organizerViewerPolicy';
-import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
+import { resolvePlanParticipant } from '@utils/planParticipant.util';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
 
 /** Buyer credentials are never converted to vendor/staff credentials. Every
@@ -22,15 +22,16 @@ export class OrganizerViewerDashboardController {
 
   static async section(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const buyer = await resolveBuyerFromRequest(req);
-      if (!buyer) { ApiResponseUtil.unauthorized(res, 'Buyer account not found'); return; }
+      const buyer = await resolvePlanParticipant(req);
+      if (!buyer) { ApiResponseUtil.unauthorized(res, 'Account not found'); return; }
       const section = req.params.section;
-      if (typeof req.params.grantId !== 'string' || !mongoose.isValidObjectId(req.params.grantId) || typeof section !== 'string' || !VIEWER_SECTIONS.includes(section as typeof VIEWER_SECTIONS[number])) {
+      const grantId = (req as any).viewerGrantId || req.params.grantId;
+      if (typeof grantId !== 'string' || !mongoose.isValidObjectId(grantId) || typeof section !== 'string' || !VIEWER_SECTIONS.includes(section as typeof VIEWER_SECTIONS[number])) {
         ApiResponseUtil.badRequest(res, 'Invalid shared dashboard section'); return;
       }
       const page = req.query.page === undefined ? 1 : Number(req.query.page);
       if (!Number.isSafeInteger(page) || page < 1 || page > 100000) { ApiResponseUtil.badRequest(res, 'Invalid page'); return; }
-      const grant = await OrganizerViewerGrant.findOne({ _id: req.params.grantId, buyerId: buyer._id, status: 'accepted', ...liveViewerGrant() });
+      const grant = await OrganizerViewerGrant.findOne({ _id: grantId, buyerId: buyer._id, status: 'accepted', ...liveViewerGrant() });
       if (!grant) { ApiResponseUtil.notFound(res, 'Shared dashboard not found or access revoked'); return; }
       if (!grant.sections.includes(section)) { ApiResponseUtil.forbidden(res, 'Section access denied'); return; }
       const filter: Record<string, unknown> = { vendorId: grant.ownerId };
@@ -39,18 +40,21 @@ export class OrganizerViewerDashboardController {
       const events = await Event.find(filter).select('_id name venue eventDate status currency capacity totalTicketsSold').lean();
       const scope = { status: grant.status, allEvents: grant.allEvents, eventIds: grant.eventIds.map(String), sections: grant.sections, expiresAt: grant.expiresAt };
       const visible = events.filter(event => viewerCanRead(scope, req.method, section, String(event._id)));
-      const eventIds = visible.map(event => event._id);
+      const eventId = req.query.eventId;
+      if (eventId !== undefined && (typeof eventId !== 'string' || !visible.some(event => String(event._id) === eventId))) { ApiResponseUtil.forbidden(res, 'Event access denied'); return; }
+      const selected = eventId ? visible.filter(event => String(event._id) === eventId) : visible;
+      const eventIds = selected.map(event => event._id);
       const dataFilter = { vendorId: grant.ownerId, eventId: { $in: eventIds } };
       const limit = 50;
       const skip = (page - 1) * limit;
       let rows: unknown[];
       let total: number;
       if (section === 'events' || section === 'dashboard') {
-        rows = visible.slice(skip, skip + limit);
-        total = visible.length;
+        rows = selected.slice(skip, skip + limit);
+        total = selected.length;
       } else if (section === 'applications') {
         const opportunityFilter: Record<string, unknown> = { organiserId: grant.ownerId };
-        opportunityFilter.eventId = { $in: grant.allEvents ? [...eventIds, null] : eventIds };
+        opportunityFilter.eventId = { $in: grant.allEvents && !eventId ? [...eventIds, null] : eventIds };
         const opportunities = await MarketOpportunity.find(opportunityFilter).select('_id').lean();
         const applicationFilter = { organiserId: grant.ownerId, opportunityId: { $in: opportunities.map(item => item._id) } };
         rows = await MarketApplication.find(applicationFilter)
@@ -79,7 +83,7 @@ export class OrganizerViewerDashboardController {
         rows = await TicketSale.find(dataFilter).select(projection).sort({ soldAt: -1, _id: -1 }).skip(skip).limit(limit).lean();
         total = await TicketSale.countDocuments(dataFilter);
       }
-      await OrganizerViewerGrantAudit.create({ grantId: grant._id, ownerId: grant.ownerId, actorId: String(buyer._id), actorType: 'buyer', action: 'view', section, occurredAt: new Date() });
+      await OrganizerViewerGrantAudit.create({ grantId: grant._id, ownerId: grant.ownerId, actorId: String(buyer.sourceVendorId || buyer._id), actorType: (req as any).ticketsUser?.userType, action: 'view', section, occurredAt: new Date() });
       ApiResponseUtil.success(res, { section, rows, total, page, limit, events: visible.map(event => ({ _id: event._id, name: event.name })) });
     } catch (error) { next(error); }
   }

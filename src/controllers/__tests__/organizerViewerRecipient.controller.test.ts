@@ -2,19 +2,20 @@ import mongoose from 'mongoose';
 import { OrganizerViewerRecipientController as Controller } from '../organizerViewerRecipient.controller';
 import { OrganizerViewerGrant } from '@models/organizerViewerGrant.model';
 import { OrganizerViewerGrantAudit } from '@models/organizerViewerGrantAudit.model';
-import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
+import { resolvePlanParticipant } from '@utils/planParticipant.util';
 import { NotificationService } from '@services/notification.service';
 import { Event } from '@models/event.model';
+import { Vendor } from '@models/vendor.model';
 
-jest.mock('@utils/buyerRequest.util', () => ({ resolveBuyerFromRequest: jest.fn() }));
+jest.mock('@utils/planParticipant.util', () => ({ resolvePlanParticipant: jest.fn() }));
 const buyerId = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const grantId = 'bbbbbbbbbbbbbbbbbbbbbbbb';
 const ownerId = 'cccccccccccccccccccccccc';
-const req = () => ({ params: { grantId }, ticketsUser: { buyerId } } as any);
+const req = () => ({ params: { grantId }, ticketsUser: { buyerId, userType: 'buyer' } } as any);
 const res = () => ({ req: { originalUrl: '/' }, status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis() } as any);
 
 describe('viewer invitation recipient', () => {
-  beforeEach(() => { jest.restoreAllMocks(); (resolveBuyerFromRequest as jest.Mock).mockResolvedValue({ _id: buyerId }); });
+  beforeEach(() => { jest.restoreAllMocks(); jest.spyOn(Vendor, 'findById').mockReturnValue({ select: () => ({ lean: async () => ({ businessName: 'Example organizer' }) }) } as any); (resolvePlanParticipant as jest.Mock).mockResolvedValue({ _id: buyerId }); });
   it('lists only invitations for the authenticated buyer', async () => {
     const find = jest.spyOn(OrganizerViewerGrant, 'find').mockReturnValue({ sort: jest.fn().mockResolvedValue([]) } as any);
     await Controller.invitations(req(), res(), jest.fn());

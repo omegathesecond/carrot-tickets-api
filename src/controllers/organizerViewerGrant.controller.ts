@@ -1,6 +1,9 @@
 import { NextFunction, Request, Response } from 'express';
 import mongoose from 'mongoose';
 import { Buyer } from '@models/buyer.model';
+import { Vendor } from '@models/vendor.model';
+import { OperatorType } from '@interfaces/vendor.interface';
+import { resolveVendorParticipant } from '@utils/planParticipant.util';
 import { Event } from '@models/event.model';
 import { OrganizerViewerGrant } from '@models/organizerViewerGrant.model';
 import { OrganizerViewerGrantAudit } from '@models/organizerViewerGrantAudit.model';
@@ -23,6 +26,23 @@ function scopedFilter(allowed: string[] | null): Record<string, unknown> {
   return allowed === null ? {} : { allEvents: false, eventIds: { $not: { $elemMatch: { $nin: allowed.map(id => new mongoose.Types.ObjectId(id)) } } } };
 }
 export class OrganizerViewerGrantController {
+  static async search(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const ctx = await context(req, res); if (!ctx) return;
+      const q = String(req.query.q || '').trim().replace(/^@/, '');
+      if (q.length < 2 || q.length > 80) { ApiResponseUtil.badRequest(res, 'Search must be 2–80 characters'); return; }
+      const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const [buyers, organizers] = await Promise.all([
+        Buyer.find({ sourceVendorId: null, $or: [{ name: { $regex: escaped, $options: 'i' } }, { username: { $regex: `^${escaped}`, $options: 'i' } }] }).select('_id name username avatarUrl').limit(20).lean(),
+        Vendor.find({ _id: { $ne: ctx.ownerId }, isActive: true, 'apps.tickets.enabled': true, operatorType: { $in: [OperatorType.EVENTS, OperatorType.BOTH, OperatorType.SERVICES] }, $or: [{ businessName: { $regex: escaped, $options: 'i' } }, { slug: { $regex: `^${escaped}`, $options: 'i' } }] }).select('_id businessName slug logoUrl').limit(20).lean(),
+      ]);
+      ApiResponseUtil.success(res, { people: [
+        ...buyers.map(buyer => ({ id: String(buyer._id), type: 'buyer', name: buyer.name, username: buyer.username, avatarUrl: buyer.avatarUrl })),
+        ...organizers.map(vendor => ({ id: String(vendor._id), type: 'vendor', name: vendor.businessName, username: vendor.slug, avatarUrl: vendor.logoUrl })),
+      ] });
+    } catch (error) { next(error); }
+  }
+
   static async events(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const ctx = await context(req, res); if (!ctx) return;
@@ -36,20 +56,30 @@ export class OrganizerViewerGrantController {
     try {
       const ctx = await context(req, res); if (!ctx) return;
       const grants = await OrganizerViewerGrant.find({ ownerId: ctx.ownerId, ...scopedFilter(ctx.allowed) }).sort({ createdAt: -1 });
-      const buyers = await Buyer.find({ _id: { $in: grants.map(grant => grant.buyerId) } }).select('_id name username').lean();
-      const names = new Map(buyers.map(buyer => [String(buyer._id), { name: buyer.name, username: buyer.username }]));
+      const buyers = await Buyer.find({ _id: { $in: grants.map(grant => grant.buyerId) } }).select('_id name username avatarUrl sourceVendorId').lean();
+      const names = new Map(buyers.map(buyer => [String(buyer._id), { name: buyer.name, username: buyer.username, avatarUrl: buyer.avatarUrl, type: buyer.sourceVendorId ? 'vendor' : 'buyer' }]));
       ApiResponseUtil.success(res, grants.map(grant => ({ ...grant.toObject(), buyer: names.get(String(grant.buyerId)) ?? null })));
     } catch (error) { next(error); }
   }
   static async invite(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const ctx = await context(req, res); if (!ctx) return;
-      const { buyerId, allEvents, eventIds, sections, expiresAt } = req.body;
+      const { buyerId: requestedBuyerId, recipientVendorId, allEvents, eventIds, sections, expiresAt } = req.body;
+      if (expiresAt !== undefined && typeof expiresAt !== 'string') { ApiResponseUtil.badRequest(res, 'Expiry must be a future date'); return; }
+      if ((requestedBuyerId !== undefined) === (recipientVendorId !== undefined)) { ApiResponseUtil.badRequest(res, 'Select one recipient'); return; }
+      const recipientId = recipientVendorId ?? requestedBuyerId;
+      if (typeof recipientId !== 'string' || !mongoose.isValidObjectId(recipientId)) { ApiResponseUtil.badRequest(res, 'Invalid recipient'); return; }
       const expiry = expiresAt === undefined ? undefined : new Date(expiresAt);
       if (expiry && (!Number.isFinite(expiry.getTime()) || expiry.getTime() <= Date.now())) { ApiResponseUtil.badRequest(res, 'Expiry must be a future date'); return; }
-      if (typeof buyerId !== 'string' || !mongoose.isValidObjectId(buyerId)) { ApiResponseUtil.badRequest(res, 'Invalid buyer'); return; }
       try { validateViewerScope({ allEvents, eventIds, sections }); } catch (error) { ApiResponseUtil.badRequest(res, (error as Error).message); return; }
       if (ctx.allowed !== null && (allEvents || !eventIds.every((id: string) => ctx.allowed!.includes(id)))) { ApiResponseUtil.forbidden(res, 'Event access denied'); return; }
+      const recipient = recipientVendorId
+        ? await resolveVendorParticipant(recipientVendorId)
+        : await Buyer.findOne({ _id: requestedBuyerId, sourceVendorId: null });
+      if (!recipient || String(recipient.sourceVendorId) === ctx.ownerId) { ApiResponseUtil.badRequest(res, 'Recipient account is not eligible'); return; }
+      const buyerId = String(recipient._id);
+      const owner = await Vendor.findById(ctx.ownerId).select('businessName').lean();
+      if (!owner) { ApiResponseUtil.notFound(res, 'Organizer not found'); return; }
       const session = await mongoose.startSession();
       try {
         let grant: any;
@@ -57,9 +87,10 @@ export class OrganizerViewerGrantController {
           if (!await Buyer.exists({ _id: buyerId }).session(session)) throw Object.assign(new Error('Buyer not found'), { statusCode: 404 });
           if (!allEvents && await Event.countDocuments({ _id: { $in: eventIds }, vendorId: ctx.ownerId }).session(session) !== eventIds.length) throw Object.assign(new Error('Events must belong to organizer'), { statusCode: 400 });
           const now = new Date();
+          const firstEvent = await Event.findOne({ vendorId: ctx.ownerId, ...(allEvents ? {} : { _id: { $in: eventIds } }) }).select('_id name posterUrl').session(session).lean();
           [grant] = await OrganizerViewerGrant.create([{ ownerId: ctx.ownerId, buyerId, allEvents, eventIds, sections, expiresAt: expiry, status: 'invited', invitedAt: now }], { session });
           await OrganizerViewerGrantAudit.create([{ grantId: grant._id, ownerId: ctx.ownerId, actorId: ctx.actorId, actorType: ctx.actorType, action: 'invite', occurredAt: now }], { session });
-          await NotificationService.create('buyer', buyerId, 'dashboard_viewer_invite', 'Dashboard access invitation', 'You have been invited to view an organizer dashboard.', { grantId: String(grant._id), ownerId: ctx.ownerId }, session);
+          await NotificationService.create(recipient.sourceVendorId ? 'vendor' : 'buyer', String(recipient.sourceVendorId || recipient._id), 'dashboard_viewer_invite', `${owner.businessName} invited you as a Viewer`, `${firstEvent?.name || 'Event dashboard'} · Viewer invitation. Accept or reject it in Carrot.`, { grantId: String(grant._id), ownerId: ctx.ownerId, ownerName: owner.businessName, actorId: ctx.ownerId, actorType: 'vendor', eventName: firstEvent?.name, posterUrl: firstEvent?.posterUrl }, session);
         });
         ApiResponseUtil.created(res, grant);
       } catch (error: any) {

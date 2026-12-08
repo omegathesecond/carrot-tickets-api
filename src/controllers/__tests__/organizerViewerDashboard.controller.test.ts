@@ -5,20 +5,20 @@ import { Event } from '@models/event.model';
 import { TicketSale } from '@models/ticketSale.model';
 import { Ticket } from '@models/ticket.model';
 import { MarketApplication, MarketOpportunity } from '@/marketplace/models';
-import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
-jest.mock('@utils/buyerRequest.util', () => ({ resolveBuyerFromRequest: jest.fn() }));
+import { resolvePlanParticipant } from '@utils/planParticipant.util';
+jest.mock('@utils/planParticipant.util', () => ({ resolvePlanParticipant: jest.fn() }));
 const buyerId = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const grantId = 'bbbbbbbbbbbbbbbbbbbbbbbb';
 const ownerId = 'cccccccccccccccccccccccc';
 const eventId = 'dddddddddddddddddddddddd';
-const request = (section = 'events') => ({ method: 'GET', query: {}, params: { grantId, section } } as any);
+const request = (section = 'events') => ({ method: 'GET', ticketsUser: { userType: 'buyer' }, query: {}, params: { grantId, section } } as any);
 const response = () => ({ req: { originalUrl: '/' }, setHeader: jest.fn(), status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis() } as any);
 const chain = (rows: unknown[]) => { const q: any = {}; for (const key of ['select', 'sort', 'skip', 'limit']) q[key] = jest.fn(() => q); q.lean = jest.fn(async () => rows); return q; };
 const grant = () => ({ _id: grantId, ownerId, status: 'accepted', allEvents: false, eventIds: [eventId], sections: ['events', 'dashboard', 'applications', 'attendance', 'reports', 'ticket_sales', 'financial'] });
 
 describe('shared dashboard live grant and data scope', () => {
   beforeEach(() => {
-    jest.restoreAllMocks(); (resolveBuyerFromRequest as jest.Mock).mockResolvedValue({ _id: buyerId });
+    jest.restoreAllMocks(); (resolvePlanParticipant as jest.Mock).mockResolvedValue({ _id: buyerId });
     jest.spyOn(OrganizerViewerGrant, 'findOne').mockResolvedValue(grant() as any);
     jest.spyOn(Event, 'find').mockReturnValue(chain([{ _id: eventId, name: 'Granted event' }]));
     jest.spyOn(OrganizerViewerGrantAudit, 'create').mockResolvedValue({} as any);

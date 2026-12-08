@@ -4,13 +4,13 @@ import publicRoutes from '@routes/public.route';
 import { OrganizerViewerGrant } from '@models/organizerViewerGrant.model';
 import { OrganizerViewerGrantAudit } from '@models/organizerViewerGrantAudit.model';
 import { Event } from '@models/event.model';
-import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
+import { resolvePlanParticipant } from '@utils/planParticipant.util';
 
 jest.mock('@middleware/ticketsAuth.middleware', () => {
   const actual = jest.requireActual('@middleware/ticketsAuth.middleware');
-  return { ...actual, authenticateBuyer: (req: any, res: any, next: any) => req.headers.authorization === 'Bearer buyer' ? next() : res.status(401).json({ message: 'Unauthorized' }) };
+  return { ...actual, authenticatePlanParticipant: (req: any, res: any, next: any) => { req.ticketsUser = { userType: 'buyer', buyerId: 'aaaaaaaaaaaaaaaaaaaaaaaa' }; return req.headers.authorization === 'Bearer buyer' ? next() : res.status(401).json({ message: 'Unauthorized' }); } };
 });
-jest.mock('@utils/buyerRequest.util', () => ({ resolveBuyerFromRequest: jest.fn() }));
+jest.mock('@utils/planParticipant.util', () => ({ resolvePlanParticipant: jest.fn() }));
 const app = express(); app.use(express.json()); app.use('/api/public', publicRoutes);
 const buyer = 'aaaaaaaaaaaaaaaaaaaaaaaa'; const grantId = 'bbbbbbbbbbbbbbbbbbbbbbbb'; const owner = 'cccccccccccccccccccccccc'; const event = 'dddddddddddddddddddddddd';
 const base = `/api/public/shared-dashboards/${grantId}`;
@@ -18,7 +18,7 @@ const token = { Authorization: 'Bearer buyer' };
 const chain = (rows: unknown[]) => ({ select: () => ({ lean: async () => rows }) });
 beforeEach(() => {
   jest.restoreAllMocks();
-  (resolveBuyerFromRequest as jest.Mock).mockResolvedValue({ _id: buyer });
+  (resolvePlanParticipant as jest.Mock).mockResolvedValue({ _id: buyer });
   jest.spyOn(OrganizerViewerGrantAudit, 'create').mockResolvedValue({} as any);
 });
 it('requires a buyer session and blocks all mutations and document paths', async () => {
