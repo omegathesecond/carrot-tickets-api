@@ -33,16 +33,16 @@ export const STORY_TTL_MS = 48 * 60 * 60 * 1000;
  */
 const IMAGE_DURATION_SEC = 5;
 /** Ceiling on a video's own duration, so one long upload can't wedge the rail. */
-const MAX_DURATION_SEC = 30;
+const MAX_DURATION_SEC = 60;
 /** An 'if_i_go' card stays up longer than a plain image — there's a question
  *  and several response buttons to read, not just a photo to glance at. The
  *  client also pauses autoplay while the viewer is actively interacting with
  *  it (same affordance as a long-press pause), so this is only the default. */
 const IF_I_GO_DURATION_SEC = 20;
 
-/** Playback seconds for one story item — never null, always within [1, 30]. */
+/** Playback seconds for one story item — never null, always within [1, 60]. */
 function playbackDurationSec(story: Pick<IStory, 'kind' | 'media'>): number {
-  if (story.kind === 'if_i_go') return IF_I_GO_DURATION_SEC;
+  if (story.kind === 'if_i_go' && !story.media?.video) return IF_I_GO_DURATION_SEC;
   if (story.kind === 'image') return IMAGE_DURATION_SEC;
   const raw = story.media?.video?.durationSec ?? IMAGE_DURATION_SEC;
   return Math.min(MAX_DURATION_SEC, Math.max(1, Math.round(raw)));

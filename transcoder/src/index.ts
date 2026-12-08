@@ -5,7 +5,7 @@ import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
 import { getObject, putObject, publicUrl } from './r2';
-import { buildRenditionArgs, buildPosterArgs, runFfmpeg, buildProbeArgs, runProbe, parseProbe } from './ffmpeg';
+import { buildRenditionArgs, buildPosterArgs, runFfmpeg, buildProbeArgs, runProbe, parseProbe, validateVideoDuration } from './ffmpeg';
 import { connect, Update, StoryTarget, EventPlanMessageTarget } from './db';
 import { isDownloadableUpdateKey, renditionKeyPrefix, readyUpdateOps, failedUpdateOps, type MediaCollection } from './mediaTarget';
 import { applyResult } from './writeResult';
@@ -34,6 +34,31 @@ app.post('/download-copy', async (req, res) => {
     console.error('Download copy failed:', error);
     return res.status(500).json({ error: 'processing failed' });
   } finally { activeDownloads--; }
+});
+
+let activeVideoChecks = 0;
+app.post('/validate-video', async (req, res) => {
+  const secret = process.env.TRANSCODER_SHARED_SECRET;
+  if (!secret || req.header('x-transcoder-secret') !== secret) return res.status(401).json({ error: 'unauthorized' });
+  const { key } = req.body || {};
+  if (typeof key !== 'string' || !/^updates\/raw\/\d{13}-[a-f0-9]{12}\.(mp4|mov|webm)$/.test(key)) return res.status(400).json({ error: 'invalid media key' });
+  if (activeVideoChecks >= 2) return res.status(503).json({ error: 'Video validation is busy. Please retry.' });
+  activeVideoChecks++;
+  let dir: string | undefined;
+  try {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'video-check-'));
+    const input = path.join(dir, 'input');
+    await fs.writeFile(input, await getObject(key, 100 * 1024 * 1024, AbortSignal.timeout(30000)));
+    const result = await runProbe(buildProbeArgs(input), AbortSignal.timeout(30000));
+    try { validateVideoDuration(result); } catch (error: any) { return res.status(422).json({ error: error.message }); }
+    return res.json({ success: true });
+  } catch (error) {
+    console.error('Video validation failed:', error);
+    return res.status(503).json({ error: 'Video validation failed. Please retry.' });
+  } finally {
+    activeVideoChecks--;
+    if (dir) await fs.rm(dir, { recursive: true, force: true });
+  }
 });
 
 app.post('/transcode', async (req, res) => {
@@ -95,6 +120,7 @@ async function transcode(updateId: string, rawKey: string, collection: MediaColl
   try {
     await fs.writeFile(input, await getObject(rawKey, Infinity, attempt ? controller.signal : undefined));
     await progress(1);
+    validateVideoDuration(await runProbe(buildProbeArgs(input), attempt ? controller.signal : undefined));
     const p720 = path.join(dir, '720.mp4'); const p480 = path.join(dir, '480.mp4'); const pj = path.join(dir, 'poster.jpg');
     await runFfmpeg(buildRenditionArgs(input, p720, 1280), attempt ? controller.signal : undefined);
     await progress(2);

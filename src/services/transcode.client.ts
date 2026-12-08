@@ -1,3 +1,4 @@
+import { HttpError } from '@utils/httpError.util';
 import { R2Service } from '@utils/r2.service';
 import { Update } from '@models/update.model';
 import { Story } from '@models/story.model';
@@ -95,4 +96,20 @@ export async function createDownloadCopy(key: string, kind: 'image' | 'video', s
   const extension = response.headers.get('x-media-extension');
   if (!type || !extension || !['png', 'mp4', 'mov', 'webm'].includes(extension)) throw new Error('Invalid transcoder media response');
   return { bytes: Buffer.from(await response.arrayBuffer()), type, extension };
+}
+
+/** Inspect a direct-uploaded video using the transcoder's actual media probe. */
+export async function validateUploadedVideo(rawKey: string): Promise<void> {
+  const url = process.env['TRANSCODER_URL'];
+  const secret = process.env['TRANSCODER_SHARED_SECRET'];
+  if (!url || !secret) throw new Error('TRANSCODER_URL / TRANSCODER_SHARED_SECRET not configured');
+  const response = await fetch(`${url}/validate-video`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-transcoder-secret': secret },
+    body: JSON.stringify({ key: rawKey }), signal: AbortSignal.timeout(65000),
+  });
+  if (response.status === 422) {
+    const body = await response.json() as { error?: string };
+    throw new HttpError(400, body.error || 'Could not read this video. Please choose another file.');
+  }
+  if (!response.ok) throw new Error(`Video validation failed (${response.status})`);
 }
