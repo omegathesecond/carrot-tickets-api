@@ -3,6 +3,7 @@ import { OrganizerViewerGrant } from '@models/organizerViewerGrant.model';
 import { OrganizerViewerGrantAudit } from '@models/organizerViewerGrantAudit.model';
 import { Event } from '@models/event.model';
 import { TicketSale } from '@models/ticketSale.model';
+import { EventFinancialsService } from '@services/eventFinancials.service';
 import { TicketScan } from '@models/ticketScan.model';
 import { MarketApplication, MarketOpportunity } from '@/marketplace/models';
 import { resolvePlanParticipant } from '@utils/planParticipant.util';
@@ -45,7 +46,7 @@ describe('shared dashboard live grant and data scope', () => {
     const res = response(); await Controller.section(request('financial'), res, jest.fn());
     expect(res.status).toHaveBeenCalledWith(403); expect(Event.find).not.toHaveBeenCalled();
   });
-  it.each(['ticket_sales', 'financial'])('scopes %s records to owner AND currently owned selected events', async section => {
+  it.each(['ticket_sales'])('scopes %s records to owner AND currently owned selected events', async section => {
     const q = chain([]); const find = jest.spyOn(TicketSale, 'find').mockReturnValue(q);
     jest.spyOn(TicketSale, 'countDocuments').mockResolvedValue(0 as never);
     await Controller.section(request(section), response(), jest.fn());
@@ -56,8 +57,19 @@ describe('shared dashboard live grant and data scope', () => {
     jest.spyOn(Event, 'find').mockReturnValue(chain([]));
     const find = jest.spyOn(TicketSale, 'find').mockReturnValue(chain([]));
     jest.spyOn(TicketSale, 'countDocuments').mockResolvedValue(0 as never);
-    await Controller.section(request('financial'), response(), jest.fn());
-    expect(find).toHaveBeenCalledWith({ vendorId: ownerId, eventId: { $in: [] } });
+    await Controller.section(request('ticket_sales'), response(), jest.fn());
+    expect(find).toHaveBeenCalledWith({ vendorId: ownerId, eventId: { $in: [] }, paymentStatus: 'completed' });
+  });
+  it('requires a granted event and resolves financials under the owner identity', async () => {
+    const fin = jest.spyOn(EventFinancialsService, 'getEventFinancials').mockResolvedValue({} as any);
+    const req = request('financial'); req.query.eventId = eventId;
+    await Controller.section(req, response(), jest.fn());
+    expect(fin).toHaveBeenCalledWith(eventId, ownerId, false);
+    const missing = response(); await Controller.section(request('financial'), missing, jest.fn());
+    expect(missing.status).toHaveBeenCalledWith(400);
+    const denied = request('financial'); denied.query.eventId = 'eeeeeeeeeeeeeeeeeeeeeeee';
+    const deniedRes = response(); await Controller.section(denied, deniedRes, jest.fn());
+    expect(deniedRes.status).toHaveBeenCalledWith(403); expect(fin).toHaveBeenCalledTimes(1);
   });
   it('scopes attendance scans and ticket code lookup to the owner and shared events', async () => {
     const q = chain([]); const find = jest.spyOn(TicketScan, 'find').mockReturnValue(q);

@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { Event } from '@models/event.model';
 import { TicketScan } from '@models/ticketScan.model';
 import { TicketSale } from '@models/ticketSale.model';
+import { EventFinancialsService } from '@services/eventFinancials.service';
 import { MarketApplication, MarketOpportunity } from '@/marketplace/models';
 import { OrganizerViewerGrant } from '@models/organizerViewerGrant.model';
 import { OrganizerViewerGrantAudit } from '@models/organizerViewerGrantAudit.model';
@@ -77,11 +78,13 @@ export class OrganizerViewerDashboardController {
         ]);
         rows = report.slice(skip, skip + limit);
         total = report.length;
+      } else if (section === 'financial') {
+        if (typeof eventId !== 'string') { ApiResponseUtil.badRequest(res, 'Select an event'); return; }
+        rows = [await EventFinancialsService.getEventFinancials(eventId, String(grant.ownerId), false)];
+        total = 1;
       } else {
-        const projection = section === 'financial'
-          ? '_id saleId eventId quantity totalAmount currency paymentStatus paymentMethod soldAt refundedQuantity refundedAmount organizerProceeds fundsCustody'
-          : '_id saleId eventId customerName customerPhone quantity totalAmount currency settlementCurrency amountCharged paymentStatus paymentMethod soldAt createdAt channel';
-        const saleFilter = section === 'ticket_sales' ? { ...dataFilter, paymentStatus: 'completed' } : dataFilter;
+        const projection = '_id saleId eventId customerName customerPhone quantity totalAmount currency settlementCurrency amountCharged paymentStatus paymentMethod soldAt createdAt channel';
+        const saleFilter = { ...dataFilter, paymentStatus: 'completed' };
         rows = await TicketSale.find(saleFilter).select(projection).sort({ soldAt: -1, _id: -1 }).skip(skip).limit(limit).lean();
         total = await TicketSale.countDocuments(saleFilter);
       }
