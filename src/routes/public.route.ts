@@ -44,6 +44,7 @@ router.post('/tickets/:ticketId/registration', authenticatePlanParticipant, Regi
  */
 
 // Reject invalid supplied credentials rather than recording an authenticated visitor as a guest.
+router.get('/profiles/:targetType/:targetId/views', ProfileVisitController.visit);
 router.post('/profiles/:targetType/:targetId/views', (req, res, next) => {
   if (req.headers.authorization) return authenticateBuyerOrOrganizer(req, res, next);
   return next();

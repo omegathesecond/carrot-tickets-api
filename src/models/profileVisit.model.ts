@@ -17,3 +17,15 @@ const visitorSchema = new Schema({
   actorKey: { type: String, required: true },
 });
 export const ProfileVisitor = model('ProfileVisitor', visitorSchema);
+
+// Each deliberate page opening has a client-generated id, so a retried request
+// cannot count twice while a later visit from the same account still counts.
+const openingSchema = new Schema({
+  targetType: { type: String, enum: ['buyer', 'vendor'], required: true },
+  targetId: { type: Schema.Types.ObjectId, required: true },
+  actorType: { type: String, enum: ['buyer', 'vendor'], required: true },
+  actorId: { type: Schema.Types.ObjectId, required: true },
+  visitId: { type: String, required: true, unique: true },
+}, { timestamps: true });
+openingSchema.index({ targetType: 1, targetId: 1 });
+export const ProfileOpening = model('ProfileOpening', openingSchema);
