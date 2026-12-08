@@ -62,6 +62,7 @@ it('invites an organizer once, notifies their existing account, accepts atomical
   expect(invites.body.data[0]).toMatchObject({ owner: { name: 'owner' }, events: [{ name: 'Shared concert' }] });
   await request(app).post(`/api/public/dashboard-invitations/${grantId}/accept`).set(auth).expect(200);
   expect(await Notification.countDocuments({ recipientType: 'vendor', recipientId: String(ids.owner), type: 'dashboard_viewer_accepted' })).toBe(1);
+  expect((await Notification.findById(inbox!._id).lean())?.data).toMatchObject({ invitationDecision: 'accepted' });
   const dashboards = await request(app).get('/api/public/shared-dashboards').set(auth).expect(200);
   expect(dashboards.body.data[0].events).toHaveLength(1);
   const minted = await request(app).post(`/api/public/shared-dashboards/${grantId}/handoff`).set(auth).expect(200);
@@ -74,9 +75,11 @@ it('invites an organizer once, notifies their existing account, accepts atomical
 it('lets a buyer reject without gaining access or notifying the owner of acceptance', async () => {
   const { grant } = await grantFor('buyer');
   await OrganizerViewerGrant.updateOne({ _id: grant._id }, { status: 'invited' });
+  const notice = await Notification.create({ recipientType: 'buyer', recipientId: String(ids.buyer), type: 'dashboard_viewer_invite', title: 'Viewer invite', body: 'Event invitation', data: { grantId: String(grant._id) } });
   await request(app).post(`/api/public/dashboard-invitations/${grant._id}/reject`).set(bearer(token('buyer', ids.buyer!))).expect(200);
   await request(app).post(`/api/public/shared-dashboards/${grant._id}/handoff`).set(bearer(token('buyer', ids.buyer!))).expect(403);
   expect(await Notification.countDocuments({ type: 'dashboard_viewer_accepted' })).toBe(0);
+  expect((await Notification.findById(notice._id).lean())?.data).toMatchObject({ invitationDecision: 'rejected' });
 });
 
 it.each(['buyer', 'vendor'] as const)('does not mint owner credentials for a %s viewer and blocks writes, ungranted sections and other-owner events', async type => {

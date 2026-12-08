@@ -5,6 +5,7 @@ import { OrganizerViewerGrantAudit } from '@models/organizerViewerGrantAudit.mod
 import { resolvePlanParticipant } from '@utils/planParticipant.util';
 import { Vendor } from '@models/vendor.model';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
+import { Notification } from '@models/notification.model';
 import { NotificationService } from '@services/notification.service';
 import { Event } from '@models/event.model';
 import { liveViewerGrant } from '@services/organizerViewerPolicy';
@@ -56,6 +57,11 @@ export class OrganizerViewerRecipientController {
             grantId: grant._id, ownerId: grant.ownerId, actorId: String(buyer.sourceVendorId || buyer._id),
             actorType: (req as any).ticketsUser.userType, action: status === 'accepted' ? 'accept' : 'reject', occurredAt: now,
           }], { session });
+          if (grant) await Notification.updateMany({
+            recipientType: buyer.sourceVendorId ? 'vendor' : 'buyer',
+            recipientId: String(buyer.sourceVendorId || buyer._id),
+            type: 'dashboard_viewer_invite', 'data.grantId': String(grant._id),
+          }, { $set: { 'data.invitationDecision': status, readAt: now } }, { session });
           if (grant && status === 'accepted') await NotificationService.create(
             'vendor', String(grant.ownerId), 'dashboard_viewer_accepted', 'Dashboard invitation accepted',
             'Your dashboard invitation was accepted.',

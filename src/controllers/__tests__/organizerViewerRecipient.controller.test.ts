@@ -3,6 +3,7 @@ import { OrganizerViewerRecipientController as Controller } from '../organizerVi
 import { OrganizerViewerGrant } from '@models/organizerViewerGrant.model';
 import { OrganizerViewerGrantAudit } from '@models/organizerViewerGrantAudit.model';
 import { resolvePlanParticipant } from '@utils/planParticipant.util';
+import { Notification } from '@models/notification.model';
 import { NotificationService } from '@services/notification.service';
 import { Event } from '@models/event.model';
 import { Vendor } from '@models/vendor.model';
@@ -15,7 +16,7 @@ const req = () => ({ params: { grantId }, ticketsUser: { buyerId, userType: 'buy
 const res = () => ({ req: { originalUrl: '/' }, status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis() } as any);
 
 describe('viewer invitation recipient', () => {
-  beforeEach(() => { jest.restoreAllMocks(); jest.spyOn(Vendor, 'findById').mockReturnValue({ select: () => ({ lean: async () => ({ businessName: 'Example organizer' }) }) } as any); (resolvePlanParticipant as jest.Mock).mockResolvedValue({ _id: buyerId }); });
+  beforeEach(() => { jest.restoreAllMocks(); jest.spyOn(Notification, 'updateMany').mockResolvedValue({ modifiedCount: 1 } as any); jest.spyOn(Vendor, 'findById').mockReturnValue({ select: () => ({ lean: async () => ({ businessName: 'Example organizer' }) }) } as any); (resolvePlanParticipant as jest.Mock).mockResolvedValue({ _id: buyerId }); });
   it('lists only invitations for the authenticated buyer', async () => {
     const find = jest.spyOn(OrganizerViewerGrant, 'find').mockReturnValue({ sort: jest.fn().mockResolvedValue([]) } as any);
     await Controller.invitations(req(), res(), jest.fn());
@@ -45,6 +46,7 @@ describe('viewer invitation recipient', () => {
     await Controller.accept(req(), res(), jest.fn());
     expect(update).toHaveBeenCalledWith(expect.objectContaining({ _id: grantId, buyerId, status: 'invited' , $or: expect.any(Array) }), expect.anything(), expect.objectContaining({ session }));
     expect(audit).toHaveBeenCalledWith([expect.objectContaining({ grantId, ownerId, actorId: buyerId, action: 'accept' })], { session });
+    expect(Notification.updateMany).toHaveBeenCalledWith({ recipientType: 'buyer', recipientId: buyerId, type: 'dashboard_viewer_invite', 'data.grantId': grantId }, { $set: { 'data.invitationDecision': 'accepted', readAt: expect.any(Date) } }, { session });
     expect(notification).toHaveBeenCalledWith('vendor', ownerId, 'dashboard_viewer_accepted', expect.any(String), expect.any(String), expect.objectContaining({ grantId, actorId: buyerId }), session);
   });
   it('does not accept another buyer’s or a revoked invitation', async () => {
