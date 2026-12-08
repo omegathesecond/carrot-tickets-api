@@ -47,7 +47,7 @@ export async function reconcileStuckUpdates(): Promise<void> {
     if (!u.media?.[0]?.processingStartedAt && started < failBefore.getTime()) {
       await Update.updateOne({ _id: u._id, 'media.0.processingStartedAt': { $exists: false }, 'media.0.status': 'processing' }, { $set: { 'media.0.status': 'failed', 'media.0.error': 'upload timed out' } });
     } else if (u.media?.[0]?.processingStartedAt && started < failBefore.getTime()) {
-      await Update.updateOne({ _id: u._id }, { $set: { 'media.0.status': 'failed', 'media.0.error': 'transcode timed out' } });
+      await Update.updateOne({ _id: u._id, status: 'active', 'media.0.status': 'processing', 'media.0.processingStartedAt': u.media[0].processingStartedAt }, { $set: { 'media.0.status': 'failed', 'media.0.error': 'transcode timed out' } });
     } else if (u.media?.[0]?.processingStartedAt && started < retryBefore.getTime()) {
       const full = await Update.findById(u._id);
       if (full) triggerTranscode({ id: full.id, media: full.media, collection: 'updates' }).catch((e) => console.error('re-trigger transcode failed:', e?.message));
