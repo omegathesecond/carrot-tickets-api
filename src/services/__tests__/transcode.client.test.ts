@@ -3,6 +3,8 @@ import { Update } from '@models/update.model';
 import { Story } from '@models/story.model';
 import { reconcileStuckUpdates, reconcileStuckStories } from '@services/transcode.client';
 import mongoose from 'mongoose';
+import { claimStoryAttempt } from '../../../transcoder/src/storyClaim';
+import { applyResult } from '../../../transcoder/src/writeResult';
 
 describe('reconcileStuckUpdates', () => {
   beforeAll(connectTestDb);
@@ -35,6 +37,46 @@ describe('reconcileStuckStories', () => {
   beforeAll(connectTestDb);
   afterEach(clearTestDb);
   afterAll(disconnectTestDb);
+
+  it('durably claims a lost-response attempt only once under concurrent retries', async () => {
+    const started = new Date(Date.now() - 3 * 60000);
+    const s = await Story.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', media: { rawKey: 'k', status: 'processing', processingStartedAt: started }, expiresAt: new Date(Date.now() + 3600000) });
+    const results = await Promise.all(Array.from({ length: 8 }, () => claimStoryAttempt(Story, s.id, 'k', started)));
+    expect(results.filter((r) => r === 'claimed')).toHaveLength(1);
+    expect(results.filter((r) => r === 'existing')).toHaveLength(7);
+    expect(await claimStoryAttempt(Story, s.id, 'k', started)).toBe('existing');
+  });
+
+  it('allows the claimed attempt to complete and fences a late worker after retry', async () => {
+    const first = new Date(Date.now() - 60000), next = new Date();
+    const s = await Story.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', media: { rawKey: 'k', status: 'processing', processingStartedAt: first }, expiresAt: new Date(Date.now() + 3600000) });
+    expect(await claimStoryAttempt(Story, s.id, 'k', first)).toBe('claimed');
+    await Story.updateOne({ _id: s._id }, { $set: { 'media.processingStartedAt': next }, $unset: { 'media.transcodeClaimedAt': 1 } });
+    expect(await claimStoryAttempt(Story, s.id, 'k', next)).toBe('claimed');
+    await expect(applyResult(Story as any, s.id, 'stories', { 'media.status': 'ready' }, first)).rejects.toThrow(/no document matched/);
+    await applyResult(Story as any, s.id, 'stories', { 'media.status': 'ready' }, next);
+    expect((await Story.findById(s.id))!.media!.status).toBe('ready');
+  });
+
+  it.each(['transport failure', 'server error'])('retries %s with the same attempt and eventually reports failure', async (failure) => {
+    const started = new Date(Date.now() - 3 * 60000);
+    const s = await Story.create({ authorType: 'buyer', authorId: new mongoose.Types.ObjectId(), kind: 'video', media: { rawKey: 'k', status: 'processing', processingStartedAt: started }, expiresAt: new Date(Date.now() + 3600000) });
+    const previousUrl = process.env.TRANSCODER_URL, previousSecret = process.env.TRANSCODER_SHARED_SECRET;
+    process.env.TRANSCODER_URL = 'https://transcoder.invalid'; process.env.TRANSCODER_SHARED_SECRET = 'test-secret';
+    const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(failure === 'transport failure' ? async () => { throw new Error('connection lost'); } : async () => ({ status: 503, ok: false } as Response));
+    try {
+      await reconcileStuckStories();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(JSON.parse(String(fetchMock.mock.calls[0]![1]!.body)).attempt).toBe(started.toISOString());
+      await Story.updateOne({ _id: s._id }, { $set: { 'media.processingStartedAt': new Date(Date.now() - 11 * 60000) } });
+      await reconcileStuckStories();
+      expect((await Story.findById(s.id))!.media!.status).toBe('failed');
+    } finally {
+      fetchMock.mockRestore();
+      if (previousUrl === undefined) delete process.env.TRANSCODER_URL; else process.env.TRANSCODER_URL = previousUrl;
+      if (previousSecret === undefined) delete process.env.TRANSCODER_SHARED_SECRET; else process.env.TRANSCODER_SHARED_SECRET = previousSecret;
+    }
+  });
 
   it('marks a >30min-stuck processing video Story as failed (fail-loud, not a silent TTL-expiry)', async () => {
     const s = await Story.create({

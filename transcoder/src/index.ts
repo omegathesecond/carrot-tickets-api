@@ -8,6 +8,7 @@ import { buildRenditionArgs, buildPosterArgs, runFfmpeg, buildProbeArgs, runProb
 import { connect, Update, StoryTarget, EventPlanMessageTarget } from './db';
 import { renditionKeyPrefix, readyUpdateOps, failedUpdateOps, type MediaCollection } from './mediaTarget';
 import { applyResult } from './writeResult';
+import { claimStoryAttempt } from './storyClaim';
 
 const app = express();
 app.use(express.json({ limit: '7mb' }));
@@ -36,23 +37,37 @@ app.post('/download-copy', async (req, res) => {
 app.post('/transcode', async (req, res) => {
   const secret = process.env.TRANSCODER_SHARED_SECRET;
   if (!secret || req.header('x-transcoder-secret') !== secret) return res.status(401).json({ error: 'unauthorized' });
-  const { updateId, rawKey, collection } = req.body || {};
+  const { updateId, rawKey, collection, attempt } = req.body || {};
   if (!updateId || !rawKey) return res.status(400).json({ error: 'updateId and rawKey required' });
   // Defaults to 'updates' for backward compat with any in-flight caller that
   // predates this field — everything on the api side now sends it explicitly.
   const target: MediaCollection =
     collection === 'stories' ? 'stories' : collection === 'eventPlanMessages' ? 'eventPlanMessages' : 'updates';
-  res.status(202).json({ accepted: true });          // ack immediately; work continues async
-  process.nextTick(() => transcode(updateId, rawKey, target).catch((e) => console.error('transcode job failed:', e?.message)));
+  let storyAttempt: Date | undefined;
+  if (target === 'stories') {
+    storyAttempt = new Date(attempt);
+    if (!attempt || Number.isNaN(storyAttempt.getTime())) return res.status(400).json({ error: 'valid story attempt required' });
+    try {
+      await connect();
+      const claim = await claimStoryAttempt(StoryTarget, updateId, rawKey, storyAttempt);
+      if (claim === 'existing') return res.status(202).json({ accepted: true });
+      if (claim === 'stale') return res.status(409).json({ error: 'story attempt is no longer processing' });
+    } catch (error) {
+      console.error('Could not claim story transcode:', error);
+      return res.status(503).json({ error: 'could not claim transcode' });
+    }
+  }
+  res.status(202).json({ accepted: true });
+  process.nextTick(() => transcode(updateId, rawKey, target, storyAttempt).catch((e) => console.error('transcode job failed:', e?.message)));
 });
 
-async function transcode(updateId: string, rawKey: string, collection: MediaCollection): Promise<void> {
+async function transcode(updateId: string, rawKey: string, collection: MediaCollection, attempt?: Date): Promise<void> {
   await connect();
   const Model = collection === 'stories' ? StoryTarget : collection === 'eventPlanMessages' ? EventPlanMessageTarget : Update;
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tc-'));
   const input = path.join(dir, 'in');
   const progress = async (step: number) => {
-    if (collection === 'stories') await applyResult(Model, updateId, collection, { 'media.processingStep': step });
+    if (collection === 'stories') await applyResult(Model, updateId, collection, { 'media.processingStep': step }, attempt);
   };
   try {
     await fs.writeFile(input, await getObject(rawKey, Infinity));
@@ -65,7 +80,7 @@ async function transcode(updateId: string, rawKey: string, collection: MediaColl
     await runFfmpeg(buildPosterArgs(input, pj));
     await progress(4);
     const { width, height, durationSec } = parseProbe(await runProbe(buildProbeArgs(p720)));
-    const prefix = renditionKeyPrefix(collection, updateId);
+    const prefix = renditionKeyPrefix(collection, updateId) + (attempt ? `/${attempt.getTime()}` : '');
     const k720 = `${prefix}/720.mp4`, k480 = `${prefix}/480.mp4`, kp = `${prefix}/poster.jpg`;
     await putObject(k720, await fs.readFile(p720), 'video/mp4');
     await progress(5);
@@ -73,13 +88,13 @@ async function transcode(updateId: string, rawKey: string, collection: MediaColl
     await progress(6);
     await putObject(kp, await fs.readFile(pj), 'image/jpeg');
     await progress(7);
-    await applyResult(Model, updateId, collection, readyUpdateOps(collection, { url: publicUrl(k720), url480: publicUrl(k480), poster: publicUrl(kp), width, height, durationSec }));
+    await applyResult(Model, updateId, collection, readyUpdateOps(collection, { url: publicUrl(k720), url480: publicUrl(k480), poster: publicUrl(kp), width, height, durationSec }), attempt);
   } catch (err: any) {
     // The failure write gets the same zero-match guard, but its own throw is
     // swallowed and logged: we are already unwinding a real error, and
     // replacing it with "couldn't record the error" would lose the cause.
     try {
-      await applyResult(Model, updateId, collection, failedUpdateOps(collection, err?.message?.slice(0, 400) || 'transcode failed'));
+      await applyResult(Model, updateId, collection, failedUpdateOps(collection, err?.message?.slice(0, 400) || 'transcode failed'), attempt);
     } catch (writeErr: any) {
       console.error('could not record transcode failure:', writeErr?.message);
     }

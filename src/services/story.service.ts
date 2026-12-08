@@ -96,7 +96,7 @@ export async function finalizeMediaOnStory(story: IStory, mediaKind: 'image' | '
   await story.save();
   // fire-and-forget; durability comes from reconcileStuckStories, same as
   // finalizeUpdate relies on reconcileStuckUpdates.
-  triggerTranscode({ id: story.id, media: [{ rawKey: story.media.rawKey }], collection: 'stories' }).catch((err: any) => console.error('triggerTranscode (story) failed:', err?.message));
+  triggerTranscode({ id: story.id, media: [{ rawKey: story.media.rawKey }], collection: 'stories', attempt: story.media.processingStartedAt }).catch((err: any) => console.error('triggerTranscode (story) failed:', err?.message));
 }
 
 /** Mirrors update.service#finalizeUpdate for a plain image/video Story. */
@@ -116,11 +116,11 @@ export async function finalizeStory(id: string): Promise<IStory> {
         { 'media.status': 'processing', 'media.processingStartedAt': { $exists: false } },
         { 'media.status': 'failed' },
       ] },
-      { $set: { 'media.status': 'processing', 'media.processingStartedAt': new Date(), 'media.processingStep': 0 }, $unset: { 'media.error': 1 } },
+      { $set: { 'media.status': 'processing', 'media.processingStartedAt': new Date(Math.max(Date.now(), (story.media?.processingStartedAt?.getTime() ?? 0) + 1)), 'media.processingStep': 0 }, $unset: { 'media.error': 1, 'media.transcodeClaimedAt': 1 } },
       { new: true },
     );
     if (!claimed) return (await Story.findById(id))!;
-    triggerTranscode({ id: claimed.id, media: [{ rawKey: claimed.media!.rawKey }], collection: 'stories' }).catch(async (err: any) => {
+    triggerTranscode({ id: claimed.id, media: [{ rawKey: claimed.media!.rawKey }], collection: 'stories', attempt: claimed.media!.processingStartedAt }).catch(async (err: any) => {
       console.error('triggerTranscode (story) failed:', err?.message);
       // A lost response may have accepted the job. Do not mark it as a
       // confirmed rejection and invite an immediate duplicate dispatch.
