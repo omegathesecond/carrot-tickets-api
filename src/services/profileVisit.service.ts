@@ -1,66 +1,52 @@
+import { createHash } from 'crypto';
 import { Types } from 'mongoose';
-import { ProfileVisit, ProfileVisitor } from '@models/profileVisit.model';
+import { ProfileVisit, ProfileVisitor, ProfileOpening } from '@models/profileVisit.model';
 import { Buyer } from '@models/buyer.model';
 import { Vendor } from '@models/vendor.model';
 import { HttpError } from '@utils/httpError.util';
 import { HEX24 } from '@utils/controllerHelpers.util';
 import type { SocialActor, SocialActorType } from '@utils/socialActor.util';
 
-export class ProfileVisitService {
-  static async visit(targetType: SocialActorType, targetId: string, browserId: string, actor: SocialActor | null) {
-    if (!['buyer', 'vendor'].includes(targetType) || !HEX24.test(targetId)) {
-      throw new HttpError(400, 'Invalid profile');
-    }
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(browserId)) {
-      throw new HttpError(400, 'A valid visitor ID is required');
-    }
-    targetId = targetId.toLowerCase();
-    browserId = browserId.toLowerCase();
-    const exists = targetType === 'buyer'
-      ? await Buyer.exists({ _id: targetId })
-      : await Vendor.exists({ _id: targetId, isActive: true, isSuperAdmin: { $ne: true } });
-    if (!exists) throw new HttpError(404, 'Profile not found');
+// The display seed is separate from real visit records and never changes as an account ages.
+const BASELINE_CUTOFF = new Date('2026-12-08T00:00:00.000Z');
+export function profileBaseline(type: SocialActorType, id: string, createdAt: Date): number {
+  const n = createHash('sha256').update(`${type}:${id}`).digest().readUInt32BE(0);
+  return createdAt >= BASELINE_CUTOFF ? n % 4 : 10 + n % 141;
+}
 
-    // Never accept visits until the unique indexes are ready. init() is
-    // shared by Mongoose, so subsequent requests await resolved promises.
-    await Promise.all([ProfileVisit.init(), ProfileVisitor.init()]);
-    const guestKey = `guest:${browserId}`;
-    let visitorKey: string;
-    if (actor) {
-      visitorKey = `${actor.type}:${actor.id}`;
-      // Resolve anonymous history once. A later account on a shared browser
-      // records its own visits, but must never take ownership of earlier ones.
-      try {
-        await ProfileVisitor.updateOne({ guestKey }, { $setOnInsert: { actorKey: visitorKey } }, { upsert: true });
-      } catch (error: any) {
-        if (error?.code !== 11000) throw error;
-      }
-    } else {
-      const known = await ProfileVisitor.findOne({ guestKey }).lean();
-      visitorKey = known?.actorKey ?? guestKey;
-    }
-    const target = { targetType, targetId };
-    if (visitorKey !== `${targetType}:${targetId}`) {
-      try {
-        await ProfileVisit.updateOne({ ...target, visitorKey }, { $setOnInsert: { ...target, visitorKey } }, { upsert: true });
-      } catch (error: any) {
-        // A concurrent upsert may lose to the unique index; all other storage
-        // failures must reach the normal API error channel.
-        if (error?.code !== 11000) throw error;
+export class ProfileVisitService {
+  static async count(targetType: SocialActorType, targetId: string, actor: SocialActor | null, visitId?: string) {
+    if (!['buyer', 'vendor'].includes(targetType) || !HEX24.test(targetId)) throw new HttpError(400, 'Invalid profile');
+    targetId = targetId.toLowerCase();
+    const target = targetType === 'buyer'
+      ? await Buyer.findById(targetId).select('createdAt').lean()
+      : await Vendor.findOne({ _id: targetId, isActive: true, isSuperAdmin: { $ne: true } }).select('createdAt').lean();
+    if (!target) throw new HttpError(404, 'Profile not found');
+    if (visitId !== undefined) {
+      if (!actor) throw new HttpError(401, 'Sign in to record a profile visit');
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(visitId)) throw new HttpError(400, 'Invalid visit ID');
+      if (!(actor.type === targetType && actor.id.toLowerCase() === targetId)) {
+        await ProfileOpening.init();
+        try {
+          await ProfileOpening.create({ targetType, targetId, actorType: actor.type, actorId: actor.id, visitId: visitId.toLowerCase() });
+        } catch (error: any) {
+          if (error?.code !== 11000) throw error;
+          const existing = await ProfileOpening.findOne({ visitId: visitId.toLowerCase() }).lean();
+          if (!existing || existing.targetType !== targetType || String(existing.targetId) !== targetId || existing.actorType !== actor.type || String(existing.actorId) !== actor.id.toLowerCase()) throw new HttpError(409, 'Visit ID already used');
+        }
       }
     }
-    // Resolve guest identities at read time, rather than deleting guest rows:
-    // a late anonymous request racing sign-in cannot re-inflate the count.
-    // This also reconciles earlier guest visits across all profile targets.
+    // Retain the previously recorded visitor history without treating the seed as a visit.
     const ownKey = `${targetType}:${targetId}`;
-    const counts = await ProfileVisit.aggregate<{ count: number }>([
-      { $match: { targetType, targetId: new Types.ObjectId(targetId) } },
-      { $lookup: { from: ProfileVisitor.collection.name, localField: 'visitorKey', foreignField: 'guestKey', as: 'identity' } },
-      { $project: { key: { $ifNull: [{ $arrayElemAt: ['$identity.actorKey', 0] }, '$visitorKey'] } } },
-      { $match: { key: { $ne: ownKey } } },
-      { $group: { _id: '$key' } },
-      { $count: 'count' },
+    const [old, openings] = await Promise.all([
+      ProfileVisit.aggregate<{ count: number }>([
+        { $match: { targetType, targetId: new Types.ObjectId(targetId) } },
+        { $lookup: { from: ProfileVisitor.collection.name, localField: 'visitorKey', foreignField: 'guestKey', as: 'identity' } },
+        { $project: { key: { $ifNull: [{ $arrayElemAt: ['$identity.actorKey', 0] }, '$visitorKey'] } } },
+        { $match: { key: { $ne: ownKey } } }, { $group: { _id: '$key' } }, { $count: 'count' },
+      ]),
+      ProfileOpening.countDocuments({ targetType, targetId }),
     ]);
-    return { profileViewCount: counts[0]?.count ?? 0 };
+    return { profileViewCount: profileBaseline(targetType, targetId, target.createdAt) + (old[0]?.count ?? 0) + openings };
   }
 }

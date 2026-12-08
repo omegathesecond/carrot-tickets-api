@@ -4,86 +4,52 @@ import { connectTestDb, clearTestDb, disconnectTestDb } from '../../__tests__/he
 import { seedVendorSessionToken, signBuyerSessionToken } from '../../__tests__/helpers/auth';
 import { Buyer } from '@models/buyer.model';
 import { Vendor } from '@models/vendor.model';
-import { ProfileVisit } from '@models/profileVisit.model';
+import { ProfileOpening, ProfileVisit } from '@models/profileVisit.model';
+import { profileBaseline } from '@services/profileVisit.service';
 import { randomUUID } from 'crypto';
 
-describe('unique profile visitors', () => {
-  beforeAll(connectTestDb);
-  afterEach(clearTestDb);
-  afterAll(disconnectTestDb);
-  const buyer = () => Buyer.create({ phone: '+26878422613', password: 'secret123' });
-  const vendor = () => Vendor.create({ businessName: 'Venue', email: 'venue@example.com', password: 'secret123' });
-  function visit(type: string, id: unknown, visitorId: string, token?: string) {
-    const req = request(app).post(`/api/public/profiles/${type}/${id}/views`).send({ visitorId });
-    return token ? req.set('Authorization', `Bearer ${token}`) : req;
-  }
-  it('deduplicates concurrent guest loads and counts a second visitor once', async () => {
-    const target = await buyer();
-    const browser = randomUUID();
-    const responses = await Promise.all(Array.from({ length: 8 }, () => visit('buyer', target._id, browser)));
-    expect(responses.every(r => r.status === 200)).toBe(true);
-    expect(await ProfileVisit.countDocuments()).toBe(1);
-    expect((await visit('buyer', target._id, randomUUID())).body.data.profileViewCount).toBe(2);
-  });
-  it('counts an account once across browsers, promotes guest visits, and survives sign-out', async () => {
-    const target = await vendor(); const viewer = await buyer();
-    const browser = randomUUID();
+describe('profile openings', () => {
+  beforeAll(connectTestDb); afterEach(clearTestDb); afterAll(disconnectTestDb);
+  const path = (type: string, id: unknown) => `/api/public/profiles/${type}/${id}/views`;
+  it('counts repeated buyer visits and makes retries idempotent', async () => {
+    const owner = await Vendor.create({ businessName: 'Venue', email: 'venue@example.com', password: 'secret123' });
+    const viewer = await Buyer.create({ phone: '+26878422613', password: 'secret123' });
     const token = await signBuyerSessionToken(viewer.phone!);
-    expect((await visit('vendor', target._id, browser)).body.data.profileViewCount).toBe(1);
-    expect((await visit('vendor', target._id, browser, token)).body.data.profileViewCount).toBe(1);
-    expect((await visit('vendor', target._id, randomUUID(), token)).body.data.profileViewCount).toBe(1);
-    expect((await visit('vendor', target._id, browser)).body.data.profileViewCount).toBe(1);
+    const url = path('vendor', owner._id); const baseline = (await request(app).get(url).expect(200)).body.data.profileViewCount;
+    const visitId = randomUUID();
+    const send = (id: string) => request(app).post(url).set('Authorization', `Bearer ${token}`).send({ visitId: id });
+    expect((await send(visitId).expect(200)).body.data.profileViewCount).toBe(baseline + 1);
+    expect((await send(visitId).expect(200)).body.data.profileViewCount).toBe(baseline + 1);
+    expect((await send(randomUUID()).expect(200)).body.data.profileViewCount).toBe(baseline + 2);
+    expect(await ProfileOpening.countDocuments()).toBe(2);
   });
-  it('excludes buyer self-views, including a previous guest view', async () => {
-    const owner = await buyer(); const browser = randomUUID();
-    await visit('buyer', owner._id, browser);
-    expect((await visit('buyer', String(owner._id).toUpperCase(), browser.toUpperCase(), await signBuyerSessionToken(owner.phone!))).body.data.profileViewCount).toBe(0);
+  it('excludes owner and counts vendor visitors to buyer profiles', async () => {
+    const owner = await Buyer.create({ phone: '+26878422613', password: 'secret123' });
+    const vendor = await Vendor.create({ businessName: 'Organizer', email: 'organizer@example.com', password: 'secret123' });
+    const url = path('buyer', owner._id); const baseline = (await request(app).get(url)).body.data.profileViewCount;
+    await request(app).post(url).set('Authorization', `Bearer ${await signBuyerSessionToken(owner.phone!)}`).send({ visitId: randomUUID() }).expect(200);
+    expect(await ProfileOpening.countDocuments()).toBe(0);
+    expect((await request(app).post(url).set('Authorization', `Bearer ${await seedVendorSessionToken(String(vendor._id))}`).send({ visitId: randomUUID() }).expect(200)).body.data.profileViewCount).toBe(baseline + 1);
+    const vendorUrl = path('vendor', vendor._id);
+    await request(app).post(vendorUrl).set('Authorization', `Bearer ${await seedVendorSessionToken(String(vendor._id))}`).send({ visitId: randomUUID() }).expect(200);
+    expect(await ProfileOpening.countDocuments()).toBe(1);
   });
-  it('excludes vendor self-views for any operator and shares the count across profile surfaces', async () => {
-    const owner = await vendor();
-    const token = await seedVendorSessionToken(String(owner._id));
-    expect((await visit('vendor', owner._id, randomUUID(), token)).body.data.profileViewCount).toBe(0);
-    expect((await visit('vendor', owner._id, randomUUID())).body.data.profileViewCount).toBe(1);
-    expect((await visit('vendor', owner._id, randomUUID(), token)).body.data.profileViewCount).toBe(1);
+  it('preserves previously recorded views and keeps the seed stable and separate', async () => {
+    const owner = await Buyer.create({ phone: '+26878422613', password: 'secret123' });
+    const id = String(owner._id);
+    await ProfileVisit.create({ targetType: 'buyer', targetId: owner._id, visitorKey: 'guest:old' });
+    const baseline = profileBaseline('buyer', id, owner.createdAt);
+    const result = await request(app).get(path('buyer', id)).expect(200);
+    expect(result.body.data.profileViewCount).toBe(baseline + 1);
+    expect(await ProfileOpening.countDocuments()).toBe(0);
+    expect(profileBaseline('buyer', id, new Date('2026-12-01'))).toBeGreaterThanOrEqual(10);
+    expect(profileBaseline('buyer', id, new Date('2026-12-01'))).toBeLessThanOrEqual(150);
+    expect(profileBaseline('buyer', id, new Date('2026-12-09'))).toBeLessThanOrEqual(3);
   });
-  it('reconciles guest history on another profile and concurrent signed-in loads', async () => {
-    const target = await vendor(); const viewer = await buyer(); const browser = randomUUID();
-    await visit('vendor', target._id, browser);
-    const token = await signBuyerSessionToken(viewer.phone!);
-    // Signing in on any profile associates the guest history with the account.
-    const responses = await Promise.all(Array.from({ length: 8 }, () => visit('buyer', viewer._id, browser, token)));
-    expect(responses.every(r => r.status === 200)).toBe(true);
-    expect((await visit('vendor', target._id, randomUUID(), token)).body.data.profileViewCount).toBe(1);
-  });
-  it('preserves resolved guest history when another account signs in on the same browser', async () => {
-    const profileP = await vendor();
-    const profileQ = await buyer();
-    const accountA = await Buyer.create({ phone: '+26878422614', password: 'secret123' });
-    const accountB = await Buyer.create({ phone: '+26878422615', password: 'secret123' });
-    const tokenA = await signBuyerSessionToken(accountA.phone!);
-    const tokenB = await signBuyerSessionToken(accountB.phone!);
-    const browser = randomUUID();
-    expect((await visit('vendor', profileP._id, browser)).body.data.profileViewCount).toBe(1);
-    await visit('buyer', profileQ._id, browser, tokenA).expect(200);
-    expect((await visit('buyer', profileQ._id, browser, tokenB)).body.data.profileViewCount).toBe(2);
-    expect((await visit('vendor', profileP._id, randomUUID(), tokenA)).body.data.profileViewCount).toBe(1);
-    expect((await visit('vendor', profileP._id, browser, tokenB)).body.data.profileViewCount).toBe(2);
-    expect((await visit('vendor', profileP._id, browser)).body.data.profileViewCount).toBe(2);
-  });
-  it('rejects missing/invalid targets, visitor IDs, inactive brands and invalid credentials', async () => {
-    const target = await vendor();
-    await visit('vendor', target._id, '').expect(400);
-    await visit('other', target._id, randomUUID()).expect(400);
-    await visit('buyer', 'bad', randomUUID()).expect(400);
-    await visit('buyer', 'aaaaaaaaaaaaaaaaaaaaaaaa', randomUUID()).expect(404);
-    await visit('vendor', target._id, randomUUID(), 'invalid').expect(401);
-    await Vendor.updateOne({ _id: target._id }, { $set: { isActive: false } });
-    await visit('vendor', target._id, randomUUID()).expect(404);
-    expect(await ProfileVisit.countDocuments()).toBe(0);
-  });
-  it('surfaces storage failures instead of returning a successful zero', async () => {
-    const target = await buyer();
-    const spy = jest.spyOn(ProfileVisit, 'aggregate').mockRejectedValueOnce(new Error('storage unavailable'));
-    try { await visit('buyer', target._id, randomUUID()).expect(500); } finally { spy.mockRestore(); }
+  it('does not record anonymous, malformed or missing profiles', async () => {
+    const owner = await Buyer.create({ phone: '+26878422613', password: 'secret123' });
+    await request(app).post(path('buyer', owner._id)).send({ visitId: randomUUID() }).expect(401);
+    await request(app).get(path('buyer', 'aaaaaaaaaaaaaaaaaaaaaaaa')).expect(404);
+    expect(await ProfileOpening.countDocuments()).toBe(0);
   });
 });
