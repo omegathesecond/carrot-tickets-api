@@ -4,6 +4,7 @@ import { Event } from '@models/event.model';
 import { TicketScan } from '@models/ticketScan.model';
 import { TicketSale } from '@models/ticketSale.model';
 import { EventFinancialsService } from '@services/eventFinancials.service';
+import { AnalyticsService } from '@services/analytics.service';
 import { MarketApplication, MarketOpportunity } from '@/marketplace/models';
 import { OrganizerViewerGrant } from '@models/organizerViewerGrant.model';
 import { OrganizerViewerGrantAudit } from '@models/organizerViewerGrantAudit.model';
@@ -50,7 +51,7 @@ export class OrganizerViewerDashboardController {
       const skip = (page - 1) * limit;
       let rows: unknown[];
       let total: number;
-      if (section === 'events' || section === 'dashboard') {
+      if (section === 'events') {
         rows = selected.slice(skip, skip + limit);
         total = selected.length;
       } else if (section === 'applications') {
@@ -68,16 +69,15 @@ export class OrganizerViewerDashboardController {
           .populate({ path: 'ticketId', select: 'ticketId', match: { vendorId: grant.ownerId, eventId: { $in: eventIds } } })
           .sort({ scannedAt: -1, _id: -1 }).skip(skip).limit(limit).lean();
         total = await TicketScan.countDocuments(dataFilter);
-      } else if (section === 'reports') {
-        // Keep currencies and payment statuses separate. These are recorded
-        // gross sale amounts, not an invented available/withdrawable balance.
-        const report = await TicketSale.aggregate([
-          { $match: dataFilter },
-          { $group: { _id: { eventId: '$eventId', currency: '$currency', paymentStatus: '$paymentStatus' }, orders: { $sum: 1 }, quantity: { $sum: '$quantity' }, grossAmount: { $sum: '$totalAmount' } } },
-          { $sort: { '_id.eventId': 1, '_id.currency': 1, '_id.paymentStatus': 1 } },
-        ]);
-        rows = report.slice(skip, skip + limit);
-        total = report.length;
+      } else if (section === 'dashboard' || section === 'reports') {
+        if (typeof eventId !== 'string') { ApiResponseUtil.badRequest(res, 'Select an event'); return; }
+        const analyticsQuery = { vendorId: String(grant.ownerId), eventId, isSuperAdmin: false };
+        const revenue = await AnalyticsService.getRevenueStats(analyticsQuery);
+        if (section === 'dashboard') {
+          const stats = await AnalyticsService.getDashboardStats(analyticsQuery);
+          rows = [{ stats: { totalRevenue: stats.totalRevenue, ticketsSold: stats.ticketsSold, activeEvents: stats.activeEvents, todayScans: stats.todayScans }, revenue }];
+        } else rows = [revenue];
+        total = 1;
       } else if (section === 'financial') {
         if (typeof eventId !== 'string') { ApiResponseUtil.badRequest(res, 'Select an event'); return; }
         rows = [await EventFinancialsService.getEventFinancials(eventId, String(grant.ownerId), false)];

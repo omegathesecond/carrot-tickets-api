@@ -4,6 +4,7 @@ import { OrganizerViewerGrantAudit } from '@models/organizerViewerGrantAudit.mod
 import { Event } from '@models/event.model';
 import { TicketSale } from '@models/ticketSale.model';
 import { EventFinancialsService } from '@services/eventFinancials.service';
+import { AnalyticsService } from '@services/analytics.service';
 import { TicketScan } from '@models/ticketScan.model';
 import { MarketApplication, MarketOpportunity } from '@/marketplace/models';
 import { resolvePlanParticipant } from '@utils/planParticipant.util';
@@ -97,13 +98,18 @@ describe('shared dashboard live grant and data scope', () => {
     await Controller.section(request('applications'), response(), jest.fn());
     expect(opportunities).toHaveBeenCalledWith({ organiserId: ownerId, eventId: { $in: [eventId] } });
   });
-  it('keeps report currencies and payment statuses separate with an owner/event match', async () => {
-    const aggregate = jest.spyOn(TicketSale, 'aggregate').mockResolvedValue([]);
-    await Controller.section(request('reports'), response(), jest.fn());
-    expect(aggregate).toHaveBeenCalledWith(expect.arrayContaining([
-      { $match: { vendorId: ownerId, eventId: { $in: [eventId] } } },
-      expect.objectContaining({ $group: expect.objectContaining({ _id: { eventId: '$eventId', currency: '$currency', paymentStatus: '$paymentStatus' } }) }),
-    ]));
+  it.each(['dashboard', 'reports'])('requires a granted event for %s analytics', async section => {
+    const revenue = jest.spyOn(AnalyticsService, 'getRevenueStats').mockResolvedValue({} as any);
+    const stats = jest.spyOn(AnalyticsService, 'getDashboardStats').mockResolvedValue({ totalRevenue: 1, ticketsSold: 1, activeEvents: 1, todayScans: 1, recentActivity: { secret: true } } as any);
+    const req = request(section); req.query.eventId = eventId; const res = response();
+    await Controller.section(req, res, jest.fn());
+    expect(revenue).toHaveBeenCalledWith({ vendorId: ownerId, eventId, isSuperAdmin: false });
+    if (section === 'dashboard') {
+      expect(stats).toHaveBeenCalledWith({ vendorId: ownerId, eventId, isSuperAdmin: false });
+      expect(JSON.stringify(res.json.mock.calls)).not.toContain('secret');
+    }
+    const missing = response(); await Controller.section(request(section), missing, jest.fn()); expect(missing.status).toHaveBeenCalledWith(400);
+    const wrong = request(section); wrong.query.eventId = 'eeeeeeeeeeeeeeeeeeeeeeee'; const denied = response(); await Controller.section(wrong, denied, jest.fn()); expect(denied.status).toHaveBeenCalledWith(403);
   });
   it('propagates audit failures without returning successful data', async () => {
     const error = new Error('audit failed'); jest.spyOn(OrganizerViewerGrantAudit, 'create').mockRejectedValue(error as never);

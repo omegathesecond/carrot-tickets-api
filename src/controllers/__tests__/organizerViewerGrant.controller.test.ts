@@ -1,9 +1,13 @@
+import mongoose from 'mongoose';
+import { OrganizerViewerGrantAudit } from '@models/organizerViewerGrantAudit.model';
+import { emitToRoom } from '@/realtime/emitter';
 import { OrganizerViewerGrantController as Controller } from '../organizerViewerGrant.controller';
 import { Buyer } from '@models/buyer.model';
 import { Event } from '@models/event.model';
 import { OrganizerViewerGrant } from '@models/organizerViewerGrant.model';
 import { resolveOperatorEventScope } from '@services/operatorEventScope.service';
 
+jest.mock('@/realtime/emitter', () => ({ emitToRoom: jest.fn() }));
 jest.mock('@services/operatorEventScope.service', () => ({ resolveOperatorEventScope: jest.fn() }));
 const owner = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const other = 'bbbbbbbbbbbbbbbbbbbbbbbb';
@@ -60,4 +64,26 @@ describe('organizer viewer grant owner routes', () => {
     await Controller.invite(request({ body: { buyerId: other, allEvents: true, eventIds: [], sections: ['settings'] } }), res, jest.fn());
     expect(res.status).toHaveBeenCalledWith(400);
   });
+  it.each([{ sourceVendorId: null, type: 'buyer', id: other }, { sourceVendorId: event, type: 'vendor', id: event }])('notifies only the revoked recipient actor', async ({ sourceVendorId, type, id }) => {
+    const session = { withTransaction: async (fn: () => Promise<void>) => fn(), endSession: jest.fn() };
+    jest.spyOn(mongoose, 'startSession').mockResolvedValue(session as any);
+    jest.spyOn(OrganizerViewerGrant, 'findOneAndUpdate').mockResolvedValue({ _id: event, buyerId: other } as any);
+    jest.spyOn(Buyer, 'findById').mockReturnValue({ select: () => ({ session: () => ({ lean: async () => ({ sourceVendorId }) }) }) } as any);
+    jest.spyOn(OrganizerViewerGrantAudit, 'create').mockResolvedValue([] as any);
+    const res = response(); await Controller.revoke(request({ params: { ownerId: owner, grantId: event } }), res, jest.fn());
+    expect(emitToRoom).toHaveBeenCalledWith(`actor:${type}:${id}`, 'dashboard:access-revoked', { grantId: event });
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+  it('surfaces a live delivery failure after the grant is revoked', async () => {
+    const session = { withTransaction: async (fn: () => Promise<void>) => fn(), endSession: jest.fn() };
+    jest.spyOn(mongoose, 'startSession').mockResolvedValue(session as any);
+    jest.spyOn(OrganizerViewerGrant, 'findOneAndUpdate').mockResolvedValue({ _id: event, buyerId: other } as any);
+    jest.spyOn(Buyer, 'findById').mockReturnValue({ select: () => ({ session: () => ({ lean: async () => ({ sourceVendorId: null }) }) }) } as any);
+    jest.spyOn(OrganizerViewerGrantAudit, 'create').mockResolvedValue([] as any);
+    jest.mocked(emitToRoom).mockImplementation(() => { throw new Error('Emitter unavailable'); });
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const res = response(); await Controller.revoke(request({ params: { ownerId: owner, grantId: event } }), res, jest.fn());
+    expect(res.status).toHaveBeenCalledWith(503); expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('Access was revoked') }));
+  });
+
 });

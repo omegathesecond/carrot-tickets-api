@@ -7,6 +7,7 @@ import { registerChannelHandlers } from './channelHandlers';
 import { registerDmHandlers } from './dmHandlers';
 import { trackConnection } from './presence';
 import { TicketsAuthService } from '@services/ticketsAuth.service';
+import { actorRoom } from './rooms';
 
 export interface RealtimeServer {
   httpServer: HttpServer;
@@ -27,6 +28,8 @@ export function createRealtimeServer(corsOrigins: CorsOrigin): RealtimeServer {
 
   io.use(socketAuthMiddleware);
   io.on('connection', (socket) => {
+    const actor = socket.data.actor;
+    void socket.join(actorRoom(actor.type, actor.id));
     const validateSession = async () => {
       await TicketsAuthService.verifyAndResolveSession(socket.handshake.auth['token']);
     };

@@ -1,3 +1,5 @@
+import { emitToRoom } from '@/realtime/emitter';
+import { actorRoom } from '@/realtime/rooms';
 import { NextFunction, Request, Response } from 'express';
 import mongoose from 'mongoose';
 import { Buyer } from '@models/buyer.model';
@@ -108,12 +110,23 @@ export class OrganizerViewerGrantController {
       const session = await mongoose.startSession();
       try {
         let grant: any;
+        let recipient: any;
         await session.withTransaction(async () => {
           const now = new Date();
           grant = await OrganizerViewerGrant.findOneAndUpdate({ _id: req.params.grantId, ownerId: ctx.ownerId, status: { $in: ['invited', 'accepted'] }, ...scopedFilter(ctx.allowed) }, { $set: { status: 'revoked', revokedAt: now } }, { new: true, session });
-          if (grant) await OrganizerViewerGrantAudit.create([{ grantId: grant._id, ownerId: ctx.ownerId, actorId: ctx.actorId, actorType: ctx.actorType, action: 'revoke', occurredAt: now }], { session });
+          if (grant) {
+            recipient = await Buyer.findById(grant.buyerId).select('sourceVendorId').session(session).lean();
+            await OrganizerViewerGrantAudit.create([{ grantId: grant._id, ownerId: ctx.ownerId, actorId: ctx.actorId, actorType: ctx.actorType, action: 'revoke', occurredAt: now }], { session });
+          }
         });
         if (!grant) { ApiResponseUtil.notFound(res, 'Active grant not found'); return; }
+        try {
+          if (!recipient) throw new Error('Recipient unavailable');
+          emitToRoom(actorRoom(recipient.sourceVendorId ? 'vendor' : 'buyer', String(recipient.sourceVendorId || grant.buyerId)), 'dashboard:access-revoked', { grantId: String(grant._id) });
+        } catch (error) {
+          console.error('Dashboard access revoked but live update failed', error);
+          res.status(503).json({ success: false, message: 'Access was revoked, but the live update failed. The viewer’s next access check will deny entry.' }); return;
+        }
         ApiResponseUtil.success(res, grant);
       } finally { await session.endSession(); }
     } catch (error) { next(error); }

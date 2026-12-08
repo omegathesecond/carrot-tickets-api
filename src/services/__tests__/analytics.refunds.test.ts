@@ -152,3 +152,23 @@ describe('per-ticket-type revenue excludes refunded tickets', () => {
     expect(res.sales.tagsPrinted).toBe(20);
   });
 });
+
+describe('event-scoped dashboard analytics', () => {
+  beforeAll(connectLedgerTestDb, 60000);
+  afterEach(clearTestDb);
+  afterAll(disconnectTestDb);
+  it('excludes another event and another owner from a selected event overview', async () => {
+    const { eventId } = await seedRefundScenario();
+    const otherEvent = await Event.create({ vendorId, name: 'Other', venue: 'V', eventDate: new Date(), startTime: new Date(), endTime: new Date(), status: EventStatus.PUBLISHED });
+    await saleDoc(otherEvent._id, { totalAmount: 5000 });
+    await saleDoc(eventId, { vendorId: new mongoose.Types.ObjectId(), totalAmount: 9000 });
+    const scoped = await AnalyticsService.getDashboardStats({ vendorId: vendorId.toString(), eventId: eventId.toString() });
+    expect(scoped.totalRevenue).toBe(950);
+    expect(scoped.ticketsSold).toBe(9);
+    expect(scoped.activeEvents).toBe(1);
+    expect(scoped.recentActivity.recentSales.every((sale: any) => String(sale.eventId?._id) === String(eventId))).toBe(true);
+    const revenue = await AnalyticsService.getRevenueStats({ vendorId: vendorId.toString(), eventId: eventId.toString() });
+    expect(revenue.totalRevenue).toBe(950);
+    expect(revenue.revenueByEvent.every(event => event.eventId === String(eventId))).toBe(true);
+  });
+});
