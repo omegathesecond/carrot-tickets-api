@@ -25,7 +25,7 @@ describe('shared dashboard live grant and data scope', () => {
   });
   it('resolves the accepted grant for this buyer and checks current event ownership', async () => {
     const res = response(); await Controller.section(request(), res, jest.fn());
-    expect(OrganizerViewerGrant.findOne).toHaveBeenCalledWith({ _id: grantId, buyerId, status: 'accepted' });
+    expect(OrganizerViewerGrant.findOne).toHaveBeenCalledWith(expect.objectContaining({ _id: grantId, buyerId, status: 'accepted' , $or: expect.any(Array) }));
     expect(Event.find).toHaveBeenCalledWith({ vendorId: ownerId, _id: { $in: [eventId] } });
     expect(OrganizerViewerGrantAudit.create).toHaveBeenCalledWith(expect.objectContaining({ grantId, ownerId, actorId: buyerId, action: 'view', section: 'events' }));
   });

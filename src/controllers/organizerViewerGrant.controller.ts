@@ -44,7 +44,9 @@ export class OrganizerViewerGrantController {
   static async invite(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const ctx = await context(req, res); if (!ctx) return;
-      const { buyerId, allEvents, eventIds, sections } = req.body;
+      const { buyerId, allEvents, eventIds, sections, expiresAt } = req.body;
+      const expiry = expiresAt === undefined ? undefined : new Date(expiresAt);
+      if (expiry && (!Number.isFinite(expiry.getTime()) || expiry.getTime() <= Date.now())) { ApiResponseUtil.badRequest(res, 'Expiry must be a future date'); return; }
       if (typeof buyerId !== 'string' || !mongoose.isValidObjectId(buyerId)) { ApiResponseUtil.badRequest(res, 'Invalid buyer'); return; }
       try { validateViewerScope({ allEvents, eventIds, sections }); } catch (error) { ApiResponseUtil.badRequest(res, (error as Error).message); return; }
       if (ctx.allowed !== null && (allEvents || !eventIds.every((id: string) => ctx.allowed!.includes(id)))) { ApiResponseUtil.forbidden(res, 'Event access denied'); return; }
@@ -55,7 +57,7 @@ export class OrganizerViewerGrantController {
           if (!await Buyer.exists({ _id: buyerId }).session(session)) throw Object.assign(new Error('Buyer not found'), { statusCode: 404 });
           if (!allEvents && await Event.countDocuments({ _id: { $in: eventIds }, vendorId: ctx.ownerId }).session(session) !== eventIds.length) throw Object.assign(new Error('Events must belong to organizer'), { statusCode: 400 });
           const now = new Date();
-          [grant] = await OrganizerViewerGrant.create([{ ownerId: ctx.ownerId, buyerId, allEvents, eventIds, sections, status: 'invited', invitedAt: now }], { session });
+          [grant] = await OrganizerViewerGrant.create([{ ownerId: ctx.ownerId, buyerId, allEvents, eventIds, sections, expiresAt: expiry, status: 'invited', invitedAt: now }], { session });
           await OrganizerViewerGrantAudit.create([{ grantId: grant._id, ownerId: ctx.ownerId, actorId: ctx.actorId, actorType: ctx.actorType, action: 'invite', occurredAt: now }], { session });
           await NotificationService.create('buyer', buyerId, 'dashboard_viewer_invite', 'Dashboard access invitation', 'You have been invited to view an organizer dashboard.', { grantId: String(grant._id), ownerId: ctx.ownerId }, session);
         });

@@ -6,6 +6,7 @@ import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
 import { NotificationService } from '@services/notification.service';
 import { Event } from '@models/event.model';
+import { liveViewerGrant } from '@services/organizerViewerPolicy';
 
 /** Recipient endpoints use the authenticated buyer identity, never an id supplied by the caller. */
 export class OrganizerViewerRecipientController {
@@ -13,7 +14,7 @@ export class OrganizerViewerRecipientController {
     try {
       const buyer = await resolveBuyerFromRequest(req);
       if (!buyer) { ApiResponseUtil.unauthorized(res, 'Buyer account not found'); return; }
-      const grants = await OrganizerViewerGrant.find({ buyerId: buyer._id, status: 'invited' }).sort({ invitedAt: -1 });
+      const grants = await OrganizerViewerGrant.find({ buyerId: buyer._id, status: 'invited', ...liveViewerGrant() }).sort({ invitedAt: -1 });
       const invitations = await Promise.all(grants.map(async grant => {
         const filter: Record<string, unknown> = { vendorId: grant.ownerId };
         if (!grant.allEvents) filter._id = { $in: grant.eventIds };
@@ -28,7 +29,7 @@ export class OrganizerViewerRecipientController {
     try {
       const buyer = await resolveBuyerFromRequest(req);
       if (!buyer) { ApiResponseUtil.unauthorized(res, 'Buyer account not found'); return; }
-      const grants = await OrganizerViewerGrant.find({ buyerId: buyer._id, status: 'accepted' }).sort({ acceptedAt: -1 });
+      const grants = await OrganizerViewerGrant.find({ buyerId: buyer._id, status: 'accepted', ...liveViewerGrant() }).sort({ acceptedAt: -1 });
       ApiResponseUtil.success(res, grants);
     } catch (error) { next(error); }
   }
@@ -52,7 +53,7 @@ export class OrganizerViewerRecipientController {
         await session.withTransaction(async () => {
           const now = new Date();
           grant = await OrganizerViewerGrant.findOneAndUpdate(
-            { _id: req.params.grantId, buyerId: buyer._id, status: 'invited' },
+            { _id: req.params.grantId, buyerId: buyer._id, status: 'invited', ...liveViewerGrant() },
             { $set: status === 'accepted' ? { status, acceptedAt: now } : { status } }, { new: true, session },
           );
           if (grant) await OrganizerViewerGrantAudit.create([{

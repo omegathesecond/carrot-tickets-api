@@ -7,7 +7,7 @@ import { MarketApplication, MarketOpportunity } from '@/marketplace/models';
 import { OrganizerViewerGrant } from '@models/organizerViewerGrant.model';
 import { OrganizerViewerGrantAudit } from '@models/organizerViewerGrantAudit.model';
 import { VIEWER_SECTIONS } from '@services/organizerViewerScope';
-import { viewerCanRead } from '@services/organizerViewerPolicy';
+import { liveViewerGrant, viewerCanRead } from '@services/organizerViewerPolicy';
 import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
 
@@ -30,14 +30,14 @@ export class OrganizerViewerDashboardController {
       }
       const page = req.query.page === undefined ? 1 : Number(req.query.page);
       if (!Number.isSafeInteger(page) || page < 1 || page > 100000) { ApiResponseUtil.badRequest(res, 'Invalid page'); return; }
-      const grant = await OrganizerViewerGrant.findOne({ _id: req.params.grantId, buyerId: buyer._id, status: 'accepted' });
+      const grant = await OrganizerViewerGrant.findOne({ _id: req.params.grantId, buyerId: buyer._id, status: 'accepted', ...liveViewerGrant() });
       if (!grant) { ApiResponseUtil.notFound(res, 'Shared dashboard not found or access revoked'); return; }
       if (!grant.sections.includes(section)) { ApiResponseUtil.forbidden(res, 'Section access denied'); return; }
       const filter: Record<string, unknown> = { vendorId: grant.ownerId };
       if (!grant.allEvents) filter._id = { $in: grant.eventIds };
       // Resolve from Event, never trust a stored ID after ownership changes.
       const events = await Event.find(filter).select('_id name venue eventDate status currency capacity totalTicketsSold').lean();
-      const scope = { status: grant.status, allEvents: grant.allEvents, eventIds: grant.eventIds.map(String), sections: grant.sections };
+      const scope = { status: grant.status, allEvents: grant.allEvents, eventIds: grant.eventIds.map(String), sections: grant.sections, expiresAt: grant.expiresAt };
       const visible = events.filter(event => viewerCanRead(scope, req.method, section, String(event._id)));
       const eventIds = visible.map(event => event._id);
       const dataFilter = { vendorId: grant.ownerId, eventId: { $in: eventIds } };

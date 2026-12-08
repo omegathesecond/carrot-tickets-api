@@ -18,12 +18,12 @@ describe('viewer invitation recipient', () => {
   it('lists only invitations for the authenticated buyer', async () => {
     const find = jest.spyOn(OrganizerViewerGrant, 'find').mockReturnValue({ sort: jest.fn().mockResolvedValue([]) } as any);
     await Controller.invitations(req(), res(), jest.fn());
-    expect(find).toHaveBeenCalledWith({ buyerId, status: 'invited' });
+    expect(find).toHaveBeenCalledWith(expect.objectContaining({ buyerId, status: 'invited' , $or: expect.any(Array) }));
   });
   it('lists only accepted shared dashboards for the authenticated buyer', async () => {
     const find = jest.spyOn(OrganizerViewerGrant, 'find').mockReturnValue({ sort: jest.fn().mockResolvedValue([]) } as any);
     await Controller.dashboards(req(), res(), jest.fn());
-    expect(find).toHaveBeenCalledWith({ buyerId, status: 'accepted' });
+    expect(find).toHaveBeenCalledWith(expect.objectContaining({ buyerId, status: 'accepted' , $or: expect.any(Array) }));
   });
   it('includes only the owner’s granted event names and posters in an invitation', async () => {
     const eventId = 'dddddddddddddddddddddddd';
@@ -42,7 +42,7 @@ describe('viewer invitation recipient', () => {
     const audit = jest.spyOn(OrganizerViewerGrantAudit, 'create').mockResolvedValue([] as any);
     const notification = jest.spyOn(NotificationService, 'create').mockResolvedValue(null);
     await Controller.accept(req(), res(), jest.fn());
-    expect(update).toHaveBeenCalledWith({ _id: grantId, buyerId, status: 'invited' }, expect.anything(), expect.objectContaining({ session }));
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ _id: grantId, buyerId, status: 'invited' , $or: expect.any(Array) }), expect.anything(), expect.objectContaining({ session }));
     expect(audit).toHaveBeenCalledWith([expect.objectContaining({ grantId, ownerId, actorId: buyerId, action: 'accept' })], { session });
     expect(notification).toHaveBeenCalledWith('vendor', ownerId, 'dashboard_viewer_accepted', expect.any(String), expect.any(String), expect.objectContaining({ grantId, actorId: buyerId }), session);
   });
@@ -62,7 +62,7 @@ describe('viewer invitation recipient', () => {
     const update = jest.spyOn(OrganizerViewerGrant, 'findOneAndUpdate').mockResolvedValue({ _id: grantId, ownerId } as any);
     const audit = jest.spyOn(OrganizerViewerGrantAudit, 'create').mockResolvedValue([] as any);
     await Controller.reject(req(), res(), jest.fn());
-    expect(update).toHaveBeenCalledWith({ _id: grantId, buyerId, status: 'invited' }, { $set: { status: 'rejected' } }, expect.objectContaining({ session }));
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ _id: grantId, buyerId, status: 'invited' , $or: expect.any(Array) }), { $set: { status: 'rejected' } }, expect.objectContaining({ session }));
     expect(audit).toHaveBeenCalledWith([expect.objectContaining({ action: 'reject', actorId: buyerId })], { session });
   });
 

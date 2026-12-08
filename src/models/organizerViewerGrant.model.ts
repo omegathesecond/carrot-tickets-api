@@ -12,6 +12,7 @@ export interface OrganizerViewerGrant {
   invitedAt: Date;
   acceptedAt?: Date;
   revokedAt?: Date;
+  expiresAt?: Date;
 }
 
 const schema = new Schema<OrganizerViewerGrant>({
@@ -24,6 +25,7 @@ const schema = new Schema<OrganizerViewerGrant>({
   invitedAt: { type: Date, required: true, immutable: true },
   acceptedAt: Date,
   revokedAt: Date,
+  expiresAt: Date,
 }, { timestamps: true });
 schema.index({ ownerId: 1, buyerId: 1 }, { unique: true, partialFilterExpression: { status: { $in: ['invited', 'accepted'] } } });
 schema.index({ buyerId: 1, status: 1 });

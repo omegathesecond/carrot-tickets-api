@@ -14,6 +14,11 @@ describe('organizer viewer policy', () => {
     for (const status of ['invited', 'revoked'] as const)
       expect(viewerCanRead({ ...scoped, status }, 'GET', 'attendance', 'event-a')).toBe(false);
   });
+  it('denies access at and after expiry', () => {
+    const now = Date.now();
+    expect(viewerCanRead({ ...scoped, expiresAt: new Date(now - 1000) }, 'GET', 'attendance', 'event-a')).toBe(false);
+    expect(viewerCanRead({ ...scoped, expiresAt: new Date(now + 60000) }, 'GET', 'attendance', 'event-a')).toBe(true);
+  });
   it('allows aggregate reads only for all-event grants', () => {
     expect(viewerCanRead({ ...scoped, allEvents: true }, 'GET', 'attendance')).toBe(true);
   });
