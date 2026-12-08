@@ -34,7 +34,14 @@ it('resolves a scoped accepted grant on each request and immediately denies revo
   const eventFind = jest.spyOn(Event, 'find').mockReturnValue(chain([{ _id: event, name: 'Owned event' }]) as any);
   const res = await request(app).get(`${base}/sections/events`).set(token).expect(200);
   expect(res.body.data.rows).toHaveLength(1);
-  expect(find).toHaveBeenCalledWith({ _id: grantId, buyerId: buyer, status: 'accepted' });
+  expect(find).toHaveBeenCalledWith({
+    _id: grantId, buyerId: buyer, status: 'accepted',
+    $or: [
+      { expiresAt: { $exists: false } },
+      { expiresAt: null },
+      { expiresAt: { $gt: expect.any(Date) } },
+    ],
+  });
   expect(eventFind).toHaveBeenCalledWith({ vendorId: owner, _id: { $in: [event] } });
   await request(app).get(`${base}/sections/events`).set(token).expect(404);
 });
