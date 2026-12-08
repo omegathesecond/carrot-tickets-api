@@ -8,6 +8,9 @@ import { resolveUpdateAuthor } from '@services/updateAuthor';
 import { validateCreateItems } from '@utils/updateCreate.util';
 import { validateWhatsHotFields } from '@utils/whatsHotCreate.util';
 import { Update } from '@models/update.model';
+import { resolveDownloadMedia } from '@services/updateDownload.service';
+import { createDownloadCopy } from '@services/transcode.client';
+import { consumeToken } from '@utils/rateLimit.util';
 import type { UpdateAuthorType, UpdateCategory } from '@interfaces/update.interface';
 import { UPDATE_CATEGORIES } from '@interfaces/update.interface';
 
@@ -155,6 +158,33 @@ export class UpdateController {
       return ApiResponseUtil.success(res, UpdateController.dto(updated, undefined, UpdateController.isActorAuthor(updated, actor)));
     } catch (err: any) {
       return ApiResponseUtil.error(res, err?.message || 'Failed to update', 500);
+    }
+  }
+
+  static async download(req: Request, res: Response): Promise<any> {
+    const id = String(req.params['id']);
+    const index = Number(req.params['index']);
+    const surface = req.query['surface'];
+    if (!HEX24.test(id) || !Number.isInteger(index) || index < 0 || !['home', 'discover'].includes(String(surface))) {
+      return ApiResponseUtil.validationError(res, 'Invalid media request');
+    }
+    try {
+      if (req.headers.authorization && !(req as any).ticketsUser) return ApiResponseUtil.unauthorized(res, 'Please sign in again');
+      const actor = await resolveActorFromRequest(req);
+      if (!consumeToken(`media-download:${actor?.id || req.ip}`, 10, 1 / 15)) return ApiResponseUtil.error(res, 'Too many downloads. Please try again shortly.', 429);
+      const media = await resolveDownloadMedia(id, index, surface as 'home' | 'discover', actor);
+      const copy = await createDownloadCopy(media.key, media.kind, media.source);
+      // A post can be deleted, moderated or blocked while a video is encoding.
+      const current = await resolveDownloadMedia(id, index, surface as 'home' | 'discover', actor);
+      if (current.key !== media.key || current.kind !== media.kind || current.source !== media.source) return ApiResponseUtil.notFound(res, 'Media unavailable');
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('Content-Type', copy.type);
+      res.setHeader('Content-Disposition', `attachment; filename="carrot-${id}-${index + 1}.${copy.extension}"`);
+      return res.send(copy.bytes);
+    } catch (err: any) {
+      if (err?.statusCode === 404 || err?.status === 404) return ApiResponseUtil.notFound(res, 'Media unavailable');
+      console.error('Download copy failed:', err);
+      return ApiResponseUtil.error(res, 'Could not download media. Please try again.', 500);
     }
   }
 

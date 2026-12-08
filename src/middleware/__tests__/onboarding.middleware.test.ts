@@ -36,6 +36,11 @@ describe.each(['buyer', 'vendor'] as const)('%s server onboarding', (type) => {
     expect(res.body.reached).toBe(true);
     expect(status).not.toHaveBeenCalled();
   });
+  it('allows account search without a follow requirement', async () => {
+    status.mockRejectedValue(new Error('Social onboarding unavailable'));
+    expect((await request(app).get(`${social}/users/search?q=alice`).set('Authorization', 'Bearer valid')).status).toBe(200);
+    expect(status).not.toHaveBeenCalled();
+  });
   it.each(['/api/community/111111111111111111111111', '/api/community/111111111111111111111111/members', '/api/community/111111111111111111111111/questions', '/api/community/channels/222222222222222222222222/messages', '/api/community/channels/222222222222222222222222/pins'])('allows event community read %s', async (path) => {
     expect((await request(app).get(path).set('Authorization', 'Bearer valid')).status).toBe(200);
     expect(status).not.toHaveBeenCalled();
