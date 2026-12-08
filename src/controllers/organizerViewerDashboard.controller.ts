@@ -54,7 +54,7 @@ export class OrganizerViewerDashboardController {
         total = selected.length;
       } else if (section === 'applications') {
         const opportunityFilter: Record<string, unknown> = { organiserId: grant.ownerId };
-        opportunityFilter.eventId = { $in: grant.allEvents && !eventId ? [...eventIds, null] : eventIds };
+        opportunityFilter.eventId = { $in: eventIds };
         const opportunities = await MarketOpportunity.find(opportunityFilter).select('_id').lean();
         const applicationFilter = { organiserId: grant.ownerId, opportunityId: { $in: opportunities.map(item => item._id) } };
         rows = await MarketApplication.find(applicationFilter)

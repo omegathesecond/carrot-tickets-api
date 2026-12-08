@@ -77,6 +77,14 @@ describe('shared dashboard live grant and data scope', () => {
     expect(applications).toHaveBeenCalledWith({ organiserId: ownerId, opportunityId: { $in: [opportunityId] } });
     expect(q.select.mock.calls[0][0]).not.toMatch(/(?:^|\s)(?:paymentProof|certificates|terms|file)(?:[.\s]|$)/);
   });
+  it('does not expose non-event opportunities even when all events are shared', async () => {
+    jest.spyOn(OrganizerViewerGrant, 'findOne').mockResolvedValue({ ...grant(), allEvents: true, eventIds: [] } as any);
+    const opportunities = jest.spyOn(MarketOpportunity, 'find').mockReturnValue(chain([]));
+    jest.spyOn(MarketApplication, 'find').mockReturnValue(chain([]));
+    jest.spyOn(MarketApplication, 'countDocuments').mockResolvedValue(0 as never);
+    await Controller.section(request('applications'), response(), jest.fn());
+    expect(opportunities).toHaveBeenCalledWith({ organiserId: ownerId, eventId: { $in: [eventId] } });
+  });
   it('keeps report currencies and payment statuses separate with an owner/event match', async () => {
     const aggregate = jest.spyOn(TicketSale, 'aggregate').mockResolvedValue([]);
     await Controller.section(request('reports'), response(), jest.fn());
