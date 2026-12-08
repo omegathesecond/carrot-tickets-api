@@ -8,7 +8,7 @@ import { Follow } from '@models/follow.model';
 import { Buyer } from '@models/buyer.model';
 import { Vendor } from '@models/vendor.model';
 import { updatesR2 } from '@utils/updatesR2';
-import { triggerTranscode } from '@services/transcode.client';
+import { triggerTranscode, TranscodeDispatchRejected } from '@services/transcode.client';
 import { awardStoryPointsIfEligible } from '@services/storyPoints.service';
 import { BlockService } from '@services/block.service';
 import { NotificationService } from '@services/notification.service';
@@ -120,7 +120,20 @@ export async function finalizeStory(id: string): Promise<IStory> {
       { new: true },
     );
     if (!claimed) return (await Story.findById(id))!;
-    triggerTranscode({ id: claimed.id, media: [{ rawKey: claimed.media!.rawKey }], collection: 'stories' }).catch((err: any) => console.error('triggerTranscode (story) failed:', err?.message));
+    triggerTranscode({ id: claimed.id, media: [{ rawKey: claimed.media!.rawKey }], collection: 'stories' }).catch(async (err: any) => {
+      console.error('triggerTranscode (story) failed:', err?.message);
+      // A lost response may have accepted the job. Do not mark it as a
+      // confirmed rejection and invite an immediate duplicate dispatch.
+      if (!(err instanceof TranscodeDispatchRejected)) return;
+      try {
+        await Story.updateOne(
+          { _id: claimed._id, 'media.status': 'processing', 'media.processingStartedAt': claimed.media!.processingStartedAt },
+          { $set: { 'media.status': 'failed', 'media.error': 'Video processing could not be started. Please retry.' } },
+        );
+      } catch (writeErr) {
+        console.error('Could not record story dispatch failure:', writeErr);
+      }
+    });
     return claimed;
   }
   await finalizeMediaOnStory(story, story.kind);

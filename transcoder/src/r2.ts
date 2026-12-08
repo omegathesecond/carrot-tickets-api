@@ -7,9 +7,11 @@ const client = new S3Client({
 });
 const bucket = process.env.UPDATES_R2_BUCKET_NAME!;
 
-export async function getObject(key: string): Promise<Buffer> {
+export async function getObject(key: string, maxBytes: number): Promise<Buffer> {
   const r = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
-  const chunks: Buffer[] = []; for await (const c of r.Body as any) chunks.push(Buffer.from(c)); return Buffer.concat(chunks);
+  const chunks: Buffer[] = []; let size = 0;
+  for await (const c of r.Body as any) { const chunk = Buffer.from(c); size += chunk.length; if (size > maxBytes) throw new Error('Media exceeds size limit'); chunks.push(chunk); }
+  return Buffer.concat(chunks);
 }
 
 export async function putObject(key: string, body: Buffer, contentType: string): Promise<void> {

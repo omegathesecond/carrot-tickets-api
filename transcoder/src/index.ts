@@ -1,4 +1,5 @@
 import express from 'express';
+import { makeDownloadCopy } from './downloadCopy';
 import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
@@ -9,8 +10,28 @@ import { renditionKeyPrefix, readyUpdateOps, failedUpdateOps, type MediaCollecti
 import { applyResult } from './writeResult';
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: '7mb' }));
 app.get('/health', (_req, res) => res.status(200).json({ ok: true }));
+
+let activeDownloads = 0;
+app.post('/download-copy', async (req, res) => {
+  const secret = process.env.TRANSCODER_SHARED_SECRET;
+  if (!secret || req.header('x-transcoder-secret') !== secret) return res.status(401).json({ error: 'unauthorized' });
+  const { key, kind, avatar } = req.body || {};
+  const validAvatar = kind === 'image' && typeof key === 'string' && /^buyers\/[a-f0-9]{24}\/avatar\/\d{13}-avatar\.[a-zA-Z0-9_]+$/.test(key) && typeof avatar === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(avatar) && Buffer.byteLength(avatar, 'base64') <= 5 * 1024 * 1024;
+  if (!validAvatar && (typeof key !== 'string' || !/^updates\/(raw\/[a-zA-Z0-9.-]+|ready\/[a-f0-9]{24}\/720\.mp4)$/.test(key) || !['image', 'video'].includes(kind) || avatar !== undefined)) {
+    return res.status(400).json({ error: 'invalid media' });
+  }
+  if (activeDownloads >= 2) return res.status(503).json({ error: 'busy' });
+  activeDownloads++;
+  try {
+    const copy = await makeDownloadCopy(key, kind, validAvatar ? Buffer.from(avatar, 'base64') : undefined);
+    return res.type(copy.type).set('X-Media-Extension', copy.extension).send(copy.bytes);
+  } catch (error) {
+    console.error('Download copy failed:', error);
+    return res.status(500).json({ error: 'processing failed' });
+  } finally { activeDownloads--; }
+});
 
 app.post('/transcode', async (req, res) => {
   const secret = process.env.TRANSCODER_SHARED_SECRET;
@@ -34,7 +55,7 @@ async function transcode(updateId: string, rawKey: string, collection: MediaColl
     if (collection === 'stories') await applyResult(Model, updateId, collection, { 'media.processingStep': step });
   };
   try {
-    await fs.writeFile(input, await getObject(rawKey));
+    await fs.writeFile(input, await getObject(rawKey, Infinity));
     await progress(1);
     const p720 = path.join(dir, '720.mp4'); const p480 = path.join(dir, '480.mp4'); const pj = path.join(dir, 'poster.jpg');
     await runFfmpeg(buildRenditionArgs(input, p720, 1280));

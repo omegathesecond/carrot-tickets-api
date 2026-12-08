@@ -19,7 +19,7 @@ jest.mock('@utils/updatesR2', () => ({
   },
 }));
 const mockTriggerTranscode = jest.fn().mockResolvedValue(undefined);
-jest.mock('@services/transcode.client', () => ({ triggerTranscode: (...a: any[]) => mockTriggerTranscode(...a) }));
+jest.mock('@services/transcode.client', () => ({ triggerTranscode: (...a: any[]) => mockTriggerTranscode(...a), TranscodeDispatchRejected: class TranscodeDispatchRejected extends Error {} }));
 jest.mock('@services/push.service', () => ({
   PushService: { sendToBuyer: jest.fn().mockResolvedValue(undefined) },
 }));
@@ -77,6 +77,19 @@ describe('story.service', () => {
       expect(retry.media!.status).toBe('ready');
       expect(await Story.countDocuments()).toBe(1);
       expect(mockTriggerTranscode).toHaveBeenCalledTimes(1);
+    });
+
+    it('surfaces a dispatch failure and retries the same story', async () => {
+      const { TranscodeDispatchRejected } = require('@services/transcode.client');
+      mockTriggerTranscode.mockRejectedValueOnce(new TranscodeDispatchRejected('dispatch rejected'));
+      const { story } = await createStory({ actor: { type: 'buyer', id: buyerId() }, kind: 'video', ext: 'mp4', contentType: 'video/mp4' });
+      await finalizeStory(story.id);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect((await Story.findById(story.id))!.media!.status).toBe('failed');
+      await finalizeStory(story.id);
+      expect((await Story.findById(story.id))!.media!.status).toBe('processing');
+      expect(await Story.countDocuments({ _id: story.id })).toBe(1);
+      expect(mockTriggerTranscode).toHaveBeenCalledTimes(2);
     });
 
     it('claims concurrent duplicate finalizations once', async () => {
