@@ -8,7 +8,7 @@ import { buildRenditionArgs, buildPosterArgs, runFfmpeg, buildProbeArgs, runProb
 import { connect, Update, StoryTarget, EventPlanMessageTarget } from './db';
 import { renditionKeyPrefix, readyUpdateOps, failedUpdateOps, type MediaCollection } from './mediaTarget';
 import { applyResult } from './writeResult';
-import { claimStoryAttempt } from './storyClaim';
+import { claimMediaAttempt } from './storyClaim';
 import { randomUUID } from 'crypto';
 
 const app = express();
@@ -46,13 +46,13 @@ app.post('/transcode', async (req, res) => {
     collection === 'stories' ? 'stories' : collection === 'eventPlanMessages' ? 'eventPlanMessages' : 'updates';
   let storyAttempt: Date | undefined;
   let owner: string | undefined;
-  if (target === 'stories') {
+  if (target === 'stories' || target === 'updates') {
     storyAttempt = new Date(attempt);
     if (!attempt || Number.isNaN(storyAttempt.getTime())) return res.status(400).json({ error: 'valid story attempt required' });
     try {
       await connect();
       owner = randomUUID();
-      const claim = await claimStoryAttempt(StoryTarget, updateId, rawKey, storyAttempt, owner);
+      const claim = await claimMediaAttempt(target === 'stories' ? StoryTarget : Update, updateId, rawKey, storyAttempt, owner, target === 'stories' ? 'media' : 'media.0');
       if (claim === 'existing') return res.status(202).json({ accepted: true });
       if (claim === 'stale') return res.status(409).json({ error: 'story attempt is no longer processing' });
     } catch (error) {
@@ -69,13 +69,14 @@ async function transcode(updateId: string, rawKey: string, collection: MediaColl
   const Model = collection === 'stories' ? StoryTarget : collection === 'eventPlanMessages' ? EventPlanMessageTarget : Update;
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tc-'));
   const controller = new AbortController();
+  const mediaPrefix = collection === 'stories' ? 'media' : 'media.0';
   let heartbeatPending = false;
   const heartbeat = attempt ? setInterval(() => {
     if (heartbeatPending) return;
     heartbeatPending = true;
     let deadline: ReturnType<typeof setTimeout>;
     Promise.race([
-      applyResult(Model, updateId, collection, { 'media.transcodeHeartbeatAt': new Date() }, attempt, owner),
+      applyResult(Model, updateId, collection, { [`${mediaPrefix}.transcodeHeartbeatAt`]: new Date() }, attempt, owner),
       new Promise<never>((_, reject) => { deadline = setTimeout(() => reject(new Error('heartbeat timed out')), 30000); }),
     ]).catch((e) => { console.error('story transcode heartbeat failed:', e?.message); controller.abort(); })
       .finally(() => { clearTimeout(deadline); heartbeatPending = false; });
@@ -83,7 +84,7 @@ async function transcode(updateId: string, rawKey: string, collection: MediaColl
   heartbeat?.unref();
   const input = path.join(dir, 'in');
   const progress = async (step: number) => {
-    if (collection === 'stories') await applyResult(Model, updateId, collection, { 'media.processingStep': step, 'media.transcodeHeartbeatAt': new Date(), 'media.transcodeProgressAt': new Date(), 'media.status': 'processing' }, attempt, owner);
+    if (attempt) await applyResult(Model, updateId, collection, { [`${mediaPrefix}.processingStep`]: step, [`${mediaPrefix}.transcodeHeartbeatAt`]: new Date(), [`${mediaPrefix}.transcodeProgressAt`]: new Date(), [`${mediaPrefix}.status`]: 'processing' }, attempt, owner);
   };
   try {
     await fs.writeFile(input, await getObject(rawKey, Infinity, attempt ? controller.signal : undefined));

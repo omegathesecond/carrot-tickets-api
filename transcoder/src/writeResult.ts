@@ -33,7 +33,8 @@ export async function applyResult(
   attempt?: Date,
   owner?: string,
 ): Promise<void> {
-  const res = await model.updateOne(attempt ? { _id: id, 'media.processingStartedAt': attempt, 'media.transcodeOwner': owner, 'media.status': { $in: ['processing', 'stalled'] } } : { _id: id }, { $set: ops });
+  const prefix = collection === 'stories' ? 'media' : 'media.0';
+  const res = await model.updateOne(attempt ? { _id: id, ...(collection === 'updates' ? { status: 'active' } : {}), [`${prefix}.processingStartedAt`]: attempt, [`${prefix}.transcodeOwner`]: owner, [`${prefix}.status`]: { $in: ['processing', 'stalled'] } } : { _id: id }, { $set: ops });
   if (res.matchedCount === 0) {
     if (attempt) throw new Error(`transcode result discarded: no document matched the active story attempt for ${id}`);
     throw new Error(

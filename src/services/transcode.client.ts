@@ -43,58 +43,39 @@ export async function triggerTranscode(target: Transcodable): Promise<void> {
   if (!res.ok) throw new Error(`Transcoder responded ${res.status}`);
 }
 
-export async function reconcileStuckUpdates(): Promise<void> {
-  const now = Date.now();
-  const retryBefore = new Date(now - 10 * 60000);
-  const failBefore = new Date(now - 30 * 60000);
-  const stuck = await Update.find({ kind: 'video', status: 'active', 'media.status': 'processing' }).select('_id media createdAt').lean();
-  for (const u of stuck) {
-    const started = u.media?.[0]?.processingStartedAt ? new Date(u.media[0].processingStartedAt).getTime() : new Date(u.createdAt).getTime();
-    if (!u.media?.[0]?.processingStartedAt && started < failBefore.getTime()) {
-      await Update.updateOne({ _id: u._id, 'media.0.processingStartedAt': { $exists: false }, 'media.0.status': 'processing' }, { $set: { 'media.0.status': 'failed', 'media.0.error': 'upload timed out' } });
-    } else if (u.media?.[0]?.processingStartedAt && started < failBefore.getTime()) {
-      await Update.updateOne({ _id: u._id, status: 'active', 'media.0.status': 'processing', 'media.0.processingStartedAt': u.media[0].processingStartedAt }, { $set: { 'media.0.status': 'failed', 'media.0.error': 'transcode timed out' } });
-    } else if (u.media?.[0]?.processingStartedAt && started < retryBefore.getTime()) {
-      const full = await Update.findById(u._id);
-      if (full) triggerTranscode({ id: full.id, media: full.media, collection: 'updates' }).catch((e) => console.error('re-trigger transcode failed:', e?.message));
-    }
+async function reconcileAttempt(model: any, id: unknown, media: { rawKey: string; processingStartedAt?: Date; transcodeClaimedAt?: Date; transcodeHeartbeatAt?: Date; transcodeClaims?: number }, prefix: 'media' | 'media.0', collection: 'stories' | 'updates', now: number): Promise<void> {
+  if (!media.processingStartedAt) return;
+  const started = new Date(media.processingStartedAt).getTime();
+  const identity = { _id: id, ...(collection === 'updates' ? { status: 'active' } : {}), [`${prefix}.status`]: { $in: ['processing', 'stalled'] }, [`${prefix}.processingStartedAt`]: media.processingStartedAt };
+  const staleHeartbeat = new Date(now - 3 * 60000);
+  if (started < now - 10 * 60000) {
+    await model.updateOne({ ...identity, [`${prefix}.transcodeClaimedAt`]: { $exists: false } }, { $set: { [`${prefix}.status`]: 'failed', [`${prefix}.error`]: 'Video processing could not be started. Please retry.' } });
+    await model.updateOne({ ...identity, [`${prefix}.transcodeHeartbeatAt`]: { $lt: staleHeartbeat }, $or: [{ [`${prefix}.transcodeClaims`]: { $gte: 3 } }, { [`${prefix}.processingStartedAt`]: { $lt: new Date(now - 30 * 60000) } }] }, { $set: { [`${prefix}.status`]: 'failed', [`${prefix}.error`]: 'Video processing stopped. Please retry.' } });
+    await model.updateOne({ ...identity, [`${prefix}.transcodeClaimedAt`]: { $exists: true }, $or: [{ [`${prefix}.transcodeHeartbeatAt`]: { $lt: staleHeartbeat } }, { [`${prefix}.transcodeHeartbeatAt`]: { $exists: false }, [`${prefix}.transcodeClaimedAt`]: { $lt: staleHeartbeat } }, { [`${prefix}.transcodeProgressAt`]: { $lt: new Date(now - 10 * 60000) } }] }, { $set: { [`${prefix}.status`]: 'stalled', [`${prefix}.error`]: 'Processing status is unconfirmed. Retry to check again.' } });
+  }
+  const retryUnclaimed = !media.transcodeClaimedAt && started >= now - 10 * 60000 && started < now - 2 * 60000;
+  const retryStale = media.transcodeClaimedAt && (media.transcodeClaims ?? 0) < 3 && started >= now - 30 * 60000 && media.transcodeHeartbeatAt && new Date(media.transcodeHeartbeatAt).getTime() < staleHeartbeat.getTime();
+  if (retryUnclaimed || retryStale) {
+    triggerTranscode({ id, media: [{ rawKey: media.rawKey }], collection, attempt: media.processingStartedAt }).catch((e) => console.error(`recover transcode (${collection}) failed:`, e?.message));
   }
 }
 
-/**
- * Same sweep as reconcileStuckUpdates, for Story's single embedded `media`
- * doc instead of Update's `media` array. Without this, a video Story whose
- * transcode job crashed (or never got dispatched — a transient
- * TRANSCODER_URL misconfig, a dropped request) stays 'processing' until its
- * 48h TTL quietly deletes it — the author never learns it failed. This flips
- * Unclaimed dispatches fail after ten minutes. A stale claim is redispatched
- * with the same attempt; the transcoder atomically transfers ownership and
- * fences writes and rendition keys from the old worker.
- */
+export async function reconcileStuckUpdates(): Promise<void> {
+  const now = Date.now();
+  const stuck = await Update.find({ kind: 'video', status: 'active', 'media.status': { $in: ['processing', 'stalled'] } }).select('_id media updatedAt').lean();
+  for (const u of stuck) {
+    const media = u.media?.[0];
+    if (!media) continue;
+    if (!media.processingStartedAt && new Date(u.updatedAt).getTime() < now - 30 * 60000) {
+      await Update.updateOne({ _id: u._id, status: 'active', updatedAt: { $lt: new Date(now - 30 * 60000) }, 'media.0.processingStartedAt': { $exists: false }, 'media.0.status': 'processing' }, { $set: { 'media.0.status': 'failed', 'media.0.error': 'upload timed out' } });
+    } else await reconcileAttempt(Update, u._id, media, 'media.0', 'updates', now);
+  }
+}
+
 export async function reconcileStuckStories(): Promise<void> {
   const now = Date.now();
-  const retryBefore = new Date(now - 2 * 60000);
-  const failBefore = new Date(now - 10 * 60000);
-  const recoveryDeadline = new Date(now - 30 * 60000);
   const stuck = await Story.find({ kind: 'video', 'media.status': { $in: ['processing', 'stalled'] } }).select('_id media').lean();
-  for (const s of stuck) {
-    const started = s.media?.processingStartedAt ? new Date(s.media.processingStartedAt).getTime() : now;
-    if (started < failBefore.getTime()) {
-      const identity = { _id: s._id, 'media.status': { $in: ['processing', 'stalled'] }, 'media.processingStartedAt': s.media?.processingStartedAt };
-      await Story.updateOne({ ...identity, 'media.transcodeClaimedAt': { $exists: false } }, { $set: { 'media.status': 'failed', 'media.error': 'Video processing could not be started. Please retry.' } });
-      const staleHeartbeat = new Date(now - 3 * 60000);
-      await Story.updateOne({ ...identity, 'media.transcodeHeartbeatAt': { $lt: staleHeartbeat }, $or: [{ 'media.transcodeClaims': { $gte: 3 } }, { 'media.processingStartedAt': { $lt: recoveryDeadline } }] }, { $set: { 'media.status': 'failed', 'media.error': 'Video processing stopped. Please retry.' } });
-      await Story.updateOne({ ...identity, 'media.transcodeClaimedAt': { $exists: true }, $or: [{ 'media.transcodeHeartbeatAt': { $lt: staleHeartbeat } }, { 'media.transcodeHeartbeatAt': { $exists: false }, 'media.transcodeClaimedAt': { $lt: staleHeartbeat } }, { 'media.transcodeProgressAt': { $lt: failBefore } }] }, { $set: { 'media.status': 'stalled', 'media.error': 'Processing status is unconfirmed. Retry to check again.' } });
-      if (s.media?.transcodeClaimedAt && (s.media.transcodeClaims ?? 0) < 3 && started >= recoveryDeadline.getTime() && s.media?.transcodeHeartbeatAt && new Date(s.media.transcodeHeartbeatAt).getTime() < staleHeartbeat.getTime() && s.media.processingStartedAt) {
-        triggerTranscode({ id: s._id, media: [{ rawKey: s.media.rawKey }], collection: 'stories', attempt: s.media.processingStartedAt }).catch((e) => console.error('recover transcode (story) failed:', e?.message));
-      }
-    } else if (started < retryBefore.getTime()) {
-      const full = await Story.findById(s._id);
-      // kind:'video' in the query above guarantees media is present — only
-      // 'if_i_go' Stories can ever have no media (see @models/story.model).
-      if (full?.media?.processingStartedAt) triggerTranscode({ id: full.id, media: [{ rawKey: full.media.rawKey }], collection: 'stories', attempt: full.media.processingStartedAt }).catch((e) => console.error('re-trigger transcode (story) failed:', e?.message));
-    }
-  }
+  for (const s of stuck) if (s.media) await reconcileAttempt(Story, s._id, s.media, 'media', 'stories', now);
 }
 
 /** Generate a transient watermarked copy; the transcoder never writes the source. */
