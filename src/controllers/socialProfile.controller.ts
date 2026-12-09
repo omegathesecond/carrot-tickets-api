@@ -1,3 +1,4 @@
+import { hasUploadedProfilePhoto } from '@utils/profilePhoto.util';
 import { Request, Response } from 'express';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
 import { Buyer, IBuyer } from '@models/buyer.model';
@@ -53,6 +54,7 @@ export class SocialProfileController {
       // of only after a rejected save.
       nextNameChangeAt: lockedUntil ? lockedUntil.toISOString() : null,
       avatarUrl: buyer.avatarUrl ?? null,
+      hasUploadedProfilePhoto: hasUploadedProfilePhoto('buyer', String(buyer._id), buyer.avatarUrl),
       bio: buyer.bio ?? null,
       dmPrivacy: buyer.dmPrivacy,
       notificationPrefs: buyer.notificationPrefs,

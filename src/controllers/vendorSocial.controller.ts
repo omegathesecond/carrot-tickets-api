@@ -1,3 +1,4 @@
+import { hasUploadedProfilePhoto } from '@utils/profilePhoto.util';
 import { Request, Response } from 'express';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
 import { Vendor } from '@models/vendor.model';
@@ -54,6 +55,7 @@ export class VendorSocialController {
         businessName: vendor.businessName,
         slug: (vendor as any).slug ?? null,
         logoUrl: vendor.logoUrl ?? null,
+        hasUploadedProfilePhoto: hasUploadedProfilePhoto('vendor', String(vendor._id), vendor.logoUrl),
         bio: vendor.bio ?? null,
         operatorType: (vendor as any).operatorType,
         followerCount,
