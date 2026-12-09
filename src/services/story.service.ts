@@ -1,3 +1,4 @@
+import { hasUploadedProfilePhoto } from '@utils/profilePhoto.util';
 import { ensureUsername } from '@utils/username.util';
 import { BuyerPresence } from '@models/buyerPresence.model';
 import { PRESENCE_STALE_MS } from '@utils/buyerOnline.util';
@@ -434,7 +435,7 @@ export interface StoryGroupDto {
   // lives on the shared shape like the other author DTOs above (StoryViewerDto,
   // StoryLikerDto) so the client can build a profile link straight off the
   // author it already has, without a second round-trip.
-  author: { type: 'buyer' | 'organizer'; id: string; name: string | null; username: string | null; avatarUrl: string | null };
+  author: { type: 'buyer' | 'organizer'; id: string; name: string | null; username: string | null; avatarUrl: string | null; hasUploadedProfilePhoto: boolean };
   items: StoryItemDto[];
   seen: boolean;
   isOwn: boolean;
@@ -547,8 +548,8 @@ export async function listForViewer(actor: SocialActor | null): Promise<StoryGro
     if (!group) {
       const isOwn = isOwnStory;
       const author = s.authorType === 'vendor'
-        ? { type: 'organizer' as const, id: String(s.authorId), name: vMap.get(String(s.authorId))?.businessName ?? 'Organizer', username: null, avatarUrl: vMap.get(String(s.authorId))?.logoUrl ?? null }
-        : { type: 'buyer' as const, id: String(s.authorId), name: bMap.get(String(s.authorId))?.name ?? bMap.get(String(s.authorId))?.username ?? null, username: bMap.get(String(s.authorId))?.username ?? null, avatarUrl: bMap.get(String(s.authorId))?.avatarUrl ?? null };
+        ? { type: 'organizer' as const, id: String(s.authorId), name: vMap.get(String(s.authorId))?.businessName ?? 'Organizer', username: null, avatarUrl: vMap.get(String(s.authorId))?.logoUrl ?? null, hasUploadedProfilePhoto: hasUploadedProfilePhoto('vendor', String(s.authorId), vMap.get(String(s.authorId))?.logoUrl) }
+        : { type: 'buyer' as const, id: String(s.authorId), name: bMap.get(String(s.authorId))?.name ?? bMap.get(String(s.authorId))?.username ?? null, username: bMap.get(String(s.authorId))?.username ?? null, avatarUrl: bMap.get(String(s.authorId))?.avatarUrl ?? null, hasUploadedProfilePhoto: hasUploadedProfilePhoto('buyer', String(s.authorId), bMap.get(String(s.authorId))?.avatarUrl) };
       group = { author, items: [], seen: true, isOwn, latestCreatedAt: 0 };
       groups.set(key, group);
     }
@@ -589,7 +590,7 @@ export async function listOnlineForViewer(actor: SocialActor) {
   const excluded = new Set([...blocked, ...blockers, ...(actor.type === 'buyer' ? [actor.id] : [])]);
   const visible = ids.filter((id) => !excluded.has(String(id)));
   const buyers = await Buyer.find({ _id: { $in: visible } }).select('name username avatarUrl').lean();
-  return buyers.map((buyer) => ({ type: 'buyer' as const, id: String(buyer._id), name: buyer.name ?? null, username: buyer.username ?? null, avatarUrl: buyer.avatarUrl ?? null }));
+  return buyers.map((buyer) => ({ type: 'buyer' as const, id: String(buyer._id), name: buyer.name ?? null, username: buyer.username ?? null, avatarUrl: buyer.avatarUrl ?? null, hasUploadedProfilePhoto: hasUploadedProfilePhoto('buyer', String(buyer._id), buyer.avatarUrl) }));
 }
 
 /** Today’s visible buyers, or yesterday’s if none joined today (UTC). */
@@ -608,6 +609,6 @@ export async function listNewForViewer(actor: SocialActor) {
   }
   return Promise.all(buyers.map(async (buyer) => {
     await ensureUsername(buyer);
-    return { type: 'buyer' as const, id: String(buyer._id), name: buyer.name ?? null, username: buyer.username ?? null, avatarUrl: buyer.avatarUrl ?? null };
+    return { type: 'buyer' as const, id: String(buyer._id), name: buyer.name ?? null, username: buyer.username ?? null, avatarUrl: buyer.avatarUrl ?? null, hasUploadedProfilePhoto: hasUploadedProfilePhoto('buyer', String(buyer._id), buyer.avatarUrl) };
   }));
 }
