@@ -6,6 +6,7 @@ const ticketSaleSchema = new Schema<ITicketSale>({
   coupon: {
     type: new Schema({
       redeemedAt: Date,
+      posAcknowledgedAt: Date,
       couponId: { type: Schema.Types.ObjectId, ref: 'EventCoupon', required: true },
       code: { type: String, required: true },
       discountType: { type: String, enum: ['percentage', 'fixed'], required: true },

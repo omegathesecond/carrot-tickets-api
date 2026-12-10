@@ -75,6 +75,28 @@ const METHOD_ENUM: Record<ResellerPaymentMethod, PaymentMethod> = {
 };
 
 export class ResellerSaleService {
+  /** Server-owned recovery survives a lost response, logout or device restart. */
+  static async getManualCouponSale(resellerId: string, operatorId: string, saleId?: string) {
+    const sale = await TicketSale.findOne({ resellerId, soldBy: operatorId, soldByType: 'ResellerOperator',
+      channel: SalesChannel.RESELLER_POS, 'coupon.code': { $exists: true },
+      paymentMethod: { $in: [PaymentMethod.CASH, PaymentMethod.POS_PAYMENT] },
+      ...(saleId ? { _id: saleId } : { paymentStatus: { $in: [PaymentStatus.PENDING, PaymentStatus.COMPLETED] },
+        'coupon.posAcknowledgedAt': { $exists: false } }),
+    }).sort({ soldAt: 1, _id: 1 });
+    if (!sale) return null;
+    const event = await Event.findById(sale.eventId).select('name eventDate venue currency');
+    if (!event) throw new Error('Reserved sale event is missing. Contact support.');
+    return { sale, event };
+  }
+
+  static async acknowledgeManualCouponSale(resellerId: string, operatorId: string, saleId: string) {
+    const result = await TicketSale.updateOne({ _id: saleId, resellerId, soldBy: operatorId,
+      soldByType: 'ResellerOperator', channel: SalesChannel.RESELLER_POS,
+      'coupon.code': { $exists: true }, paymentStatus: PaymentStatus.COMPLETED,
+      ticketIds: { $not: { $size: 0 } } }, { $set: { 'coupon.posAcknowledgedAt': new Date() } });
+    if (!result.matchedCount) throw new Error('Completed coupon sale not found');
+  }
+
   /** Price preview only; redemption is locked atomically when creating the sale. */
   static async quote(params: Pick<CreateSaleParams, 'eventId' | 'items' | 'paymentMethod' | 'couponCode' | 'customerPhone'>) {
     const cart = await resolveCart({ eventId: params.eventId, items: params.items,

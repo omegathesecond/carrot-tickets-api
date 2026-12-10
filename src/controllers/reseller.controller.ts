@@ -257,6 +257,21 @@ export class ResellerController {
    * Sales: Finalize a MoMo sale by referenceId — scoped to the owning reseller.
    * Maps not-found → 404, ownership failure → 403, else success.
    */
+  static async getPendingCouponSale(req: Request, res: Response): Promise<any> {
+    try {
+      const { resellerId, operatorId } = (req as any).reseller;
+      const saleId = req.params['saleId'];
+      if (saleId && (typeof saleId !== 'string' || !/^[0-9a-fA-F]{24}$/.test(saleId))) return ApiResponseUtil.badRequest(res, 'Invalid sale ID');
+      const result = await ResellerSaleService.getManualCouponSale(resellerId, operatorId, saleId as string | undefined);
+      if (result && !(await operatorMayActOnEvent(req, String(result.sale.eventId)))) {
+        return ApiResponseUtil.forbidden(res, 'This reserved sale event is no longer assigned to you. Contact support.');
+      }
+      return ApiResponseUtil.success(res, result);
+    } catch (err: any) {
+      return ApiResponseUtil.error(res, err.message || 'Could not recover reserved sale', err.statusCode ?? 500);
+    }
+  }
+
   static async settleCouponSale(req: Request, res: Response): Promise<any> {
     try {
       const saleId = requireRouteParam(req, 'saleId');
@@ -266,6 +281,10 @@ export class ResellerController {
       if (!sale) return ApiResponseUtil.notFound(res, 'Coupon sale not found');
       if (!(await operatorMayActOnEvent(req, String(sale.eventId)))) {
         return ApiResponseUtil.forbidden(res, 'This event is not assigned to you');
+      }
+      if (req.path.endsWith('/acknowledge')) {
+        await ResellerSaleService.acknowledgeManualCouponSale(resellerId, operatorId, saleId);
+        return ApiResponseUtil.success(res, { acknowledged: true });
       }
       const cancel = req.path.endsWith('/cancel');
       const { error } = Joi.object(cancel ? { paymentNotTaken: Joi.valid(true).required() } : {}).validate(req.body ?? {});

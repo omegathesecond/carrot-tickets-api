@@ -60,6 +60,12 @@ router.post(
   ResellerController.createSale
 );
 
+router.get('/sales/coupon/pending',
+  requireResellerPermission(ResellerPermission.SELL_TICKETS), ResellerController.getPendingCouponSale);
+router.get('/sales/:saleId/coupon',
+  requireResellerPermission(ResellerPermission.SELL_TICKETS), ResellerController.getPendingCouponSale);
+router.post('/sales/:saleId/coupon/acknowledge',
+  requireResellerPermission(ResellerPermission.SELL_TICKETS), ResellerController.settleCouponSale);
 router.post('/sales/:saleId/coupon/confirm',
   requireResellerPermission(ResellerPermission.SELL_TICKETS), ResellerController.settleCouponSale);
 router.post('/sales/:saleId/coupon/cancel',

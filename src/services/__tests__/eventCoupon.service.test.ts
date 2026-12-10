@@ -323,4 +323,21 @@ describe('reseller device coupons', () => {
     expect(await Ticket.countDocuments()).toBe(1);
   });
 
+  it('recovers an interrupted manual sale only for its operator, including completed tickets until acknowledged', async () => {
+    const f = await resellerFixture();
+    const { ResellerSaleService } = await import('@services/resellerSale.service');
+    const result = await ResellerSaleService.createSale({ ...f, paymentMethod: 'cash', expectedAmountCharged: 50 });
+    const recovered = await ResellerSaleService.getManualCouponSale(f.resellerId, f.operatorId);
+    expect(String(recovered!.sale._id)).toBe(result.saleId);
+    expect(recovered!.sale.amountCharged).toBe(50);
+    expect(await ResellerSaleService.getManualCouponSale(f.resellerId, String(new mongoose.Types.ObjectId()))).toBeNull();
+    await expect(ResellerSaleService.acknowledgeManualCouponSale(f.resellerId, f.operatorId, result.saleId)).rejects.toThrow(/not found/);
+    await TicketService.settleResellerCouponSale(result.saleId, f.resellerId, f.operatorId);
+    expect((await ResellerSaleService.getManualCouponSale(f.resellerId, f.operatorId))!.sale.paymentStatus).toBe(PaymentStatus.COMPLETED);
+    await ResellerSaleService.acknowledgeManualCouponSale(f.resellerId, f.operatorId, result.saleId);
+    expect(await ResellerSaleService.getManualCouponSale(f.resellerId, f.operatorId)).toBeNull();
+    const again = await TicketService.settleResellerCouponSale(result.saleId, f.resellerId, f.operatorId);
+    expect(again.tickets).toHaveLength(1);
+  });
+
 });
