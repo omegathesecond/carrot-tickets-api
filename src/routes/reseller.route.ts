@@ -60,6 +60,11 @@ router.post(
   ResellerController.createSale
 );
 
+router.post('/sales/:saleId/coupon/confirm',
+  requireResellerPermission(ResellerPermission.SELL_TICKETS), ResellerController.settleCouponSale);
+router.post('/sales/:saleId/coupon/cancel',
+  requireResellerPermission(ResellerPermission.SELL_TICKETS), ResellerController.settleCouponSale);
+
 router.post(
   '/sales/:referenceId/finalize',
   requireResellerPermission(ResellerPermission.SELL_TICKETS),

@@ -1,3 +1,4 @@
+import { HttpError } from '@utils/httpError.util';
 import {prepareRegistrations} from '@services/registrationValidation';
 import { type RegistrationInput, type TicketRegistration } from '../registration/form';
 import { Ticket } from '@models/ticket.model';
@@ -319,6 +320,7 @@ export class TicketService {
   private static async completeCouponCart(cart: ResolvedCart, p: {
     soldBy?: string; soldByType?: SellTicketsParams['soldByType']; channel?: SalesChannel;
     resellerId?: string; hubId?: string; resellerCommissionPercent?: number;
+    reserveManualPayment?: boolean;
     customerName?: string; customerPhone?: string; customerEmail?: string; buyerId?: string;
     keshlessCardNumber?: string; keshlessPin?: string; referralCode?: string;
   }, method: PaymentMethod) {
@@ -341,6 +343,7 @@ export class TicketService {
       ...(p.referralCode && cart.faceTotal > 0 ? { shareEarnReferralCode: p.referralCode } : {}),
     });
     await this.prepareCheckout(sale, cart, this.MOMO_TTL_MS);
+    if (p.reserveManualPayment) return { sale, tickets: [] as ITicket[] };
     // Keep coupon wallet attempts out of the generic expiry auto-fail: a
     // network error during a debit is uncertain, never permission to reuse.
     let charge;
@@ -365,6 +368,42 @@ export class TicketService {
     await this.autoFollowOrganizerForSale(sale);
     this.sendTicketConfirmations(event, tickets, customerPhone, p.customerEmail);
     return { sale, tickets };
+  }
+
+  /** Manual payments have no provider status to consult. Lock the coupon and
+   * inventory before the till asks for money; only an explicit operator decision
+   * may complete/cancel. A confirmed payment can never be cancelled on retry. */
+  static async settleResellerCouponSale(saleId: string, resellerId: string, operatorId: string, paymentNotTaken = false) {
+    const filter = { _id: saleId, resellerId, soldBy: operatorId, soldByType: 'ResellerOperator',
+      channel: SalesChannel.RESELLER_POS, 'coupon.code': { $exists: true },
+      paymentMethod: { $in: [PaymentMethod.CASH, PaymentMethod.POS_PAYMENT] } };
+    const sale = await TicketSale.findOne(filter);
+    if (!sale) throw new HttpError(404, 'Coupon sale not found');
+    if (paymentNotTaken) {
+      if (sale.paymentStatus === PaymentStatus.FAILED) {
+        await ReservationService.release(saleId);
+        return { sale, tickets: [] as ITicket[] };
+      }
+      const cancelled = await TicketSale.findOneAndUpdate({ ...filter, paymentStatus: PaymentStatus.PENDING,
+        'coupon.redeemedAt': { $exists: false } }, { $set: { paymentStatus: PaymentStatus.FAILED } }, { new: true });
+      if (!cancelled) throw new HttpError(409, 'Payment has already been confirmed. This sale cannot be cancelled.');
+      await ReservationService.release(saleId);
+      return { sale: cancelled, tickets: [] as ITicket[] };
+    }
+    if (sale.paymentStatus === PaymentStatus.FAILED) throw new HttpError(409, 'This sale was cancelled. Apply the coupon again.');
+    if (sale.paymentStatus === PaymentStatus.COMPLETED) {
+      const tickets = await Ticket.find({ saleId });
+      if (tickets.length !== sale.quantity || sale.ticketIds.length !== sale.quantity) {
+        throw new HttpError(409, 'Ticket issue is still in progress. Retry without taking another payment.');
+      }
+      return { sale, tickets };
+    }
+    const claimed = await TicketSale.findOneAndUpdate({ ...filter, paymentStatus: PaymentStatus.PENDING },
+      { $set: { paymentStatus: PaymentStatus.COMPLETED, 'coupon.redeemedAt': sale.coupon?.redeemedAt ?? new Date() } }, { new: true });
+    if (!claimed) throw new HttpError(409, 'Sale is being updated. Retry without taking another payment.');
+    const tickets = await this.fulfilClaimedSale(claimed, claimed);
+    await this.autoFollowOrganizerForSale(claimed);
+    return { sale: claimed, tickets };
   }
 
   private static async purchaseCouponCart(cart: ResolvedCart, p: {
@@ -538,7 +577,8 @@ export class TicketService {
         couponCode: params.couponCode, expectedAmountCharged: params.expectedAmountCharged,
         method: params.paymentMethod, phone: params.customerPhone, channel,
         enforceRegistration: true, registration: params.registration });
-      return this.completeCouponCart(cart, { ...params, channel }, params.paymentMethod);
+      return this.completeCouponCart(cart, { ...params, channel,
+        reserveManualPayment: [PaymentMethod.CASH, PaymentMethod.POS_PAYMENT].includes(params.paymentMethod) }, params.paymentMethod);
     }
     const session = await this.startSessionSafely();
 

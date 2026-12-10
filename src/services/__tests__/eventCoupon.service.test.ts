@@ -229,7 +229,9 @@ describe('reseller device coupons', () => {
     expect(quote).toMatchObject({ amountCharged: 400, coupon: { discountAmount: 50, originalAmount: 450 } });
     expect((await EventCoupon.findById(f.coupon._id))!.saleId).toBeNull();
     const result = await ResellerSaleService.createSale({ ...f, items, paymentMethod, expectedAmountCharged: quote.amountCharged });
-    expect(result.status).toBe('completed');
+    expect(result.status).toBe('awaiting_payment');
+    expect(await Ticket.countDocuments()).toBe(0);
+    await TicketService.settleResellerCouponSale(result.saleId, f.resellerId, f.operatorId);
     const sale = await TicketSale.findById(result.saleId);
     expect(sale).toMatchObject({ totalAmount: 400, amountCharged: 400, serviceFeeAmount: 0,
       resellerCommissionAmount: 40, organizerProceeds: 360, soldByType: 'ResellerOperator', channel: SalesChannel.RESELLER_POS,
@@ -254,7 +256,8 @@ describe('reseller device coupons', () => {
     const { ResellerSaleService } = await import('@services/resellerSale.service');
     const wallet = jest.spyOn(KeshlessPaymentService, 'acceptPayment');
     const result = await ResellerSaleService.createSale({ ...f, paymentMethod: 'pos_payment', expectedAmountCharged: 0 });
-    expect(result.status).toBe('completed');
+    expect(result.status).toBe('awaiting_payment');
+    await TicketService.settleResellerCouponSale(result.saleId, f.resellerId, f.operatorId);
     expect((await Ticket.findOne())!.price).toBe(0);
     expect(wallet).not.toHaveBeenCalled();
   });
@@ -274,4 +277,50 @@ describe('reseller device coupons', () => {
       soldByType: 'ResellerOperator', coupon: { code: f.couponCode } });
     await expect(ResellerSaleService.quote({ ...f, paymentMethod: 'cash' })).rejects.toThrow(/reserved/);
   });
+  it('retains manual inventory and coupon while payment is unresolved; only its operator can cancel', async () => {
+    const f = await resellerFixture();
+    const { ResellerSaleService } = await import('@services/resellerSale.service');
+    const result = await ResellerSaleService.createSale({ ...f, paymentMethod: 'cash', expectedAmountCharged: 50 });
+    await TicketReservation.updateOne({ saleId: result.saleId }, { expiresAt: new Date(0) });
+    await ReservationService.sweepExpired();
+    expect((await TicketReservation.findOne({ saleId: result.saleId }))!.status).toBe('held');
+    await expect(TicketService.settleResellerCouponSale(result.saleId, f.resellerId, String(new mongoose.Types.ObjectId()), true)).rejects.toThrow(/not found/);
+    await TicketService.settleResellerCouponSale(result.saleId, f.resellerId, f.operatorId, true);
+    await TicketService.settleResellerCouponSale(result.saleId, f.resellerId, f.operatorId, true);
+    expect((await TicketReservation.findOne({ saleId: result.saleId }))!.status).toBe('released');
+    await expect(ResellerSaleService.quote({ ...f, paymentMethod: 'cash' })).resolves.toMatchObject({ amountCharged: 50 });
+    await expect(TicketService.settleResellerCouponSale(result.saleId, f.resellerId, f.operatorId)).rejects.toThrow(/cancelled/);
+    expect(await Ticket.countDocuments()).toBe(0);
+  });
+
+  it('confirms a reserved manual sale once, rejects cancellation after payment and honors its locked discount', async () => {
+    const f = await resellerFixture();
+    const { ResellerSaleService } = await import('@services/resellerSale.service');
+    const result = await ResellerSaleService.createSale({ ...f, paymentMethod: 'pos_payment', expectedAmountCharged: 50 });
+    await EventCoupon.updateOne({ _id: f.coupon._id }, { disabled: true });
+    const concurrent = await Promise.allSettled([
+      TicketService.settleResellerCouponSale(result.saleId, f.resellerId, f.operatorId),
+      TicketService.settleResellerCouponSale(result.saleId, f.resellerId, f.operatorId),
+    ]);
+    expect(concurrent.some(r => r.status === 'fulfilled')).toBe(true);
+    const retry = await TicketService.settleResellerCouponSale(result.saleId, f.resellerId, f.operatorId);
+    expect(retry.tickets).toHaveLength(1);
+    expect(await Ticket.countDocuments()).toBe(1);
+    expect((await Event.findById(f.eventId))!.totalRevenue).toBe(50);
+    await expect(TicketService.settleResellerCouponSale(result.saleId, f.resellerId, f.operatorId, true)).rejects.toThrow(/already been confirmed/);
+  });
+
+  it('does not release a confirmed manual payment when ticket issue needs a retry', async () => {
+    const f = await resellerFixture();
+    const { ResellerSaleService } = await import('@services/resellerSale.service');
+    const result = await ResellerSaleService.createSale({ ...f, paymentMethod: 'cash', expectedAmountCharged: 50 });
+    const mint = jest.spyOn(Ticket.prototype, 'save').mockRejectedValueOnce(new Error('Ticket storage offline'));
+    await expect(TicketService.settleResellerCouponSale(result.saleId, f.resellerId, f.operatorId)).rejects.toThrow('Ticket storage offline');
+    mint.mockRestore();
+    await expect(TicketService.settleResellerCouponSale(result.saleId, f.resellerId, f.operatorId, true)).rejects.toThrow(/already been confirmed/);
+    await expect(ResellerSaleService.quote({ ...f, paymentMethod: 'cash' })).rejects.toThrow(/reserved/);
+    await TicketService.settleResellerCouponSale(result.saleId, f.resellerId, f.operatorId);
+    expect(await Ticket.countDocuments()).toBe(1);
+  });
+
 });

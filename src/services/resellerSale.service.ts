@@ -56,7 +56,7 @@ interface PendingSaleResult {
   expiresAt: Date;
 }
 
-type CreateSaleResult = CompletedSaleResult | PendingSaleResult;
+type CreateSaleResult = CompletedSaleResult | PendingSaleResult | { saleId: string; status: 'awaiting_payment' };
 
 // Maps the ResellerPaymentMethod to the PaymentConfig toggle key.
 const METHOD_TOGGLE: Record<ResellerPaymentMethod, keyof Awaited<ReturnType<typeof PaymentConfigService.get>> | null> = {
@@ -175,6 +175,10 @@ export class ResellerSaleService {
       hubId: params.hubId,
       resellerCommissionPercent,
     });
+
+    if (params.couponCode && ['cash', 'pos_payment'].includes(params.paymentMethod)) {
+      return { saleId: sale._id.toString(), status: 'awaiting_payment' };
+    }
 
     // cash / POS payment / keshless_wallet are synchronous — only completed or failed here
     // (the async pending lane is handled in the mtn_momo branch above).
