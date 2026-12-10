@@ -10,7 +10,7 @@ import { PaymentConfigService } from '@services/paymentConfig.service';
 import { EventService } from '@services/event.service';
 import { AllocationService } from '@services/allocation.service';
 import { EventStatus } from '@interfaces/event.interface';
-import { deskTopupSchema } from '@validators/reseller.validator';
+import { deskTopupSchema, resellerSaleSchema, resellerQuoteSchema } from '@validators/reseller.validator';
 import { Event } from '@models/event.model';
 import { Wallet } from '@models/wallet.model';
 import { WalletService, WalletIdempotencyMismatchError } from '@services/wallet.service';
@@ -189,31 +189,25 @@ export class ResellerController {
   /**
    * Sales: Create a POS sale — operatorId/resellerId/hubId from req.reseller only
    */
+  static async quoteSale(req: Request, res: Response): Promise<any> {
+    try {
+      const { error, value } = resellerQuoteSchema.validate(req.body);
+      if (error) return ApiResponseUtil.badRequest(res, error.details[0]?.message || 'Validation error');
+      if (!(await operatorMayActOnEvent(req, value.eventId))) {
+        return ApiResponseUtil.forbidden(res, 'This event is not assigned to you');
+      }
+      const items = value.items ?? [{ ticketTypeId: value.ticketTypeId, quantity: value.quantity ?? 1 }];
+      return ApiResponseUtil.success(res, await ResellerSaleService.quote({ ...value, items }));
+    } catch (err: any) {
+      return ApiResponseUtil.error(res, err.message || 'Could not check coupon', err.statusCode ?? 500);
+    }
+  }
+
   static async createSale(req: Request, res: Response): Promise<any> {
     try {
       const reseller = (req as any).reseller;
 
-      const { error, value } = Joi.object({
-        eventId: Joi.string().required().regex(/^[0-9a-fA-F]{24}$/),
-        // A basket, or the legacy single-tier pair the Flutter POS still
-        // sends. The till app ships on its own cycle, so the API cannot
-        // require the new shape until that build is out — see cartItemsFrom.
-        items: Joi.array()
-          .items(Joi.object({
-            ticketTypeId: Joi.string().required().regex(/^[0-9a-fA-F]{24}$/),
-            quantity: Joi.number().integer().min(1).max(20).required(),
-          }))
-          .min(1).max(20).optional(),
-        ticketTypeId: Joi.string().optional().regex(/^[0-9a-fA-F]{24}$/),
-        quantity: Joi.number().integer().min(1).max(20).optional(),
-        paymentMethod: Joi.string().valid('cash', 'pos_payment', 'mtn_momo', 'keshless_wallet').required(),
-        customerName: Joi.string().optional().max(100).trim().allow(''),
-        customerPhone: Joi.string().optional().trim().allow(''),
-        momoPhone: Joi.string().optional().trim().allow(''),
-        keshlessCardNumber: Joi.string().optional().length(8).alphanum().uppercase(),
-        keshlessPin: Joi.string().optional().length(4).pattern(/^\d{4}$/),
-        // A sale must name at least one tier, in either shape.
-      }).or('items', 'ticketTypeId').validate(req.body);
+      const { error, value } = resellerSaleSchema.validate(req.body);
 
       if (error) {
         return ApiResponseUtil.error(res, error.details[0]?.message || 'Validation error', 400);
@@ -252,7 +246,7 @@ export class ResellerController {
       return ApiResponseUtil.created(res, result, message);
     } catch (err: any) {
       console.error('Reseller create sale error:', err);
-      return ApiResponseUtil.error(res, err.message || 'Failed to create sale');
+      return ApiResponseUtil.error(res, err.message || 'Failed to create sale', err.statusCode ?? 500);
     }
   }
 

@@ -50,6 +50,10 @@ router.get('/payment-methods', ResellerController.getPaymentMethods);
 /**
  * Sales
  */
+router.post('/sales/quote',
+  requireResellerPermission(ResellerPermission.SELL_TICKETS),
+  ResellerController.quoteSale);
+
 router.post(
   '/sales',
   requireResellerPermission(ResellerPermission.SELL_TICKETS),

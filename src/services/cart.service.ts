@@ -1,3 +1,4 @@
+import { HttpError } from '@utils/httpError.util';
 import {prepareRegistrations} from '@services/registrationValidation';
 import { type RegistrationInput } from '../registration/form';
 import { Event } from '@models/event.model';
@@ -130,6 +131,7 @@ export async function resolveCart(input: {
   registration?: RegistrationInput;
   enforceRegistration?: boolean;
   couponCode?: string;
+  expectedAmountCharged?: number;
   eventId: string;
   items: CartLine[];
   method: PaymentMethod;
@@ -176,8 +178,8 @@ export async function resolveCart(input: {
 
   assertSingleAttribution(lines);
 
-  if (input.couponCode && (input.channel ?? SalesChannel.ONLINE) !== SalesChannel.ONLINE) {
-    throw new Error('Coupons can only be redeemed in online checkout');
+  if (input.couponCode && ![SalesChannel.ONLINE, SalesChannel.RESELLER_POS].includes(input.channel ?? SalesChannel.ONLINE)) {
+    throw new Error('Coupons can only be redeemed in online checkout or reseller ticket purchases');
   }
   const coupon = input.couponCode ? await EventCouponService.apply(input.eventId, input.couponCode, lines) : undefined;
 
@@ -212,6 +214,10 @@ export async function resolveCart(input: {
     });
     serviceFeeAmount = round2(serviceFeeAmount + fee.serviceFeeAmount);
     absorbedServiceFeeAmount = round2(absorbedServiceFeeAmount + fee.absorbedServiceFeeAmount);
+  }
+
+  if (input.expectedAmountCharged !== undefined && round2(input.expectedAmountCharged) !== round2(faceTotal + serviceFeeAmount)) {
+    throw new HttpError(409, 'Ticket total has changed. Apply the coupon again before taking payment.');
   }
 
   return {

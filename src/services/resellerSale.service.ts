@@ -7,6 +7,8 @@ import { PaymentConfigService } from '@services/paymentConfig.service';
 import { TicketService } from '@services/ticket.service';
 import { SmsService } from '@services/sms.service';
 import { PaymentMethod, PaymentStatus } from '@interfaces/ticket.interface';
+import { resolveCart } from '@services/cart.service';
+import { SalesChannel } from '@interfaces/ticket.interface';
 import type { CartLine } from '@interfaces/cart.interface';
 
 type ResellerPaymentMethod = 'cash' | 'pos_payment' | 'mtn_momo' | 'keshless_wallet';
@@ -25,6 +27,8 @@ interface CreateSaleParams {
    * allocation check — there is no second ledger to reconcile here.
    */
   items: CartLine[];
+  couponCode?: string;
+  expectedAmountCharged?: number;
   paymentMethod: ResellerPaymentMethod;
   customerName?: string;
   customerPhone?: string;
@@ -71,6 +75,18 @@ const METHOD_ENUM: Record<ResellerPaymentMethod, PaymentMethod> = {
 };
 
 export class ResellerSaleService {
+  /** Price preview only; redemption is locked atomically when creating the sale. */
+  static async quote(params: Pick<CreateSaleParams, 'eventId' | 'items' | 'paymentMethod' | 'couponCode' | 'customerPhone'>) {
+    const cart = await resolveCart({ eventId: params.eventId, items: params.items,
+      method: METHOD_ENUM[params.paymentMethod], couponCode: params.couponCode,
+      phone: params.customerPhone, channel: SalesChannel.RESELLER_POS });
+    if (cart.amountCharged === 0 && !['cash', 'pos_payment'].includes(params.paymentMethod)) {
+      throw new Error('No payment is needed. Choose Cash or POS payment for this free ticket.');
+    }
+    return { totalAmount: cart.faceTotal, amountCharged: cart.amountCharged, currency: cart.event.currency,
+      coupon: cart.coupon ? { code: cart.coupon.code, discountAmount: cart.coupon.discountAmount, originalAmount: cart.coupon.originalAmount } : null };
+  }
+
   /**
    * Reseller POS sale path.
    *
@@ -126,6 +142,8 @@ export class ResellerSaleService {
       const { saleId, referenceId, expiresAt } = await TicketService.initiateMomoPurchase({
         eventId: params.eventId,
         items: params.items,
+        couponCode: params.couponCode,
+        expectedAmountCharged: params.expectedAmountCharged,
         customerName: params.customerName,
         customerPhone: params.customerPhone ?? momoPhone,
         momoPhone,
@@ -144,6 +162,8 @@ export class ResellerSaleService {
       eventId: params.eventId,
       vendorId: event.vendorId!.toString(),
       lines: params.items,
+      couponCode: params.couponCode,
+      expectedAmountCharged: params.expectedAmountCharged,
       paymentMethod: METHOD_ENUM[params.paymentMethod],
       customerName: params.customerName,
       customerPhone: params.customerPhone,
