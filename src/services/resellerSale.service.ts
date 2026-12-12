@@ -229,7 +229,10 @@ export class ResellerSaleService {
   static async finalizeSale(
     referenceId: string,
     resellerId: string
-  ): Promise<{ status: 'completed' | 'failed' | 'pending'; saleId: string; reason?: string }> {
+  ): Promise<
+    | { status: 'failed' | 'pending'; saleId: string; reason?: string }
+    | { status: 'completed'; saleId: string; currency: string; tickets: Array<{ ticketId: string; ticketType: string }> }
+  > {
     const sale = await TicketService.getMomoSaleByReference(referenceId);
     if (!sale) {
       throw new Error(`Sale not found for reference: ${referenceId}`);
@@ -241,7 +244,22 @@ export class ResellerSaleService {
     }
 
     const { status, reason } = await TicketService.finalizeMomoSale(referenceId);
-    return { status, saleId: sale._id.toString(), reason };
+    const saleId = sale._id.toString();
+    if (status !== 'completed') return { status, saleId, reason };
+
+    // A webhook or another poll can claim payment before it finishes issuing
+    // tickets. Read the persisted fulfilment before telling the till to print.
+    const issued = await TicketSale.findById(sale._id).select('ticketIds quantity currency');
+    if (!issued) throw new Error('Paid sale could not be loaded for its receipt');
+    if (issued.ticketIds.length !== issued.quantity) return { status: 'pending', saleId };
+    const tickets = await Ticket.find({ _id: { $in: issued.ticketIds }, saleId: sale._id })
+      .select('ticketId ticketType').lean();
+    if (tickets.length !== issued.quantity || tickets.some(t => !t.ticketId || !t.ticketType)) {
+      throw new Error('Payment confirmed, but issued tickets could not be loaded. Retry the receipt without taking another payment.');
+    }
+    if (!issued.currency) throw new Error('Paid sale is missing its receipt currency');
+    return { status: 'completed', saleId, currency: issued.currency,
+      tickets: tickets.map(t => ({ ticketId: t.ticketId, ticketType: t.ticketType })) };
   }
 
   /**
