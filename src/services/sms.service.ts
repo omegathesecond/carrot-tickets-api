@@ -75,7 +75,7 @@ export class SmsService {
           'Content-Type': 'application/json',
           'x-api-key': KESHLESS_API_KEY,
         },
-        body: JSON.stringify({ to: phoneNumber, message, senderId: SMS_SENDER_ID }),
+        body: JSON.stringify({ to: normalized, message, senderId: SMS_SENDER_ID }),
       });
 
       if (response.ok) {
