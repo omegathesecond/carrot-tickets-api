@@ -33,9 +33,16 @@ function contactAnswers(registration: Registration): string {
 }
 
 export function attendeeCsv(sales: readonly Partial<ITicketSale>[], tickets: readonly Partial<ITicket>[]): string {
+  const bySale = new Map<string, Partial<ITicket>[]>();
+  for (const ticket of tickets) {
+    const key = String(ticket.saleId);
+    const group = bySale.get(key);
+    if (group) group.push(ticket); else bySale.set(key, [ticket]);
+  }
+  const issuedSales = sales.filter(sale => bySale.has(String(sale._id)));
   const columns = registrationColumns([
     ...tickets.map(ticket => ticket.registration),
-    ...sales.flatMap(sale => sale.registrations ?? []),
+    ...issuedSales.flatMap(sale => sale.registrations ?? []),
   ]);
   const rows: unknown[][] = [[
     'Attendee name (registration)', 'Recorded ticket contact name', 'Order contact name', 'Order contact email', 'Ticket contact email',
@@ -43,19 +50,13 @@ export function attendeeCsv(sales: readonly Partial<ITicketSale>[], tickets: rea
     'Ticket type', 'Quantity', 'Order number', 'Purchase date', 'Payment status', 'Check-in status',
     'Registration contact answers', 'Order registration contact answers', ...columns.headers,
   ]];
-  const bySale = new Map<string, Partial<ITicket>[]>();
-  for (const ticket of tickets) {
-    const key = String(ticket.saleId);
-    const group = bySale.get(key);
-    if (group) group.push(ticket); else bySale.set(key, [ticket]);
-  }
-  for (const sale of sales) {
-    const issued = bySale.get(String(sale._id)) || [];
+  for (const sale of issuedSales) {
+    const issued = bySale.get(String(sale._id))!;
     const orderAnswers = (sale.registrations || []).flatMap((registration, index) => {
       const answers = contactAnswers(registration);
       return answers ? answers.split('\n').map(answer => `Registration ${index + 1}: ${answer}`) : [];
     }).join('\n');
-    const append = (registration: Registration, ticket: Partial<ITicket> | null, ticketType: unknown, quantity: unknown, checkIn: string) => {
+    const append = (registration: Registration, ticket: Partial<ITicket>, ticketType: unknown, quantity: unknown, checkIn: string) => {
       rows.push([
         attendeeName(registration), ticket?.customerName, sale.customerName,
         sale.customerEmail, ticket?.customerEmail,
@@ -64,19 +65,9 @@ export function attendeeCsv(sales: readonly Partial<ITicketSale>[], tickets: rea
         sale.paymentStatus, checkIn, contactAnswers(registration), orderAnswers, ...columns.values(registration),
       ]);
     };
-    if (issued.length) {
-      for (const ticket of issued) append(ticket.registration, ticket, ticket.ticketType, 1, ticket.checkedInAt ? 'Checked in' : 'Not checked in');
-    } else if (sale.registrations?.some(Boolean) && sale.lines?.length) {
-      let index = 0;
-      for (const line of sale.lines) for (let i = 0; i < line.quantity; i++) {
-        append(sale.registrations[index++], null, line.ticketTypeName, 1, 'Not issued');
-      }
-    } else if (sale.lines?.length) {
-      for (const line of sale.lines) append(undefined, null, line.ticketTypeName, line.quantity, 'Not issued');
-    } else {
-      append(undefined, null, '', sale.quantity, 'Not issued');
-    }
+    for (const ticket of issued) append(ticket.registration, ticket, ticket.ticketType, 1, ticket.checkedInAt ? 'Checked in' : 'Not checked in');
   }
+
   // Spreadsheet formula prefixes may follow ASCII controls or whitespace.
   const safe = rows.map(row => row.map(value => {
     if (typeof value !== 'string') return value;
