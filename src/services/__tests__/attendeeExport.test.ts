@@ -5,7 +5,10 @@ import { ExportService } from '@services/export.service';
 const header = ['Attendee name (registration)', 'Recorded ticket contact name', 'Order contact name', 'Order contact email', 'Ticket contact email',
   'Designated attendee phone', 'Order contact phone', 'Ticket contact phone', 'Ticket type', 'Quantity',
   'Order number', 'Purchase date', 'Payment status', 'Check-in status', 'Registration contact answers', 'Order registration contact answers'];
-const expected = (...rows: Record<string, unknown>[]) => '\uFEFF' + ExportService.arrayToCSV([header, ...rows.map(row => header.map(column => row[column]))]);
+const expected = (...rows: Record<string, unknown>[]) => {
+  const columns = [...header, ...new Set(rows.flatMap(row => Object.keys(row).filter(key => !header.includes(key))))];
+  return '\uFEFF' + ExportService.arrayToCSV([columns, ...rows.map(row => columns.map(column => row[column]))]);
+};
 const sale = (value: object) => value as ITicketSale;
 const ticket = (value: object) => value as ITicket;
 
@@ -20,7 +23,7 @@ it('separates registered attendee, order and ticket contacts while retaining lab
     'Designated attendee phone': "'+26899999999", 'Order contact phone': "'+26812345678", 'Ticket contact phone': "'+26822222222",
     'Ticket type': 'General', Quantity: 1, 'Order number': 'ORDER-1', 'Purchase date': '2026-01-01T00:00:00.000Z',
     'Payment status': 'completed', 'Check-in status': 'Checked in', 'Registration contact answers': 'Guardian phone: +26811111111\nYour phone: +26899999999',
-    'Order registration contact answers': '',
+    'Order registration contact answers': '', 'Guardian phone [guardian]': "'+26811111111", 'Your phone [phone]': "'+26899999999",
   }));
 });
 
@@ -51,8 +54,8 @@ it('lists named registrations individually before tickets are issued', () => {
   const common = { 'Ticket type': 'General', Quantity: 1, 'Order number': 'ORDER-3', 'Purchase date': '', 'Check-in status': 'Not issued',
     'Order registration contact answers': 'Registration 1: Guardian phone: 999\nRegistration 1: Your phone: 123' };
   expect(csv).toBe(expected(
-    { ...common, 'Attendee name (registration)': 'Alice', 'Designated attendee phone': '123', 'Registration contact answers': 'Guardian phone: 999\nYour phone: 123' },
-    { ...common, 'Attendee name (registration)': 'Bob', 'Registration contact answers': '' },
+    { ...common, 'Name [name]': 'Alice', 'Guardian phone [guardian]': '999', 'Your phone [phone]': '123', 'Attendee name (registration)': 'Alice', 'Designated attendee phone': '123', 'Registration contact answers': 'Guardian phone: 999\nYour phone: 123' },
+    { ...common, 'Name [name]': 'Bob', 'Guardian phone [guardian]': '', 'Your phone [phone]': '', 'Attendee name (registration)': 'Bob', 'Registration contact answers': '' },
   ));
 });
 
@@ -60,7 +63,7 @@ it('reports old phone answers under their labels without guessing attendee ident
   const registration = { form: { fields: [{ id: 'guardian', type: 'phone', label: 'Emergency contact phone' }] }, answers: { guardian: '999' } };
   const sales = [sale({ _id: 's', saleId: 'ORDER', customerPhone: '123', lines: [{ ticketTypeName: 'General', quantity: 1 }], registrations: [registration] })];
   const common = { 'Order contact phone': '123', 'Ticket type': 'General', Quantity: 1, 'Order number': 'ORDER', 'Purchase date': '',
-    'Registration contact answers': 'Emergency contact phone: 999', 'Order registration contact answers': 'Registration 1: Emergency contact phone: 999' };
+    'Emergency contact phone [guardian]': '999', 'Registration contact answers': 'Emergency contact phone: 999', 'Order registration contact answers': 'Registration 1: Emergency contact phone: 999' };
   expect(attendeeCsv(sales, [])).toBe(expected({ ...common, 'Check-in status': 'Not issued' }));
   expect(attendeeCsv(sales, [ticket({ saleId: 's', customerPhone: '456', ticketType: 'General', registration })])).toBe(expected({ ...common, 'Ticket contact phone': '456', 'Check-in status': 'Not checked in' }));
 });
@@ -69,7 +72,7 @@ it('preserves order registration contacts when an issued ticket has no embedded 
   const registration = { form: { fields: [{ id: 'phone', type: 'phone', label: 'Phone supplied at checkout' }] }, answers: { phone: '789' } };
   const csv = attendeeCsv([sale({ _id: 's', saleId: 'ORDER', registrations: [registration] })], [ticket({ saleId: 's', ticketType: 'General' })]);
   expect(csv).toBe(expected({ 'Ticket type': 'General', Quantity: 1, 'Order number': 'ORDER', 'Purchase date': '', 'Check-in status': 'Not checked in',
-    'Registration contact answers': '', 'Order registration contact answers': 'Registration 1: Phone supplied at checkout: 789' }));
+    'Registration contact answers': '', 'Order registration contact answers': 'Registration 1: Phone supplied at checkout: 789', 'Phone supplied at checkout [phone]': '' }));
 });
 
 
@@ -82,6 +85,7 @@ it('preserves collected email answers with original labels for issued and unissu
   const sales = [sale({ _id: 's', saleId: 'ORDER', lines: [{ ticketTypeName: 'General', quantity: 1 }], registrations: [registration] })];
   const contacts = 'Guardian contact:  guardian@example.test \nOther contact email: other@example.test';
   const common = { 'Ticket type': 'General', Quantity: 1, 'Order number': 'ORDER', 'Purchase date': '',
+    'Guardian contact [guardian]': ' guardian@example.test ', 'Other contact email [other]': 'other@example.test', 'Meal preference [note]': 'Vegetarian',
     'Registration contact answers': contacts,
     'Order registration contact answers': 'Registration 1: Guardian contact:  guardian@example.test \nRegistration 1: Other contact email: other@example.test' };
   expect(attendeeCsv(sales, [])).toBe(expected({ ...common, 'Check-in status': 'Not issued' }));
@@ -89,6 +93,42 @@ it('preserves collected email answers with original labels for issued and unissu
   expect(attendeeCsv(sales, [ticket({ saleId: 's', ticketType: 'General' })])).toBe(expected({
     'Ticket type': 'General', Quantity: 1, 'Order number': 'ORDER', 'Purchase date': '',
     'Check-in status': 'Not checked in', 'Registration contact answers': '',
-    'Order registration contact answers': common['Order registration contact answers'],
+    'Order registration contact answers': common['Order registration contact answers'], 'Guardian contact [guardian]': '', 'Other contact email [other]': '', 'Meal preference [note]': '',
   }));
+});
+
+
+it('exports every runner and all registration answers from an issued group purchase', () => {
+  const fields = [
+    { id: 'name', type: 'text', label: 'Runner name' },
+    { id: 'age', type: 'number', label: 'Age' },
+    { id: 'shirt', type: 'select', label: 'T-shirt size' },
+    { id: 'pickup', type: 'select', label: 'Pickup point' },
+    { id: 'consent', type: 'consent', label: 'Consent' },
+    { id: 'terms', type: 'info', label: 'Terms' },
+  ];
+  const runners = [
+    { name: 'Runner One', age: 0, shirt: 'S', pickup: 'Bhunya', consent: true },
+    { name: 'Runner Two', age: 35, shirt: 'M', pickup: 'Manzini', consent: false },
+    { name: 'Runner Three', age: 47, shirt: 'XL', pickup: 'Mbabane', consent: true },
+  ];
+  const csv = attendeeCsv([sale({ _id: 'group', saleId: 'GROUP', customerName: 'Buyer', quantity: 3, paymentStatus: 'completed' })],
+    runners.map(answers => ticket({ saleId: 'group', ticketType: '21 km', registration: { form: { attendeeNameFieldId: 'name', fields }, answers } })));
+  expect(csv).toBe(expected(...runners.map(answers => ({
+    'Attendee name (registration)': answers.name, 'Order contact name': 'Buyer', 'Ticket type': '21 km', Quantity: 1,
+    'Order number': 'GROUP', 'Purchase date': '', 'Payment status': 'completed', 'Check-in status': 'Not checked in',
+    'Registration contact answers': '', 'Order registration contact answers': '',
+    'Runner name [name]': answers.name, 'Age [age]': answers.age, 'T-shirt size [shirt]': answers.shirt,
+    'Pickup point [pickup]': answers.pickup, 'Consent [consent]': answers.consent,
+  }))));
+  expect(csv).not.toContain('Terms [terms]');
+});
+
+it('retains previous labels and does not transfer answers across people or form versions', () => {
+  const old = { form: { fields: [{ id: 'shirt', type: 'select', label: 'Old size' }] }, answers: { shirt: 'S' } };
+  const current = { form: { fields: [{ id: 'shirt', type: 'select', label: 'New size' }] }, answers: { shirt: 'XL' } };
+  expect(attendeeCsv([sale({ _id: 's', saleId: 'ORDER' })], [ticket({ saleId: 's', registration: old }), ticket({ saleId: 's', registration: current })]))
+    .toBe(expected(...[old, current].map((registration, i) => ({ Quantity: 1, 'Order number': 'ORDER', 'Purchase date': '',
+      'Check-in status': 'Not checked in', 'Registration contact answers': '', 'Order registration contact answers': '',
+      'Old size [shirt]': i === 0 ? 'S' : '', 'New size [shirt]': i === 1 ? 'XL' : '', }))));
 });

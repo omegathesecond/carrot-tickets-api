@@ -1,4 +1,5 @@
 import Joi from 'joi';
+import { registrationColumns } from '@services/registrationExport';
 import type { ITicket, ITicketSale } from '@interfaces/ticket.interface';
 import { ExportService } from '@services/export.service';
 
@@ -32,11 +33,15 @@ function contactAnswers(registration: Registration): string {
 }
 
 export function attendeeCsv(sales: readonly Partial<ITicketSale>[], tickets: readonly Partial<ITicket>[]): string {
+  const columns = registrationColumns([
+    ...tickets.map(ticket => ticket.registration),
+    ...sales.flatMap(sale => sale.registrations ?? []),
+  ]);
   const rows: unknown[][] = [[
     'Attendee name (registration)', 'Recorded ticket contact name', 'Order contact name', 'Order contact email', 'Ticket contact email',
     'Designated attendee phone', 'Order contact phone', 'Ticket contact phone',
     'Ticket type', 'Quantity', 'Order number', 'Purchase date', 'Payment status', 'Check-in status',
-    'Registration contact answers', 'Order registration contact answers',
+    'Registration contact answers', 'Order registration contact answers', ...columns.headers,
   ]];
   const bySale = new Map<string, Partial<ITicket>[]>();
   for (const ticket of tickets) {
@@ -56,7 +61,7 @@ export function attendeeCsv(sales: readonly Partial<ITicketSale>[], tickets: rea
         sale.customerEmail, ticket?.customerEmail,
         attendeePhone(registration), sale.customerPhone, ticket?.customerPhone,
         ticketType, quantity, sale.saleId, sale.soldAt ? new Date(sale.soldAt).toISOString() : '',
-        sale.paymentStatus, checkIn, contactAnswers(registration), orderAnswers,
+        sale.paymentStatus, checkIn, contactAnswers(registration), orderAnswers, ...columns.values(registration),
       ]);
     };
     if (issued.length) {

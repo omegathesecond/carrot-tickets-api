@@ -61,6 +61,9 @@ it('blocks incomplete groups before minting, preserves per-ticket identities and
     expect(records.body.data.total).toBe(2);
     const csv = await request(app).get(`${f.base}/registrations/export`).set('Authorization', f.auth).expect(200);
     expect(csv.body.data.csv).toContain('Montigny HQ/ Bhunya');
+    expect(csv.body.data.csv).toContain('Runner One');
+    expect(csv.body.data.csv).toContain('Runner Two');
+    expect(csv.body.data.csv.split('\n')).toHaveLength(3);
 });
 it('completes after-purchase registration only for the ticket owner without touching payment status', async () => {
     const f = await fixture();
