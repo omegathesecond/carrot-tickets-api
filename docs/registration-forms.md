@@ -12,7 +12,7 @@ Saved settings apply to new purchases. Each ticket retains the exact form/versio
 
 The organizer roster is paginated. Dropdown totals count completed registrations on active tickets. CSV export includes all registered tickets, one row per ticket, sale/payment status, form version, submitter/time and answers. Changed question labels remain distinct columns. The existing CSV encoder protects spreadsheet cells from formula injection.
 
-The event's **Download attendee list** also includes every saved registration answer in its own column, using the same saved-label mapping as Registration → Export CSV. Issued group bookings have one row per ticket. Unissued orders with saved registrations have one row per attendee and retain their payment/check-in status. Earlier form versions remain available on both downloads; no registration backfill or resubmission is needed. The sales-history export remains one row per purchase for financial reporting and is not a runner roster.
+The event's **Download attendee list** also includes every saved registration answer in its own column, using the same saved-label mapping as Registration → Export CSV. Issued group bookings have one row per ticket. Orders without issued tickets are excluded, including pending and failed payment attempts and their registration-only columns. Earlier form versions remain available on both downloads; no registration backfill or resubmission is needed. The sales-history export remains one row per purchase for financial reporting and is not a runner roster.
 
 ## Shared sources
 

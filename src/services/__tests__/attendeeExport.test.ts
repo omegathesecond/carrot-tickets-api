@@ -33,30 +33,30 @@ it('does not label the buyer copied onto issued group tickets as the registered 
     'Order number': 'ORDER', 'Purchase date': '', 'Check-in status': 'Not checked in', 'Registration contact answers': '', 'Order registration contact answers': '' }));
 });
 
-it('includes unissued orders without inventing an attendee name or claiming check-in', () => {
-  const csv = attendeeCsv([sale({ _id: 's2', saleId: 'ORDER-2', customerName: 'Buyer', quantity: 2, lines: [{ ticketTypeName: 'General', quantity: 2 }], paymentStatus: 'pending' })], []);
-  expect(csv).toBe(expected({ 'Order contact name': 'Buyer', 'Ticket type': 'General', Quantity: 2, 'Order number': 'ORDER-2', 'Purchase date': '', 'Payment status': 'pending',
-    'Check-in status': 'Not issued', 'Registration contact answers': '', 'Order registration contact answers': '' }));
+it('excludes pending, failed and completed orders with no issued tickets', () => {
+  for (const paymentStatus of ['pending', 'failed', 'completed']) {
+    expect(attendeeCsv([sale({ _id: 's2', saleId: 'ORDER-2', customerName: 'Unissued buyer', quantity: 2,
+      lines: [{ ticketTypeName: 'General', quantity: 2 }], paymentStatus })], [])).toBe(expected());
+  }
 });
 
 it('protects spreadsheet formulas preceded by control characters', () => {
-  expect(attendeeCsv([sale({ _id: 's', saleId: 'ORDER', customerName: '\u0001 =1+1', quantity: 1 })], [])).toContain("'\u0001 =1+1");
+  expect(attendeeCsv([sale({ _id: 's', saleId: 'ORDER', customerName: '\u0001 =1+1', quantity: 1 })], [ticket({ saleId: 's' })])).toContain("'\u0001 =1+1");
   expect(attendeeCsv([sale({ _id: 's', saleId: 'ORDER' })], [ticket({ saleId: 's', customerName: '=malicious()' })])).toContain("'=malicious()");
 });
 
-it('lists named registrations individually before tickets are issued', () => {
-  const form = { attendeeNameFieldId: 'name', attendeePhoneFieldId: 'phone', fields: [
-    { id: 'name', type: 'text', label: 'Name' }, { id: 'guardian', type: 'phone', label: 'Guardian phone' }, { id: 'phone', type: 'phone', label: 'Your phone' },
-  ] };
-  const csv = attendeeCsv([sale({ _id: 's3', saleId: 'ORDER-3', quantity: 2, lines: [{ ticketTypeName: 'General', quantity: 2 }], registrations: [
-    { form, answers: { name: 'Alice', guardian: '999', phone: '123' } }, { form, answers: { name: 'Bob' } },
-  ] })], []);
-  const common = { 'Ticket type': 'General', Quantity: 1, 'Order number': 'ORDER-3', 'Purchase date': '', 'Check-in status': 'Not issued',
-    'Order registration contact answers': 'Registration 1: Guardian phone: 999\nRegistration 1: Your phone: 123' };
-  expect(csv).toBe(expected(
-    { ...common, 'Name [name]': 'Alice', 'Guardian phone [guardian]': '999', 'Your phone [phone]': '123', 'Attendee name (registration)': 'Alice', 'Designated attendee phone': '123', 'Registration contact answers': 'Guardian phone: 999\nYour phone: 123' },
-    { ...common, 'Name [name]': 'Bob', 'Guardian phone [guardian]': '', 'Your phone [phone]': '', 'Attendee name (registration)': 'Bob', 'Registration contact answers': '' },
-  ));
+it('excludes unissued registrations and their answer columns from a mixed export', () => {
+  const registration = { form: { attendeeNameFieldId: 'name', fields: [
+    { id: 'name', type: 'text', label: 'Unissued name' }, { id: 'private', type: 'text', label: 'Unissued-only question' },
+  ] }, answers: { name: 'Unissued runner', private: 'Unissued answer' } };
+  const csv = attendeeCsv([
+    sale({ _id: 'issued', saleId: 'PAID' }),
+    sale({ _id: 'unissued', saleId: 'ATTEMPT', quantity: 2, lines: [{ ticketTypeName: 'Race', quantity: 2 }], registrations: [registration, registration] }),
+  ], [ticket({ saleId: 'issued', customerName: 'Issued runner', ticketType: 'Race' })]);
+  expect(csv).toBe(expected({ 'Recorded ticket contact name': 'Issued runner', 'Ticket type': 'Race', Quantity: 1,
+    'Order number': 'PAID', 'Purchase date': '', 'Check-in status': 'Not checked in', 'Registration contact answers': '', 'Order registration contact answers': '' }));
+  expect(csv).not.toContain('Unissued');
+  expect(csv).not.toContain('ATTEMPT');
 });
 
 it('reports old phone answers under their labels without guessing attendee identity', () => {
@@ -64,7 +64,6 @@ it('reports old phone answers under their labels without guessing attendee ident
   const sales = [sale({ _id: 's', saleId: 'ORDER', customerPhone: '123', lines: [{ ticketTypeName: 'General', quantity: 1 }], registrations: [registration] })];
   const common = { 'Order contact phone': '123', 'Ticket type': 'General', Quantity: 1, 'Order number': 'ORDER', 'Purchase date': '',
     'Emergency contact phone [guardian]': '999', 'Registration contact answers': 'Emergency contact phone: 999', 'Order registration contact answers': 'Registration 1: Emergency contact phone: 999' };
-  expect(attendeeCsv(sales, [])).toBe(expected({ ...common, 'Check-in status': 'Not issued' }));
   expect(attendeeCsv(sales, [ticket({ saleId: 's', customerPhone: '456', ticketType: 'General', registration })])).toBe(expected({ ...common, 'Ticket contact phone': '456', 'Check-in status': 'Not checked in' }));
 });
 
@@ -76,7 +75,7 @@ it('preserves order registration contacts when an issued ticket has no embedded 
 });
 
 
-it('preserves collected email answers with original labels for issued and unissued registrations', () => {
+it('preserves collected email answers with original labels for issued registrations', () => {
   const registration = { form: { fields: [
     { id: 'guardian', type: 'text', label: 'Guardian contact' },
     { id: 'other', type: 'textarea', label: 'Other contact email' },
@@ -88,7 +87,6 @@ it('preserves collected email answers with original labels for issued and unissu
     'Guardian contact [guardian]': ' guardian@example.test ', 'Other contact email [other]': 'other@example.test', 'Meal preference [note]': 'Vegetarian',
     'Registration contact answers': contacts,
     'Order registration contact answers': 'Registration 1: Guardian contact:  guardian@example.test \nRegistration 1: Other contact email: other@example.test' };
-  expect(attendeeCsv(sales, [])).toBe(expected({ ...common, 'Check-in status': 'Not issued' }));
   expect(attendeeCsv(sales, [ticket({ saleId: 's', ticketType: 'General', registration })])).toBe(expected({ ...common, 'Check-in status': 'Not checked in' }));
   expect(attendeeCsv(sales, [ticket({ saleId: 's', ticketType: 'General' })])).toBe(expected({
     'Ticket type': 'General', Quantity: 1, 'Order number': 'ORDER', 'Purchase date': '',
