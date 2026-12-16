@@ -39,8 +39,9 @@ export class GrowthWalletController {
         }
         const filter = validate<Parameters<typeof GrowthWalletQueryService.activity>[1]>(activitySchema,req.query);
         if (action === 'export') {
+          const csv = await GrowthWalletQueryService.exportActivity(vendorId,filter);
           res.type('text/csv').setHeader('Content-Disposition','attachment; filename="carrot-dev-rewards-ledger.csv"');
-          return res.send(await GrowthWalletQueryService.exportActivity(vendorId,filter));
+          return res.send(csv);
         }
         return ApiResponseUtil.success(res,await GrowthWalletQueryService.activity(vendorId,filter));
       } catch (error) { return failWithHttpError(res,error,'Growth Wallet request failed'); }

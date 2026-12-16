@@ -15,6 +15,7 @@ steps:
       - carrot-tickets-api-dev
       - --platform=managed
       - --image=${_IMAGE}
+      - --update-env-vars=GROWTH_REWARDS_ENABLED=true
       - --region=europe-west1
       - --quiet
 substitutions:

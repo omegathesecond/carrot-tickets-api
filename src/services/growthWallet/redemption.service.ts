@@ -3,12 +3,23 @@ import { Event } from '@models/event.model';
 import { GrowthRedemption, GrowthIssue } from '@models/growthWallet.model';
 import { HttpError } from '@utils/httpError.util';
 import { EventStatus } from '@interfaces/event.interface';
-import { GROWTH_OFFERS, TICKET_POLICY_KEY } from './policy.service';
+import { GROWTH_OFFERS, TICKET_POLICY_KEY, assertGrowthEnabled } from './policy.service';
 import { withGrowthAccount, postGrowthJournal } from './journal.service';
 import { TicketRewardsService } from './ticketRewards.service';
 
 export class GrowthRedemptionService {
+  private static assertReplay(existing: { offerId: string; eventId: Types.ObjectId; points: number }, input: { offerId: string; eventId: string; points: number }) {
+    if (existing.offerId !== input.offerId || String(existing.eventId) !== input.eventId || existing.points !== input.points) throw new HttpError(409, 'This request key was already used for a different redemption');
+  }
   static async reserve(vendorId: string, input: { offerId: string; eventId: string; points: number; requestKey: string }) {
+    assertGrowthEnabled();
+    // A lost success response must remain recoverable even if a later source
+    // encounters an unrelated processing error. Replay never reserves again.
+    const replay = await GrowthRedemption.findOne({ vendorId, requestKey: input.requestKey }).lean();
+    if (replay) {
+      this.assertReplay(replay,input);
+      return replay;
+    }
     // Refresh source refunds before allowing spending, then require a clean
     // processing queue. A stale/failed source must not masquerade as spendable.
     await TicketRewardsService.reconcile(vendorId);
@@ -18,7 +29,7 @@ export class GrowthRedemptionService {
     return withGrowthAccount(vendorId, async (account,session) => {
       const existing = await GrowthRedemption.findOne({ vendorId, requestKey: input.requestKey }).session(session);
       if (existing) {
-        if (existing.offerId !== input.offerId || String(existing.eventId) !== input.eventId || existing.points !== input.points) throw new HttpError(409, 'This request key was already used for a different redemption');
+        this.assertReplay(existing,input);
         return existing.toObject();
       }
       const offer = GROWTH_OFFERS.find(o => o.id === input.offerId);

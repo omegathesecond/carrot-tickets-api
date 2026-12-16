@@ -14,7 +14,13 @@ export class GrowthWalletQueryService {
     const policy = await ticketPolicy();
     const vendor = new Types.ObjectId(vendorId);
     const session = await mongoose.startSession();
-    let snapshot!: Record<string,unknown>;
+    let snapshot!: {
+      balance: { pending: number; available: number; reserved: number; redeemed: number; debt: number };
+      stats: { grossPoints: number; netPoints: number; reversedPoints: number; qualifyingTickets: number; qualifyingSales: number; registeredCustomers: number; guestSales: number; lastProcessedAt: Date | null };
+      spendByCurrency: Array<{ currency: string; cents: number }>;
+      months: Array<{ month: string; points: number; tickets: number }>;
+      nextClearAt: Date | null;
+    };
     try {
       await session.withTransaction(async () => {
         const account = await GrowthAccount.findOne({ vendorId: vendor }).session(session).lean();
@@ -38,6 +44,7 @@ export class GrowthWalletQueryService {
           clearing: [{ $match: { cleared: false, currentPoints: { $gt: 0 } } }, { $group: { _id: null, nextClearAt: { $min: '$clearAt' } } }],
         } } ]).session(session);
         const totals = metrics?.totals[0] ?? { grossPoints: 0, netPoints: 0, qualifyingTickets: 0, qualifyingSales: 0, lastProcessedAt: null };
+        if (totals.netPoints !== balance.pending+balance.available+balance.reserved+balance.redeemed) throw new Error('Growth entitlement reconciliation failed; balance is unavailable until repaired');
         snapshot = { balance: { ...balance, available: Math.max(0,balance.available), debt: Math.max(0,-balance.available) },
           stats: { ...totals, reversedPoints: totals.grossPoints-totals.netPoints, registeredCustomers: metrics?.customers[0]?.count ?? 0, guestSales: metrics?.guests[0]?.count ?? 0 },
           spendByCurrency: (metrics?.spend ?? []).map((row: { _id: string; cents: number }) => ({ currency: row._id, cents: row.cents })),

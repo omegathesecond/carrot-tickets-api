@@ -1,0 +1,67 @@
+import request from 'supertest';
+import app from '@/app';
+import { connectLedgerTestDb, clearTestDb, disconnectTestDb } from '@/__tests__/helpers/mongo';
+import { signVendorSessionToken, signStaffSessionToken } from '@/__tests__/helpers/auth';
+import { Vendor } from '@models/vendor.model';
+import { Event } from '@models/event.model';
+import { EventStatus } from '@interfaces/event.interface';
+import { TicketsPermission } from '@interfaces/ticketsPermission.interface';
+import { PaymentMethod } from '@interfaces/ticket.interface';
+import { TicketService } from '@services/ticket.service';
+import { TicketRewardsService } from '@services/growthWallet/ticketRewards.service';
+import { initializeGrowthRewards } from '@services/growthWallet/policy.service';
+import { GrowthAccount } from '@models/growthWallet.model';
+import { randomUUID } from 'crypto';
+
+let vendorId:string,token:string,eventId:string,tierId:string;
+beforeAll(async()=>{process.env['GROWTH_REWARDS_ENABLED']='true';await connectLedgerTestDb();},60000);
+beforeEach(async()=>{
+ await initializeGrowthRewards();
+ const vendor=await Vendor.create({businessName:'Route Growth',email:'route-growth@example.invalid',password:'secret123',apps:{tickets:{enabled:true}}});vendorId=String(vendor._id);token=await signVendorSessionToken(vendorId);
+ const event=await Event.create({vendorId,name:'Dev Route Concert',venue:'Test venue',status:EventStatus.PUBLISHED,eventDate:new Date(Date.now()+86400000),startTime:new Date(Date.now()+86400000),endTime:new Date(Date.now()+90000000),ticketTypes:[{name:'General',price:50,quantity:1000,sold:0,reserved:0}]});eventId=String(event._id);tierId=String(event.ticketTypes[0]!._id);
+});
+afterEach(clearTestDb);afterAll(async()=>{delete process.env['GROWTH_REWARDS_ENABLED'];await disconnectTestDb();});
+const auth=()=>({Authorization:`Bearer ${token}`});
+async function earn(){const {sale}=await TicketService.sellTickets({vendorId,eventId,soldBy:vendorId,soldByType:'vendor',paymentMethod:PaymentMethod.CASH,lines:[{ticketTypeId:tierId,quantity:100}]});await TicketRewardsService.processSale(String(sale._id),new Date(Date.now()+120000));}
+it('requires a current owner session and refuses staff despite sales permissions',async()=>{
+ await request(app).get('/api/tickets/growth-wallet').expect(401);
+ const staff=await signStaffSessionToken(vendorId,[TicketsPermission.VIEW_SALES,TicketsPermission.VIEW_REVENUE]);
+ await request(app).get('/api/tickets/growth-wallet').set('Authorization',`Bearer ${staff}`).expect(403);
+ await request(app).get('/api/tickets/growth-wallet').set(auth()).expect(200);
+});
+it('returns actual zero balances before the first sale, then persists earning and reservation',async()=>{
+ const empty=await request(app).get('/api/tickets/growth-wallet').set(auth()).expect(200);expect(empty.body.data.balance.available).toBe(0);
+ await earn();const snapshot=await request(app).get('/api/tickets/growth-wallet').set(auth()).expect(200);expect(snapshot.body.data.balance.available).toBe(1000);
+ const payload={eventId,offerId:'featured',points:750,requestKey:randomUUID()};
+ const created=await request(app).post('/api/tickets/growth-wallet/redemptions').set(auth()).send(payload).expect(201);
+ const replay=await request(app).post('/api/tickets/growth-wallet/redemptions').set(auth()).send(payload).expect(201);expect(replay.body.data._id).toBe(created.body.data._id);
+ const reloaded=await request(app).get('/api/tickets/growth-wallet').set(auth()).expect(200);expect(reloaded.body.data.balance).toMatchObject({available:250,reserved:750});expect(reloaded.body.data.redemptions).toHaveLength(1);
+ await request(app).post(`/api/tickets/growth-wallet/redemptions/${created.body.data._id}/cancel`).set(auth()).expect(200);
+});
+it('rejects price tampering, foreign event targets and reused keys with changed content',async()=>{
+ await earn();
+ await request(app).post('/api/tickets/growth-wallet/redemptions').set(auth()).send({eventId,offerId:'featured',points:1,requestKey:randomUUID()}).expect(409);
+ await request(app).post('/api/tickets/growth-wallet/redemptions').set(auth()).send({eventId:'64c000000000000000000a01',offerId:'featured',points:750,requestKey:randomUUID()}).expect(404);
+ const key=randomUUID();await request(app).post('/api/tickets/growth-wallet/redemptions').set(auth()).send({eventId,offerId:'featured',points:750,requestKey:key}).expect(201);
+ await request(app).post('/api/tickets/growth-wallet/redemptions').set(auth()).send({eventId,offerId:'cashless',points:500,requestKey:key}).expect(409);
+});
+it('filters and exports the same journal, and validates malformed query/date input',async()=>{
+ await earn();
+ const list=await request(app).get('/api/tickets/growth-wallet/activity?kind=clear&search=Dev').set(auth()).expect(200);expect(list.body.data.total).toBe(1);expect(list.body.data.entries[0].kind).toBe('clear');
+ const csv=await request(app).get('/api/tickets/growth-wallet/activity/export?kind=clear&search=Dev').set(auth()).expect(200);expect(csv.text).toContain('Dev clearing hold completed');expect(csv.text).not.toContain('Paid ticket points awarded');
+ await request(app).get('/api/tickets/growth-wallet/activity?kind=unknown').set(auth()).expect(400);
+ await request(app).get('/api/tickets/growth-wallet/activity?from=2026-02-30').set(auth()).expect(400);
+ await request(app).get('/api/tickets/growth-wallet/activity?from=2026-12-20&to=2026-12-01').set(auth()).expect(400);
+ await request(app).get('/api/tickets/growth-wallet/activity?search[]=x').set(auth()).expect(400);
+});
+it('does not permit organisers to confirm their own staff fulfilment',async()=>{
+ await request(app).post(`/api/tickets/growth-wallet/owners/${vendorId}/redemptions/64c000000000000000000a01/fulfil`).set(auth()).send({reference:'Fake completion'}).expect(403);
+});
+it('fails loudly when the account projection and journal disagree',async()=>{
+ await earn();await GrowthAccount.updateOne({vendorId},{$inc:{available:1}});
+ const result=await request(app).get('/api/tickets/growth-wallet').set(auth()).expect(500);expect(result.body.message).toMatch(/reconciliation failed/);
+});
+it('stays unavailable in production even if the enable flag is set',async()=>{
+ const old=process.env['NODE_ENV'];process.env['NODE_ENV']='production';
+ try{await request(app).get('/api/tickets/growth-wallet').set(auth()).expect(404);}finally{process.env['NODE_ENV']=old;}
+});

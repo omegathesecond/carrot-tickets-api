@@ -27,6 +27,7 @@ export async function ticketPolicy() {
   assertGrowthEnabled();
   const policy = await GrowthPolicy.findOne({ key: TICKET_POLICY_KEY }).lean();
   if (!policy) throw new Error('Growth reward policy is missing; initialise the dev programme');
+  if (!Number.isSafeInteger(policy.pointsPerTicket) || policy.pointsPerTicket <= 0 || !Number.isSafeInteger(policy.holdSeconds) || policy.holdSeconds < 0) throw new Error('Growth ticket policy contains invalid point or clearing rules');
   return policy;
 }
 export const GROWTH_OFFERS = [

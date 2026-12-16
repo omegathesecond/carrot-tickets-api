@@ -1,3 +1,4 @@
+import { TicketRewardsService } from '@services/growthWallet/ticketRewards.service';
 import { initializeGrowthRewards } from '@services/growthWallet/policy.service';
 import { enforceOnboarding } from '@middleware/onboarding.middleware';
 import { publicTagWithdrawalRoutes, adminTagWithdrawalRoutes } from '@routes/tagWithdrawal.route';
@@ -157,6 +158,14 @@ app.get('/health', (_req: Request, res: Response) => {
 
 // Cloud Scheduler supplies the existing service key and system actor context.
 // A request-driven sweep also works when Cloud Run idles background timers.
+// Scheduled dev reconciliation uses the existing service-key authentication.
+app.post('/internal/growth-wallet/reconcile', serviceAuth, async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const result = await TicketRewardsService.reconcile();
+    res.status(result.failed ? 503 : 200).json(result);
+  } catch (error) { next(error); }
+});
+
 app.post('/internal/withdrawals/reconcile', serviceAuth, async (_req: Request, res: Response, next: NextFunction) => {
   try { res.json({ success: true, processed: await TagWithdrawalPayoutService.sweep() }); }
   catch (error) { next(error); }
