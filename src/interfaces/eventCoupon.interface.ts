@@ -2,6 +2,7 @@ import { Document, Types } from 'mongoose';
 
 export interface CouponSnapshot {
   redeemedAt?: Date;
+  posAcknowledgedAt?: Date;
   couponId: Types.ObjectId;
   code: string;
   discountType: 'percentage' | 'fixed';

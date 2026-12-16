@@ -1,3 +1,4 @@
+import { HttpError } from '@utils/httpError.util';
 import {prepareRegistrations} from '@services/registrationValidation';
 import { type RegistrationInput, type TicketRegistration } from '../registration/form';
 import { Ticket } from '@models/ticket.model';
@@ -37,6 +38,8 @@ import { ShareEarnService } from '@services/shareEarn.service';
 import mongoose from 'mongoose';
 
 export interface SellTicketsParams {
+  couponCode?: string;
+  expectedAmountCharged?: number;
   registration?: RegistrationInput;
   eventId: string;
   vendorId: string;
@@ -291,7 +294,7 @@ export class TicketService {
   }
 
   private static async prepareCheckout(sale: ITicketSale, cart: ResolvedCart, ttlMs: number) {
-    if (cart.coupon && cart.amountCharged === 0 && sale.paymentMethod !== PaymentMethod.CASH) {
+    if (cart.coupon && cart.amountCharged === 0 && ![PaymentMethod.CASH, PaymentMethod.POS_PAYMENT].includes(sale.paymentMethod)) {
       throw new Error('This coupon makes your ticket free. Use the free-ticket claim.');
     }
     await EventCouponService.saveCheckout(sale, cart.coupon);
@@ -314,15 +317,19 @@ export class TicketService {
     }
   }
 
-  private static async purchaseCouponCart(cart: ResolvedCart, p: {
+  private static async completeCouponCart(cart: ResolvedCart, p: {
+    soldBy?: string; soldByType?: SellTicketsParams['soldByType']; channel?: SalesChannel;
+    resellerId?: string; hubId?: string; resellerCommissionPercent?: number;
+    reserveManualPayment?: boolean;
     customerName?: string; customerPhone?: string; customerEmail?: string; buyerId?: string;
     keshlessCardNumber?: string; keshlessPin?: string; referralCode?: string;
   }, method: PaymentMethod) {
     const event = cart.event;
     const customerPhone = p.customerPhone ? normalizePhone(p.customerPhone) : undefined;
     const customerName = p.customerName?.trim() || customerPhone || p.customerEmail || 'Guest';
+    const mappedSoldByType = SOLD_BY_TYPE_MAP[p.soldByType ?? 'vendor'];
     const econ = await this.buildSaleSnapshot({ totalAmount: cart.faceTotal, paymentMethod: method,
-      mappedSoldByType: 'Vendor', displayCurrency: event.currency ?? 'SZL',
+      mappedSoldByType, resellerCommissionPercent: p.resellerCommissionPercent, displayCurrency: event.currency ?? 'SZL',
       absorbedServiceFeeAmount: cart.absorbedServiceFeeAmount });
     const sale = new TicketSale({
       registrations: cart.registrations,
@@ -330,11 +337,13 @@ export class TicketService {
       lines: cart.lines.map(l => ({ ticketTypeId: l.ticketTypeId, ticketTypeName: l.ticketType.name, unitPrice: l.unitPrice, quantity: l.quantity })),
       customerName, customerPhone, customerEmail: p.customerEmail, buyerId: p.buyerId,
       totalAmount: cart.faceTotal, paymentMethod: method, paymentStatus: PaymentStatus.PENDING,
-      soldBy: event.vendorId, soldByType: 'Vendor', channel: SalesChannel.ONLINE, ...econ,
+      soldBy: p.soldBy ?? event.vendorId, soldByType: mappedSoldByType, channel: p.channel ?? SalesChannel.ONLINE, ...econ,
+      ...(p.resellerId ? { resellerId: p.resellerId } : {}), ...(p.hubId ? { hubId: p.hubId } : {}),
       serviceFeeAmount: cart.serviceFeeAmount, amountCharged: cart.amountCharged,
       ...(p.referralCode && cart.faceTotal > 0 ? { shareEarnReferralCode: p.referralCode } : {}),
     });
     await this.prepareCheckout(sale, cart, this.MOMO_TTL_MS);
+    if (p.reserveManualPayment) return { sale, tickets: [] as ITicket[] };
     // Keep coupon wallet attempts out of the generic expiry auto-fail: a
     // network error during a debit is uncertain, never permission to reuse.
     let charge;
@@ -358,6 +367,51 @@ export class TicketService {
     const tickets = await this.fulfilClaimedSale(sale, sale);
     await this.autoFollowOrganizerForSale(sale);
     this.sendTicketConfirmations(event, tickets, customerPhone, p.customerEmail);
+    return { sale, tickets };
+  }
+
+  /** Manual payments have no provider status to consult. Lock the coupon and
+   * inventory before the till asks for money; only an explicit operator decision
+   * may complete/cancel. A confirmed payment can never be cancelled on retry. */
+  static async settleResellerCouponSale(saleId: string, resellerId: string, operatorId: string, paymentNotTaken = false) {
+    const filter = { _id: saleId, resellerId, soldBy: operatorId, soldByType: 'ResellerOperator',
+      channel: SalesChannel.RESELLER_POS, 'coupon.code': { $exists: true },
+      paymentMethod: { $in: [PaymentMethod.CASH, PaymentMethod.POS_PAYMENT] } };
+    const sale = await TicketSale.findOne(filter);
+    if (!sale) throw new HttpError(404, 'Coupon sale not found');
+    if (paymentNotTaken) {
+      if (sale.paymentStatus === PaymentStatus.FAILED) {
+        await ReservationService.release(saleId);
+        return { sale, tickets: [] as ITicket[] };
+      }
+      const cancelled = await TicketSale.findOneAndUpdate({ ...filter, paymentStatus: PaymentStatus.PENDING,
+        'coupon.redeemedAt': { $exists: false } }, { $set: { paymentStatus: PaymentStatus.FAILED } }, { new: true });
+      if (!cancelled) throw new HttpError(409, 'Payment has already been confirmed. This sale cannot be cancelled.');
+      await ReservationService.release(saleId);
+      return { sale: cancelled, tickets: [] as ITicket[] };
+    }
+    if (sale.paymentStatus === PaymentStatus.FAILED) throw new HttpError(409, 'This sale was cancelled. Apply the coupon again.');
+    if (sale.paymentStatus === PaymentStatus.COMPLETED) {
+      const tickets = await Ticket.find({ saleId });
+      if (tickets.length !== sale.quantity || sale.ticketIds.length !== sale.quantity) {
+        throw new HttpError(409, 'Ticket issue is still in progress. Retry without taking another payment.');
+      }
+      return { sale, tickets };
+    }
+    const claimed = await TicketSale.findOneAndUpdate({ ...filter, paymentStatus: PaymentStatus.PENDING },
+      { $set: { paymentStatus: PaymentStatus.COMPLETED, 'coupon.redeemedAt': sale.coupon?.redeemedAt ?? new Date() } }, { new: true });
+    if (!claimed) throw new HttpError(409, 'Sale is being updated. Retry without taking another payment.');
+    const tickets = await this.fulfilClaimedSale(claimed, claimed);
+    await this.autoFollowOrganizerForSale(claimed);
+    return { sale: claimed, tickets };
+  }
+
+  private static async purchaseCouponCart(cart: ResolvedCart, p: {
+    customerName?: string; customerPhone?: string; customerEmail?: string; buyerId?: string;
+    keshlessCardNumber?: string; keshlessPin?: string; referralCode?: string;
+  }, method: PaymentMethod) {
+    const { sale, tickets } = await this.completeCouponCart(cart, p, method);
+    const event = cart.event;
     return { tickets: tickets.map(t => ({ customerName:t.customerName, ticketId: t.ticketId, eventName: event.name,
       ticketType: t.ticketType, eventDate: event.eventDate, startTime: event.startTime, venue: event.venue })),
       transactionId: sale.walletTransactionId, totalAmount: cart.faceTotal, quantity: cart.totalQuantity,
@@ -516,6 +570,16 @@ export class TicketService {
     tickets: ITicket[];
     paymentMessage?: string;
   }> {
+    if (params.couponCode) {
+      if (params.soldByType !== 'reseller-operator') throw new Error('Coupon redemption requires reseller checkout');
+      const channel = SalesChannel.RESELLER_POS;
+      const cart = await resolveCart({ eventId: params.eventId, items: params.lines,
+        couponCode: params.couponCode, expectedAmountCharged: params.expectedAmountCharged,
+        method: params.paymentMethod, phone: params.customerPhone, channel,
+        enforceRegistration: true, registration: params.registration });
+      return this.completeCouponCart(cart, { ...params, channel,
+        reserveManualPayment: [PaymentMethod.CASH, PaymentMethod.POS_PAYMENT].includes(params.paymentMethod) }, params.paymentMethod);
+    }
     const session = await this.startSessionSafely();
 
     try {
@@ -1682,6 +1746,7 @@ export class TicketService {
   static async initiateMomoPurchase(p: {
     registration?: RegistrationInput;
     couponCode?: string;
+    expectedAmountCharged?: number;
     eventId: string;
     /** One entry per tier. A single-tier purchase is a one-element array. */
     items: CartLine[];
@@ -1725,6 +1790,7 @@ export class TicketService {
       registration: p.registration,
       eventId: p.eventId,
       couponCode: p.couponCode,
+      expectedAmountCharged: p.expectedAmountCharged,
       items: p.items,
       method: PaymentMethod.MTN_MOMO,
       buyerId: p.buyerId,

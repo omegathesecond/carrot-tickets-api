@@ -50,11 +50,26 @@ router.get('/payment-methods', ResellerController.getPaymentMethods);
 /**
  * Sales
  */
+router.post('/sales/quote',
+  requireResellerPermission(ResellerPermission.SELL_TICKETS),
+  ResellerController.quoteSale);
+
 router.post(
   '/sales',
   requireResellerPermission(ResellerPermission.SELL_TICKETS),
   ResellerController.createSale
 );
+
+router.get('/sales/coupon/pending',
+  requireResellerPermission(ResellerPermission.SELL_TICKETS), ResellerController.getPendingCouponSale);
+router.get('/sales/:saleId/coupon',
+  requireResellerPermission(ResellerPermission.SELL_TICKETS), ResellerController.getPendingCouponSale);
+router.post('/sales/:saleId/coupon/acknowledge',
+  requireResellerPermission(ResellerPermission.SELL_TICKETS), ResellerController.settleCouponSale);
+router.post('/sales/:saleId/coupon/confirm',
+  requireResellerPermission(ResellerPermission.SELL_TICKETS), ResellerController.settleCouponSale);
+router.post('/sales/:saleId/coupon/cancel',
+  requireResellerPermission(ResellerPermission.SELL_TICKETS), ResellerController.settleCouponSale);
 
 router.post(
   '/sales/:referenceId/finalize',

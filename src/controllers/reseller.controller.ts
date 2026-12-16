@@ -10,8 +10,10 @@ import { PaymentConfigService } from '@services/paymentConfig.service';
 import { EventService } from '@services/event.service';
 import { AllocationService } from '@services/allocation.service';
 import { EventStatus } from '@interfaces/event.interface';
-import { deskTopupSchema } from '@validators/reseller.validator';
+import { deskTopupSchema, resellerSaleSchema, resellerQuoteSchema } from '@validators/reseller.validator';
 import { Event } from '@models/event.model';
+import { TicketSale } from '@models/ticketSale.model';
+import { TicketService } from '@services/ticket.service';
 import { Wallet } from '@models/wallet.model';
 import { WalletService, WalletIdempotencyMismatchError } from '@services/wallet.service';
 import { ResellerPermission } from '@interfaces/resellerPermission.interface';
@@ -189,31 +191,25 @@ export class ResellerController {
   /**
    * Sales: Create a POS sale — operatorId/resellerId/hubId from req.reseller only
    */
+  static async quoteSale(req: Request, res: Response): Promise<any> {
+    try {
+      const { error, value } = resellerQuoteSchema.validate(req.body);
+      if (error) return ApiResponseUtil.badRequest(res, error.details[0]?.message || 'Validation error');
+      if (!(await operatorMayActOnEvent(req, value.eventId))) {
+        return ApiResponseUtil.forbidden(res, 'This event is not assigned to you');
+      }
+      const items = value.items ?? [{ ticketTypeId: value.ticketTypeId, quantity: value.quantity ?? 1 }];
+      return ApiResponseUtil.success(res, await ResellerSaleService.quote({ ...value, items }));
+    } catch (err: any) {
+      return ApiResponseUtil.error(res, err.message || 'Could not check coupon', err.statusCode ?? 500);
+    }
+  }
+
   static async createSale(req: Request, res: Response): Promise<any> {
     try {
       const reseller = (req as any).reseller;
 
-      const { error, value } = Joi.object({
-        eventId: Joi.string().required().regex(/^[0-9a-fA-F]{24}$/),
-        // A basket, or the legacy single-tier pair the Flutter POS still
-        // sends. The till app ships on its own cycle, so the API cannot
-        // require the new shape until that build is out — see cartItemsFrom.
-        items: Joi.array()
-          .items(Joi.object({
-            ticketTypeId: Joi.string().required().regex(/^[0-9a-fA-F]{24}$/),
-            quantity: Joi.number().integer().min(1).max(20).required(),
-          }))
-          .min(1).max(20).optional(),
-        ticketTypeId: Joi.string().optional().regex(/^[0-9a-fA-F]{24}$/),
-        quantity: Joi.number().integer().min(1).max(20).optional(),
-        paymentMethod: Joi.string().valid('cash', 'pos_payment', 'mtn_momo', 'keshless_wallet').required(),
-        customerName: Joi.string().optional().max(100).trim().allow(''),
-        customerPhone: Joi.string().optional().trim().allow(''),
-        momoPhone: Joi.string().optional().trim().allow(''),
-        keshlessCardNumber: Joi.string().optional().length(8).alphanum().uppercase(),
-        keshlessPin: Joi.string().optional().length(4).pattern(/^\d{4}$/),
-        // A sale must name at least one tier, in either shape.
-      }).or('items', 'ticketTypeId').validate(req.body);
+      const { error, value } = resellerSaleSchema.validate(req.body);
 
       if (error) {
         return ApiResponseUtil.error(res, error.details[0]?.message || 'Validation error', 400);
@@ -247,12 +243,13 @@ export class ResellerController {
       const message =
         result.status === 'pending'
           ? 'MoMo payment initiated — awaiting confirmation'
+          : result.status === 'awaiting_payment' ? 'Coupon reserved — collect payment before confirming'
           : (result as { message?: string }).message || 'Sale completed';
 
       return ApiResponseUtil.created(res, result, message);
     } catch (err: any) {
       console.error('Reseller create sale error:', err);
-      return ApiResponseUtil.error(res, err.message || 'Failed to create sale');
+      return ApiResponseUtil.error(res, err.message || 'Failed to create sale', err.statusCode ?? 500);
     }
   }
 
@@ -260,6 +257,45 @@ export class ResellerController {
    * Sales: Finalize a MoMo sale by referenceId — scoped to the owning reseller.
    * Maps not-found → 404, ownership failure → 403, else success.
    */
+  static async getPendingCouponSale(req: Request, res: Response): Promise<any> {
+    try {
+      const { resellerId, operatorId } = (req as any).reseller;
+      const saleId = req.params['saleId'];
+      if (saleId && (typeof saleId !== 'string' || !/^[0-9a-fA-F]{24}$/.test(saleId))) return ApiResponseUtil.badRequest(res, 'Invalid sale ID');
+      const result = await ResellerSaleService.getManualCouponSale(resellerId, operatorId, saleId as string | undefined);
+      if (result && !(await operatorMayActOnEvent(req, String(result.sale.eventId)))) {
+        return ApiResponseUtil.forbidden(res, 'This reserved sale event is no longer assigned to you. Contact support.');
+      }
+      return ApiResponseUtil.success(res, result);
+    } catch (err: any) {
+      return ApiResponseUtil.error(res, err.message || 'Could not recover reserved sale', err.statusCode ?? 500);
+    }
+  }
+
+  static async settleCouponSale(req: Request, res: Response): Promise<any> {
+    try {
+      const saleId = requireRouteParam(req, 'saleId');
+      if (!/^[0-9a-fA-F]{24}$/.test(saleId)) return ApiResponseUtil.badRequest(res, 'Invalid sale ID');
+      const { operatorId, resellerId } = (req as any).reseller;
+      const sale = await TicketSale.findOne({ _id: saleId, resellerId, soldBy: operatorId });
+      if (!sale) return ApiResponseUtil.notFound(res, 'Coupon sale not found');
+      if (!(await operatorMayActOnEvent(req, String(sale.eventId)))) {
+        return ApiResponseUtil.forbidden(res, 'This event is not assigned to you');
+      }
+      if (req.path.endsWith('/acknowledge')) {
+        await ResellerSaleService.acknowledgeManualCouponSale(resellerId, operatorId, saleId);
+        return ApiResponseUtil.success(res, { acknowledged: true });
+      }
+      const cancel = req.path.endsWith('/cancel');
+      const { error } = Joi.object(cancel ? { paymentNotTaken: Joi.valid(true).required() } : {}).validate(req.body ?? {});
+      if (error) return ApiResponseUtil.badRequest(res, error.message);
+      const result = await TicketService.settleResellerCouponSale(saleId, resellerId, operatorId, cancel);
+      return ApiResponseUtil.success(res, { saleId, status: cancel ? 'cancelled' : 'completed', tickets: result.tickets });
+    } catch (err: any) {
+      return ApiResponseUtil.error(res, err.message || 'Could not update coupon sale', err.statusCode ?? 500);
+    }
+  }
+
   static async finalizeSale(req: Request, res: Response): Promise<any> {
     try {
       const reseller = (req as any).reseller;

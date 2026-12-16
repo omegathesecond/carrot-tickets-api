@@ -99,6 +99,11 @@ export class ReservationService {
     let n = 0;
     for (const r of lapsed) {
       try {
+        // A manual coupon payment may already have been collected outside Carrot.
+        // Retain its inventory until its operator explicitly confirms or cancels.
+        if (await TicketSale.exists({ _id: r.saleId, paymentStatus: PaymentStatus.PENDING,
+          channel: 'reseller_pos', 'coupon.code': { $exists: true },
+          paymentMethod: { $in: [PaymentMethod.CASH, PaymentMethod.POS_PAYMENT] } })) continue;
         for (const line of r.lines) {
           await adjustReserved(r.eventId, line.ticketTypeId, -line.quantity);
         }
