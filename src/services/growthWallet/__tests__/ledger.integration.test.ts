@@ -1,150 +1,373 @@
-import mongoose from 'mongoose';
-import { connectLedgerTestDb, clearTestDb, disconnectTestDb } from '@/__tests__/helpers/mongo';
-import { Vendor } from '@models/vendor.model';
-import { Event } from '@models/event.model';
-import { Ticket } from '@models/ticket.model';
-import { TicketSale } from '@models/ticketSale.model';
-import { EventStatus } from '@interfaces/event.interface';
-import { PaymentMethod, PaymentStatus } from '@interfaces/ticket.interface';
-import { GrowthAccount, GrowthAward, GrowthJournal, GrowthIssue, GrowthRedemption } from '@models/growthWallet.model';
-import { TicketService } from '@services/ticket.service';
-import { initializeGrowthRewards } from '../policy.service';
-import { TicketRewardsService } from '../ticketRewards.service';
-import { GrowthWalletQueryService } from '../query.service';
-import { GrowthRedemptionService } from '../redemption.service';
-import { randomUUID } from 'crypto';
+import { ContributionRewardsService } from "../contribution.service";
+import mongoose from "mongoose";
+import {
+  connectLedgerTestDb,
+  clearTestDb,
+  disconnectTestDb,
+} from "@/__tests__/helpers/mongo";
+import { Vendor } from "@models/vendor.model";
+import { Event } from "@models/event.model";
+import { Ticket } from "@models/ticket.model";
+import { TicketSale } from "@models/ticketSale.model";
+import { EventStatus } from "@interfaces/event.interface";
+import { PaymentMethod, PaymentStatus } from "@interfaces/ticket.interface";
+import {
+  GrowthAccount,
+  GrowthAward,
+  GrowthJournal,
+  GrowthIssue,
+  GrowthRedemption,
+} from "@models/growthWallet.model";
+import { TicketService } from "@services/ticket.service";
+import { initializeGrowthRewards } from "../policy.service";
+import { TicketRewardsService } from "../ticketRewards.service";
+import { GrowthWalletQueryService } from "../query.service";
+import { GrowthRedemptionService } from "../redemption.service";
+import { randomUUID } from "crypto";
 
 let vendorId: string, eventId: string, tierId: string;
-beforeAll(async () => { process.env['GROWTH_REWARDS_ENABLED']='true'; await connectLedgerTestDb(); },60000);
+beforeAll(async () => {
+  process.env["GROWTH_REWARDS_ENABLED"] = "true";
+  await connectLedgerTestDb();
+}, 60000);
 beforeEach(async () => {
   await initializeGrowthRewards();
-  const vendor=await Vendor.create({ email: 'growth-owner@example.invalid', password:'Local-only-test-password',businessName:'Growth Test',apps:{tickets:{enabled:true}} });
-  vendorId=String(vendor._id);
-  const event=await Event.create({ vendorId,name:'Growth Test Concert',venue:'Test venue',status:EventStatus.PUBLISHED,eventDate:new Date(Date.now()+86400000), startTime:new Date(Date.now()+86400000),endTime:new Date(Date.now()+90000000),ticketTypes:[{name:'General',price:50,quantity:1000,sold:0,reserved:0}] });
-  eventId=String(event._id);tierId=String(event.ticketTypes[0]!._id);
+  const vendor = await Vendor.create({
+    email: "growth-owner@example.invalid",
+    password: "Local-only-test-password",
+    businessName: "Growth Test",
+    apps: { tickets: { enabled: true } },
+  });
+  vendorId = String(vendor._id);
+  const event = await Event.create({
+    vendorId,
+    name: "Growth Test Concert",
+    venue: "Test venue",
+    status: EventStatus.PUBLISHED,
+    eventDate: new Date(Date.now() + 86400000),
+    startTime: new Date(Date.now() + 86400000),
+    endTime: new Date(Date.now() + 90000000),
+    ticketTypes: [
+      { name: "General", price: 50, quantity: 1000, sold: 0, reserved: 0 },
+    ],
+  });
+  eventId = String(event._id);
+  tierId = String(event.ticketTypes[0]!._id);
 });
-afterEach(async () => { jest.restoreAllMocks(); await clearTestDb(); });
-afterAll(async () => { delete process.env['GROWTH_REWARDS_ENABLED']; await disconnectTestDb(); });
-async function sell(quantity=3) {
-  return TicketService.sellTickets({ vendorId,eventId,soldBy:vendorId,soldByType:'vendor',paymentMethod:PaymentMethod.CASH,lines:[{ticketTypeId:tierId,quantity}] });
+afterEach(async () => {
+  jest.restoreAllMocks();
+  await clearTestDb();
+});
+afterAll(async () => {
+  delete process.env["GROWTH_REWARDS_ENABLED"];
+  await disconnectTestDb();
+});
+async function sell(quantity = 3) {
+  return TicketService.sellTickets({
+    vendorId,
+    eventId,
+    soldBy: vendorId,
+    soldByType: "vendor",
+    paymentMethod: PaymentMethod.CASH,
+    lines: [{ ticketTypeId: tierId, quantity }],
+  });
 }
-async function clearSale(id: string) { await TicketRewardsService.processSale(id,new Date(Date.now()+120000)); }
-async function balance() { const account=await GrowthAccount.findOne({vendorId}).lean();return {pending:account?.pending??0,available:account?.available??0,reserved:account?.reserved??0,redeemed:account?.redeemed??0}; }
+async function clearSale(id: string) {
+  const now = new Date(Date.now() + 120000);
+  await TicketRewardsService.processSale(id, now);
+  await ContributionRewardsService.processTicket(id, now);
+}
+async function balance() {
+  const account = await GrowthAccount.findOne({
+    vendorId,
+    asset: "points",
+  }).lean();
+  return {
+    pending: account?.pending ?? 0,
+    available: account?.available ?? 0,
+    reserved: account?.reserved ?? 0,
+    redeemed: account?.redeemed ?? 0,
+  };
+}
 
-it('derives a pending award from an actual completed sale and replays it exactly once',async () => {
-  const {sale}=await sell();
+it("derives a pending award from an actual completed sale and replays it exactly once", async () => {
+  const { sale } = await sell();
   await TicketRewardsService.reconcile(vendorId);
-  expect(await balance()).toEqual({pending:30,available:0,reserved:0,redeemed:0});
-  await Promise.all([TicketRewardsService.processSale(String(sale._id)),TicketRewardsService.processSale(String(sale._id)),TicketRewardsService.processSale(String(sale._id))]);
-  expect(await GrowthJournal.countDocuments({kind:'award'})).toBe(1);
-  await clearSale(String(sale._id));await clearSale(String(sale._id));
-  expect(await balance()).toEqual({pending:0,available:30,reserved:0,redeemed:0});
-  expect(await GrowthJournal.countDocuments({kind:'clear'})).toBe(1);
+  expect(await balance()).toEqual({
+    pending: 30,
+    available: 0,
+    reserved: 0,
+    redeemed: 0,
+  });
+  await Promise.all([
+    TicketRewardsService.processSale(String(sale._id)),
+    TicketRewardsService.processSale(String(sale._id)),
+    TicketRewardsService.processSale(String(sale._id)),
+  ]);
+  expect(
+    await GrowthJournal.countDocuments({ kind: "award", asset: "points" }),
+  ).toBe(1);
+  await clearSale(String(sale._id));
+  await clearSale(String(sale._id));
+  expect(await balance()).toEqual({
+    pending: 0,
+    available: 30,
+    reserved: 0,
+    redeemed: 0,
+  });
+  expect(
+    await GrowthJournal.countDocuments({ kind: "clear", asset: "points" }),
+  ).toBe(1);
 });
 
-it('reverses only the refunded paid ticket and is idempotent through real refund persistence',async () => {
-  const {sale,tickets}=await sell(3);await clearSale(String(sale._id));
-  await TicketService.refundTicket(tickets[0]!.ticketId,vendorId,'Dev test refund');
-  await TicketRewardsService.reconcile(vendorId);await TicketRewardsService.processSale(String(sale._id));
+it("reverses only the refunded paid ticket and is idempotent through real refund persistence", async () => {
+  const { sale, tickets } = await sell(3);
+  await clearSale(String(sale._id));
+  await TicketService.refundTicket(
+    tickets[0]!.ticketId,
+    vendorId,
+    "Dev test refund",
+  );
+  await TicketRewardsService.reconcile(vendorId);
+  await TicketRewardsService.processSale(String(sale._id));
   expect((await balance()).available).toBe(20);
-  expect(await GrowthJournal.countDocuments({kind:'reversal'})).toBe(1);
-  const award=await GrowthAward.findOne({saleId:sale._id});expect(award?.netSpendCents).toBe(10000);
+  expect(
+    await GrowthJournal.countDocuments({ kind: "reversal", asset: "points" }),
+  ).toBe(1);
+  const award = await GrowthAward.findOne({ saleId: sale._id });
+  expect(award?.netSpendCents).toBe(10000);
 });
 
-it('excludes free tickets, allocations and pre-policy sales',async () => {
-  const {sale,tickets}=await sell(2);
-  await Ticket.updateOne({_id:tickets[0]!._id},{$set:{price:0}});
-  await clearSale(String(sale._id));expect((await balance()).available).toBe(10);
-  const allocated=await sell(2);await TicketSale.updateOne({_id:allocated.sale._id},{$set:{isAllocation:true}});
-  await clearSale(String(allocated.sale._id));expect((await balance()).available).toBe(10);
-  const old=await sell(2);await TicketSale.collection.updateOne({_id:old.sale._id},{$set:{createdAt:new Date('2020-01-01')}});
-  await TicketRewardsService.processSale(String(old.sale._id));expect(await GrowthAward.exists({saleId:old.sale._id})).toBeNull();
+it("excludes free tickets, allocations and pre-policy sales", async () => {
+  const { sale, tickets } = await sell(2);
+  await Ticket.updateOne({ _id: tickets[0]!._id }, { $set: { price: 0 } });
+  await clearSale(String(sale._id));
+  expect((await balance()).available).toBe(10);
+  const allocated = await sell(2);
+  await TicketSale.updateOne(
+    { _id: allocated.sale._id },
+    { $set: { isAllocation: true } },
+  );
+  await clearSale(String(allocated.sale._id));
+  expect((await balance()).available).toBe(10);
+  const old = await sell(2);
+  await TicketSale.collection.updateOne(
+    { _id: old.sale._id },
+    { $set: { createdAt: new Date("2020-01-01") } },
+  );
+  await TicketRewardsService.processSale(String(old.sale._id));
+  expect(await GrowthAward.exists({ saleId: old.sale._id })).toBeNull();
 });
 
-it('does not award pending or failed payment attempts, and holds incomplete fulfilment visibly',async () => {
-  const {sale}=await sell(2);
-  await TicketSale.updateOne({_id:sale._id},{$set:{paymentStatus:PaymentStatus.PENDING}});
-  expect(await TicketRewardsService.reconcile(vendorId)).toEqual({processed:0,failed:0});
-  await TicketSale.updateOne({_id:sale._id},{$set:{paymentStatus:PaymentStatus.FAILED}});
-  expect(await TicketRewardsService.reconcile(vendorId)).toEqual({processed:0,failed:0});
-  await TicketSale.updateOne({_id:sale._id},{$set:{paymentStatus:PaymentStatus.COMPLETED,ticketIds:[]}});
+it("does not award pending or failed payment attempts, and holds incomplete fulfilment visibly", async () => {
+  const { sale } = await sell(2);
+  await TicketSale.updateOne(
+    { _id: sale._id },
+    { $set: { paymentStatus: PaymentStatus.PENDING } },
+  );
+  expect(await TicketRewardsService.reconcile(vendorId)).toEqual({
+    processed: 0,
+    failed: 0,
+  });
+  await TicketSale.updateOne(
+    { _id: sale._id },
+    { $set: { paymentStatus: PaymentStatus.FAILED } },
+  );
+  expect(await TicketRewardsService.reconcile(vendorId)).toEqual({
+    processed: 0,
+    failed: 0,
+  });
+  await TicketSale.updateOne(
+    { _id: sale._id },
+    { $set: { paymentStatus: PaymentStatus.COMPLETED, ticketIds: [] } },
+  );
   expect((await TicketRewardsService.reconcile(vendorId)).failed).toBe(1);
   expect(await GrowthJournal.countDocuments()).toBe(0);
-  expect(await GrowthIssue.countDocuments({saleId:sale._id})).toBe(1);
+  expect(await GrowthIssue.countDocuments({ saleId: sale._id })).toBe(1);
 });
 
-it('rolls back the award and balance together if a journal write fails, then recovers',async () => {
-  const {sale}=await sell(3);
-  const create=jest.spyOn(GrowthJournal,'create').mockRejectedValueOnce(new Error('Injected journal outage') as never);
-  expect((await TicketRewardsService.reconcile(vendorId)).failed).toBe(1);create.mockRestore();
-  expect(await GrowthAward.countDocuments()).toBe(0);expect((await balance()).pending).toBe(0);
+it("rolls back the award and balance together if a journal write fails, then recovers", async () => {
+  const { sale } = await sell(3);
+  const create = jest
+    .spyOn(GrowthJournal, "create")
+    .mockRejectedValueOnce(new Error("Injected journal outage") as never);
+  expect((await TicketRewardsService.reconcile(vendorId)).failed).toBe(1);
+  create.mockRestore();
+  expect(await GrowthAward.countDocuments()).toBe(0);
+  expect((await balance()).pending).toBe(0);
   await TicketRewardsService.processSale(String(sale._id));
-  expect((await balance()).pending).toBe(30);expect(await GrowthIssue.countDocuments()).toBe(0);
+  expect((await balance()).pending).toBe(30);
+  expect(await GrowthIssue.countDocuments()).toBe(0);
 });
 
-it('reserves once, refuses a second concurrent overspend, and releases once',async () => {
-  const {sale}=await sell(100);await clearSale(String(sale._id));
-  const payload={offerId:'featured',eventId,points:750,requestKey:randomUUID()};
-  const results=await Promise.allSettled([GrowthRedemptionService.reserve(vendorId,payload),GrowthRedemptionService.reserve(vendorId,{...payload,requestKey:randomUUID()})]);
-  expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);
-  const winner=results.find(r=>r.status==='fulfilled') as PromiseFulfilledResult<Awaited<ReturnType<typeof GrowthRedemptionService.reserve>>>;
+it("reserves once, refuses a second concurrent overspend, and releases once", async () => {
+  const { sale } = await sell(100);
+  await clearSale(String(sale._id));
+  const payload = {
+    offerId: "featured",
+    eventId,
+    amount: 750,
+    asset: "points" as const,
+    requestKey: randomUUID(),
+  };
+  const results = await Promise.allSettled([
+    GrowthRedemptionService.reserve(vendorId, payload),
+    GrowthRedemptionService.reserve(vendorId, {
+      ...payload,
+      requestKey: randomUUID(),
+    }),
+  ]);
+  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  const winner = results.find(
+    (r) => r.status === "fulfilled",
+  ) as PromiseFulfilledResult<
+    Awaited<ReturnType<typeof GrowthRedemptionService.reserve>>
+  >;
   // The winning request is replayed with its original key regardless of order.
-  const request=await GrowthRedemption.findById(winner.value._id);const replay=await GrowthRedemptionService.reserve(vendorId,{...payload,requestKey:request!.requestKey});
+  const request = await GrowthRedemption.findById(winner.value._id);
+  const replay = await GrowthRedemptionService.reserve(vendorId, {
+    ...payload,
+    requestKey: request!.requestKey,
+  });
   expect(String(replay._id)).toBe(String(request!._id));
-  expect((await balance()).available).toBe(250);expect((await balance()).reserved).toBe(750);
-  await GrowthRedemptionService.cancel(vendorId,String(request!._id));await GrowthRedemptionService.cancel(vendorId,String(request!._id));
-  expect((await balance()).available).toBe(1000);expect((await balance()).reserved).toBe(0);
-  expect(await GrowthJournal.countDocuments({kind:'release'})).toBe(1);
+  expect((await balance()).available).toBe(250);
+  expect((await balance()).reserved).toBe(750);
+  await GrowthRedemptionService.cancel(vendorId, String(request!._id));
+  await GrowthRedemptionService.cancel(vendorId, String(request!._id));
+  expect((await balance()).available).toBe(1000);
+  expect((await balance()).reserved).toBe(0);
+  expect(await GrowthJournal.countDocuments({ kind: "release" })).toBe(1);
 });
 
-it('shows a refund shortfall after a fulfilled reward and never touches ticket payouts',async () => {
-  const {sale,tickets}=await sell(100);await clearSale(String(sale._id));
-  const request=await GrowthRedemptionService.reserve(vendorId,{offerId:'homepage',eventId,points:1000,requestKey:randomUUID()});
-  await GrowthRedemptionService.fulfil(vendorId,String(request._id),vendorId,'DEV-ONLY-FULFILMENT-TEST');
-  await TicketService.refundTicket(tickets[0]!.ticketId,vendorId,'After fulfilment');await TicketRewardsService.reconcile(vendorId);
-  expect((await balance()).available).toBe(-10);expect((await balance()).redeemed).toBe(1000);
-  const snapshot=await GrowthWalletQueryService.dashboard(vendorId);expect(snapshot.balance).toMatchObject({available:0,debt:10});
-  await expect(GrowthRedemptionService.reserve(vendorId,{offerId:'cashless',eventId,points:500,requestKey:randomUUID()})).rejects.toThrow(/Insufficient/);
+it("shows a refund shortfall after a fulfilled reward and never touches ticket payouts", async () => {
+  const { sale, tickets } = await sell(100);
+  await clearSale(String(sale._id));
+  const request = await GrowthRedemptionService.reserve(vendorId, {
+    offerId: "homepage",
+    eventId,
+    amount: 1000,
+    asset: "points" as const,
+    requestKey: randomUUID(),
+  });
+  await GrowthRedemptionService.fulfil(
+    vendorId,
+    String(request._id),
+    vendorId,
+    "DEV-ONLY-FULFILMENT-TEST",
+  );
+  await TicketService.refundTicket(
+    tickets[0]!.ticketId,
+    vendorId,
+    "After fulfilment",
+  );
+  await TicketRewardsService.reconcile(vendorId);
+  expect((await balance()).available).toBe(-10);
+  expect((await balance()).redeemed).toBe(1000);
+  const snapshot = await GrowthWalletQueryService.dashboard(vendorId);
+  expect(snapshot.balance).toMatchObject({ available: 0, debt: 10 });
+  await expect(
+    GrowthRedemptionService.reserve(vendorId, {
+      offerId: "cashless",
+      eventId,
+      amount: 500,
+      asset: "points" as const,
+      requestKey: randomUUID(),
+    }),
+  ).rejects.toThrow(/shortfall/);
 });
 
-it('reverses rewards when the event is cancelled, even without a sale update',async () => {
-  const {sale}=await sell(3);await clearSale(String(sale._id));
-  await Event.updateOne({_id:eventId},{$set:{status:EventStatus.CANCELLED}});
-  expect((await TicketRewardsService.candidates(vendorId)).map(row=>String(row._id))).toContain(String(sale._id));
-  await TicketRewardsService.reconcile(vendorId);expect((await balance()).available).toBe(0);
+it("reverses rewards when the event is cancelled, even without a sale update", async () => {
+  const { sale } = await sell(3);
+  await clearSale(String(sale._id));
+  await Event.updateOne(
+    { _id: eventId },
+    { $set: { status: EventStatus.CANCELLED } },
+  );
+  expect(
+    (await TicketRewardsService.candidates(vendorId)).map((row) =>
+      String(row._id),
+    ),
+  ).toContain(String(sale._id));
+  await TicketRewardsService.reconcile(vendorId);
+  expect((await balance()).available).toBe(0);
 });
 
-it('reconciles every account bucket against balanced immutable journal entries',async () => {
-  const {sale}=await sell(4);await clearSale(String(sale._id));
-  const snapshot=await GrowthWalletQueryService.dashboard(vendorId);expect(snapshot.balance).toMatchObject({available:40,pending:0});
-  await expect(GrowthJournal.updateOne({},{$set:{points:5000}})).rejects.toThrow(/append-only/);
-  await GrowthAccount.updateOne({vendorId},{$inc:{available:1}});
-  await expect(GrowthWalletQueryService.dashboard(vendorId)).rejects.toThrow(/reconciliation failed/);
+it("reconciles every account bucket against balanced immutable journal entries", async () => {
+  const { sale } = await sell(4);
+  await clearSale(String(sale._id));
+  const snapshot = await GrowthWalletQueryService.dashboard(vendorId);
+  expect(snapshot.balance).toMatchObject({ available: 40, pending: 0 });
+  await expect(
+    GrowthJournal.updateOne(
+      {},
+      { $set: { amount: 5000, asset: "points" as const } },
+    ),
+  ).rejects.toThrow(/append-only/);
+  await GrowthAccount.updateOne(
+    { vendorId, asset: "points" },
+    { $inc: { available: 1 } },
+  );
+  await expect(GrowthWalletQueryService.dashboard(vendorId)).rejects.toThrow(
+    /reconciliation failed/,
+  );
 });
 
-it('keeps organiser data and redemptions isolated',async () => {
-  const {sale}=await sell(100);await clearSale(String(sale._id));
-  const request=await GrowthRedemptionService.reserve(vendorId,{offerId:'featured',eventId,points:750,requestKey:randomUUID()});
-  const other=String(new mongoose.Types.ObjectId());
-  await expect(GrowthRedemptionService.cancel(other,String(request._id))).rejects.toThrow(/not found/);
-  expect((await GrowthWalletQueryService.activity(other,{page:1,limit:10})).total).toBe(0);
-  expect((await GrowthWalletQueryService.dashboard(other)).balance).toMatchObject({available:0});
+it("keeps organiser data and redemptions isolated", async () => {
+  const { sale } = await sell(100);
+  await clearSale(String(sale._id));
+  const request = await GrowthRedemptionService.reserve(vendorId, {
+    offerId: "featured",
+    eventId,
+    amount: 750,
+    asset: "points" as const,
+    requestKey: randomUUID(),
+  });
+  const other = String(new mongoose.Types.ObjectId());
+  await expect(
+    GrowthRedemptionService.cancel(other, String(request._id)),
+  ).rejects.toThrow(/not found/);
+  expect(
+    (await GrowthWalletQueryService.activity(other, { page: 1, limit: 10 }))
+      .total,
+  ).toBe(0);
+  expect(
+    (await GrowthWalletQueryService.dashboard(other)).balance,
+  ).toMatchObject({ available: 0 });
 });
 
-it('uses source policy snapshots and honours the clearing delay without duplicate work',async () => {
-  const {sale}=await sell(3);await TicketRewardsService.processSale(String(sale._id));
-  const journal=await GrowthJournal.findOne({kind:'award'}).lean();expect(journal?.postings.reduce((sum,p)=>sum+p.delta,0)).toBe(0);
+it("uses source policy snapshots and honours the clearing delay without duplicate work", async () => {
+  const { sale } = await sell(3);
+  await TicketRewardsService.processSale(String(sale._id));
+  await ContributionRewardsService.processTicket(String(sale._id));
+  const journal = await GrowthJournal.findOne({
+    kind: "award",
+    asset: "points",
+  }).lean();
+  expect(journal?.postings.reduce((sum, p) => sum + p.delta, 0)).toBe(0);
   expect((await TicketRewardsService.candidates(vendorId)).length).toBe(0);
-  await clearSale(String(sale._id));expect((await TicketRewardsService.candidates(vendorId)).length).toBe(0);
+  await clearSale(String(sale._id));
+  expect((await TicketRewardsService.candidates(vendorId)).length).toBe(0);
 });
 
-it('replays a successful reservation even when a later unrelated sale needs repair',async () => {
-  const {sale}=await sell(100);await clearSale(String(sale._id));
-  const payload={offerId:'featured',eventId,points:750,requestKey:randomUUID()};
-  const saved=await GrowthRedemptionService.reserve(vendorId,payload);
-  const broken=await sell(2);await TicketSale.updateOne({_id:broken.sale._id},{$set:{ticketIds:[]}});
+it("replays a successful reservation even when a later unrelated sale needs repair", async () => {
+  const { sale } = await sell(100);
+  await clearSale(String(sale._id));
+  const payload = {
+    offerId: "featured",
+    eventId,
+    amount: 750,
+    asset: "points" as const,
+    requestKey: randomUUID(),
+  };
+  const saved = await GrowthRedemptionService.reserve(vendorId, payload);
+  const broken = await sell(2);
+  await TicketSale.updateOne(
+    { _id: broken.sale._id },
+    { $set: { ticketIds: [] } },
+  );
   await TicketRewardsService.reconcile(vendorId);
   expect(await GrowthIssue.countDocuments()).toBe(1);
-  const replay=await GrowthRedemptionService.reserve(vendorId,payload);
-  expect(String(replay._id)).toBe(String(saved._id));expect(await GrowthJournal.countDocuments({kind:'reserve'})).toBe(1);
+  const replay = await GrowthRedemptionService.reserve(vendorId, payload);
+  expect(String(replay._id)).toBe(String(saved._id));
+  expect(await GrowthJournal.countDocuments({ kind: "reserve" })).toBe(1);
 });

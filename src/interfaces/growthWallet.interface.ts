@@ -1,36 +1,126 @@
-import { Types } from 'mongoose';
+import { Types } from "mongoose";
 
-export const GROWTH_BUCKETS = ['pending', 'available', 'reserved', 'redeemed'] as const;
-export type GrowthBucket = typeof GROWTH_BUCKETS[number];
-export type GrowthPosting = { account: GrowthBucket | 'programme'; delta: number };
-export type GrowthJournalKind = 'award' | 'clear' | 'reversal' | 'reserve' | 'release' | 'fulfil';
+export const GROWTH_BUCKETS = [
+  "pending",
+  "available",
+  "reserved",
+  "redeemed",
+] as const;
+export type GrowthBucket = (typeof GROWTH_BUCKETS)[number];
+export type GrowthAsset =
+  | "points"
+  | "marketing:SZL"
+  | "marketing:ZAR"
+  | "cashless:SZL"
+  | "cashless:ZAR"
+  | "supplier:SZL"
+  | "supplier:ZAR"
+  | "ticket-fee:SZL"
+  | "ticket-fee:ZAR";
+export const GROWTH_ASSETS: GrowthAsset[] = [
+  "points",
+  "marketing:SZL",
+  "marketing:ZAR",
+  "cashless:SZL",
+  "cashless:ZAR",
+  "supplier:SZL",
+  "supplier:ZAR",
+  "ticket-fee:SZL",
+  "ticket-fee:ZAR",
+];
+export type GrowthPosting = {
+  account: GrowthBucket | "programme";
+  delta: number;
+};
+export type GrowthJournalKind =
+  "award" | "clear" | "reversal" | "reserve" | "release" | "fulfil";
 export interface GrowthPolicyRecord {
-  _id: Types.ObjectId; key: string; startsAt: Date; pointsPerTicket: number; holdSeconds: number;
+  _id: Types.ObjectId;
+  key: string;
+  startsAt: Date;
+  pointsPerTicket: number;
+  holdSeconds: number;
+  paused: boolean;
 }
 export interface GrowthAccountRecord {
-  _id: Types.ObjectId; vendorId: Types.ObjectId; revision: number;
-  pending: number; available: number; reserved: number; redeemed: number;
+  _id: Types.ObjectId;
+  vendorId: Types.ObjectId;
+  asset: GrowthAsset;
+  revision: number;
+  pending: number;
+  available: number;
+  reserved: number;
+  redeemed: number;
 }
 export interface GrowthJournalRecord {
-  _id: Types.ObjectId; vendorId: Types.ObjectId; operationKey: string; kind: GrowthJournalKind;
-  points: number; postings: GrowthPosting[]; policyKey: string;
-  saleId?: Types.ObjectId; saleRef?: string; eventId?: Types.ObjectId; eventName: string;
-  redemptionId?: Types.ObjectId; actorId?: Types.ObjectId; note: string; createdAt: Date;
+  _id: Types.ObjectId;
+  vendorId: Types.ObjectId;
+  asset: GrowthAsset;
+  operationKey: string;
+  kind: GrowthJournalKind;
+  amount: number;
+  postings: GrowthPosting[];
+  policyKey: string;
+  sourceKey?: string;
+  roles?: string[];
+  saleId?: Types.ObjectId;
+  saleRef?: string;
+  eventId?: Types.ObjectId;
+  eventName: string;
+  redemptionId?: Types.ObjectId;
+  actorId?: Types.ObjectId;
+  note: string;
+  createdAt: Date;
 }
 export interface GrowthAwardRecord {
-  _id: Types.ObjectId; saleId: Types.ObjectId; vendorId: Types.ObjectId; eventId: Types.ObjectId;
-  buyerId?: Types.ObjectId; saleRef: string; eventName: string; policyKey: string; pointsPerTicket: number;
-  eligibleTicketIds: Types.ObjectId[]; grossPoints: number; currentPoints: number; cleared: boolean;
-  earnedAt: Date; clearAt: Date; sourceUpdatedAt: Date; eventUpdatedAt: Date;
-  netSpendCents: number; currency: 'SZL' | 'ZAR'; processedAt: Date;
+  _id: Types.ObjectId;
+  saleId: Types.ObjectId;
+  vendorId: Types.ObjectId;
+  eventId: Types.ObjectId;
+  buyerId?: Types.ObjectId;
+  saleRef: string;
+  eventName: string;
+  policyKey: string;
+  pointsPerTicket: number;
+  multiplierBps: number;
+  level: string;
+  eligibleTicketIds: Types.ObjectId[];
+  currentTicketCount: number;
+  grossPoints: number;
+  currentPoints: number;
+  cleared: boolean;
+  earnedAt: Date;
+  clearAt: Date;
+  sourceUpdatedAt: Date;
+  eventUpdatedAt: Date;
+  netSpendCents: number;
+  currency: "SZL" | "ZAR";
+  processedAt: Date;
 }
 export interface GrowthIssueRecord {
-  _id: Types.ObjectId; saleId: Types.ObjectId; vendorId: Types.ObjectId; message: string;
-  attempts: number; nextAttemptAt: Date; updatedAt: Date;
+  _id: Types.ObjectId;
+  saleId: Types.ObjectId;
+  vendorId: Types.ObjectId;
+  affectedVendorIds: Types.ObjectId[];
+  message: string;
+  attempts: number;
+  nextAttemptAt: Date;
+  updatedAt: Date;
 }
 export interface GrowthRedemptionRecord {
-  _id: Types.ObjectId; vendorId: Types.ObjectId; eventId: Types.ObjectId; eventName: string;
-  requestKey: string; offerId: string; offerName: string; points: number;
-  status: 'reserved' | 'cancelled' | 'fulfilled'; createdAt: Date;
-  completedAt?: Date; completedBy?: Types.ObjectId; completionReference?: string;
+  _id: Types.ObjectId;
+  vendorId: Types.ObjectId;
+  eventId: Types.ObjectId;
+  eventName: string;
+  requestKey: string;
+  offerId: string;
+  offerName: string;
+  asset: GrowthAsset;
+  amount: number;
+  status: "reserved" | "cancelled" | "fulfilled";
+  createdAt: Date;
+  deliveryId?: Types.ObjectId;
+  completedAt?: Date;
+  completedBy?: Types.ObjectId;
+  completionReference?: string;
 }

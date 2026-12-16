@@ -943,12 +943,13 @@ export class PublicController {
    */
   static async loginBuyer(req: Request, res: Response): Promise<any> {
     try {
-      const { identifier, password } = req.body;
+      const { identifier, password, growthCode } = req.body;
+      if(growthCode!==undefined&&(typeof growthCode!=='string'||!/^[A-Za-z0-9_-]{24}$/.test(growthCode)))return ApiResponseUtil.error(res,'Invalid organiser invitation code',400);
       if (!identifier || !password) {
         return ApiResponseUtil.error(res, 'Email or phone and password are required', 400);
       }
 
-      const result = await BuyerAuthService.login(identifier, password);
+      const result = await BuyerAuthService.login(identifier, password, typeof growthCode==='string'?growthCode:undefined);
       if (result.requiresRegistration) {
         return ApiResponseUtil.success(
           res,
@@ -988,12 +989,13 @@ export class PublicController {
    */
   static async registerBuyer(req: Request, res: Response): Promise<any> {
     try {
-      const { identifier, code, password, name } = req.body;
+      const { identifier, code, password, name, growthCode } = req.body;
+      if(growthCode!==undefined&&(typeof growthCode!=='string'||!/^[A-Za-z0-9_-]{24}$/.test(growthCode)))return ApiResponseUtil.error(res,'Invalid organiser invitation code',400);
       if (!identifier || !code || !password) {
         return ApiResponseUtil.error(res, 'Email or phone, code and password are required', 400);
       }
 
-      const result = await BuyerAuthService.registerWithOtp(identifier, code, password, name);
+      const result = await BuyerAuthService.registerWithOtp(identifier, code, password, name, typeof growthCode==='string'?growthCode:undefined);
       return ApiResponseUtil.success(res, result, 'Account created — you are signed in');
     } catch (error: any) {
       console.error('Register buyer error:', error);

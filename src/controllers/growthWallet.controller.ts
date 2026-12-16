@@ -1,59 +1,326 @@
-import { Request, Response } from 'express';
-import Joi from 'joi';
-import { hexId, failWithHttpError, requireRouteParam } from '@utils/controllerHelpers.util';
-import { ApiResponseUtil } from '@utils/apiResponse.util';
-import { HttpError } from '@utils/httpError.util';
-import { GrowthWalletQueryService } from '@services/growthWallet/query.service';
-import { GrowthRedemptionService } from '@services/growthWallet/redemption.service';
-import { TicketRewardsService } from '@services/growthWallet/ticketRewards.service';
-import { assertGrowthEnabled } from '@services/growthWallet/policy.service';
+import { Request, Response } from "express";
+import Joi from "joi";
+import {
+  hexId,
+  failWithHttpError,
+  requireRouteParam,
+} from "@utils/controllerHelpers.util";
+import { ApiResponseUtil } from "@utils/apiResponse.util";
+import { HttpError } from "@utils/httpError.util";
+import { GrowthWalletQueryService } from "@services/growthWallet/query.service";
+import { GrowthRedemptionService } from "@services/growthWallet/redemption.service";
+import { TicketRewardsService } from "@services/growthWallet/ticketRewards.service";
+import { GROWTH_ASSETS } from "@interfaces/growthWallet.interface";
+import { GrowthAttributionService } from "@services/growthWallet/attribution.service";
+import { GrowthAdminService } from "@services/growthWallet/admin.service";
+import { assertGrowthEnabled } from "@services/growthWallet/policy.service";
 
 const id = Joi.string().hex().length(24).required();
-const dates = Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).custom((value,helpers) => Number.isNaN(Date.parse(value+'T00:00:00Z')) || new Date(value+'T00:00:00Z').toISOString().slice(0,10) !== value ? helpers.error('any.invalid') : value);
-const activitySchema = Joi.object({ page: Joi.number().integer().min(1).max(100000).default(1), limit: Joi.number().integer().min(1).max(100).default(10), kind: Joi.string().valid('award','clear','reversal','reserve','release','fulfil'), search: Joi.string().trim().max(100).allow(''), from: dates, to: dates }).custom((value,helpers) => value.from && value.to && value.from > value.to ? helpers.error('any.invalid') : value);
-const reserveSchema = Joi.object({ offerId: Joi.string().max(50).required(), eventId: id, points: Joi.number().integer().positive().required(), requestKey: Joi.string().guid({version:'uuidv4'}).required() });
-function validate<T>(schema: Joi.Schema,input: unknown): T {
-  const result = schema.validate(input,{ abortEarly: true });
-  if (result.error) throw new HttpError(400,result.error.details[0]?.message || 'Invalid Growth Wallet request');
+const dates = Joi.string()
+  .pattern(/^\d{4}-\d{2}-\d{2}$/)
+  .custom((value, helpers) =>
+    Number.isNaN(Date.parse(value + "T00:00:00Z")) ||
+    new Date(value + "T00:00:00Z").toISOString().slice(0, 10) !== value
+      ? helpers.error("any.invalid")
+      : value,
+  );
+const activitySchema = Joi.object({
+  page: Joi.number().integer().min(1).max(100000).default(1),
+  limit: Joi.number().integer().min(1).max(100).default(10),
+  asset: Joi.string().valid(...GROWTH_ASSETS),
+  kind: Joi.string().valid(
+    "award",
+    "clear",
+    "reversal",
+    "reserve",
+    "release",
+    "fulfil",
+  ),
+  search: Joi.string().trim().max(100).allow(""),
+  from: dates,
+  to: dates,
+}).custom((value, helpers) =>
+  value.from && value.to && value.from > value.to
+    ? helpers.error("any.invalid")
+    : value,
+);
+const reserveSchema = Joi.object({
+  offerId: Joi.string().max(50).required(),
+  eventId: id,
+  amount: Joi.number().integer().positive().required(),
+  asset: Joi.string()
+    .valid(...GROWTH_ASSETS)
+    .required(),
+  requestKey: Joi.string().guid({ version: "uuidv4" }).required(),
+});
+function validate<T>(schema: Joi.Schema, input: unknown): T {
+  const result = schema.validate(input, { abortEarly: true });
+  if (result.error)
+    throw new HttpError(
+      400,
+      result.error.details[0]?.message || "Invalid Growth Wallet request",
+    );
   return result.value as T;
 }
 function owner(req: Request): string {
   assertGrowthEnabled();
-  const user = (req as Request & { ticketsUser?: { userType: string; vendorId?: string; authenticatedVia?: string } }).ticketsUser;
+  const user = (
+    req as Request & {
+      ticketsUser?: {
+        userType: string;
+        vendorId?: string;
+        authenticatedVia?: string;
+      };
+    }
+  ).ticketsUser;
   const vendorId = hexId(user?.vendorId);
-  if (!vendorId || user?.userType !== 'vendor' || user.authenticatedVia === 'service') throw new HttpError(403,'Growth Wallet requires the authenticated organiser owner');
+  if (
+    !vendorId ||
+    user?.userType !== "vendor" ||
+    user.authenticatedVia === "service"
+  )
+    throw new HttpError(
+      403,
+      "Growth Wallet requires the authenticated organiser owner",
+    );
   return vendorId;
 }
 export class GrowthWalletController {
-  static handle(action: 'dashboard' | 'activity' | 'export' | 'sync' | 'reserve' | 'cancel') {
-    return async (req: Request,res: Response) => {
+  static handle(
+    action:
+      | "dashboard"
+      | "activity"
+      | "export"
+      | "sync"
+      | "reserve"
+      | "cancel"
+      | "link"
+      | "link-status"
+      | "partnership",
+  ) {
+    return async (req: Request, res: Response) => {
       try {
         const vendorId = owner(req);
-        if (action === 'dashboard') return ApiResponseUtil.success(res,await GrowthWalletQueryService.dashboard(vendorId));
-        if (action === 'sync') return ApiResponseUtil.success(res,await TicketRewardsService.reconcile(vendorId));
-        if (action === 'reserve') return ApiResponseUtil.created(res,await GrowthRedemptionService.reserve(vendorId,validate(reserveSchema,req.body)),'Points reserved; staff fulfilment is pending');
-        if (action === 'cancel') {
-          const requestId = hexId(requireRouteParam(req,'id'));
-          if (!requestId) throw new HttpError(400,'Invalid redemption reference');
-          return ApiResponseUtil.success(res,await GrowthRedemptionService.cancel(vendorId,requestId));
+        if (action === "link-status") {
+          const target = hexId(requireRouteParam(req, "id"));
+          if (!target) throw new HttpError(400, "Invalid invitation reference");
+          const { active } = validate<{ active: boolean }>(
+            Joi.object({ active: Joi.boolean().strict().required() }),
+            req.body,
+          );
+          return ApiResponseUtil.success(
+            res,
+            await GrowthAttributionService.setLinkStatus(
+              vendorId,
+              target,
+              active,
+            ),
+          );
         }
-        const filter = validate<Parameters<typeof GrowthWalletQueryService.activity>[1]>(activitySchema,req.query);
-        if (action === 'export') {
-          const csv = await GrowthWalletQueryService.exportActivity(vendorId,filter);
-          res.type('text/csv').setHeader('Content-Disposition','attachment; filename="carrot-dev-rewards-ledger.csv"');
+        if (action === "link") {
+          const data = validate<{ eventId: string; name: string }>(
+            Joi.object({
+              eventId: id,
+              name: Joi.string().trim().min(2).max(80).required(),
+            }),
+            req.body,
+          );
+          return ApiResponseUtil.created(
+            res,
+            await GrowthAttributionService.createLink(
+              vendorId,
+              data.eventId,
+              data.name,
+            ),
+          );
+        }
+        if (action === "partnership") {
+          const data = validate<{
+            kind: "preferred" | "exclusive";
+            note: string;
+          }>(
+            Joi.object({
+              kind: Joi.string().valid("preferred", "exclusive").required(),
+              note: Joi.string().trim().min(10).max(500).required(),
+            }),
+            req.body,
+          );
+          return ApiResponseUtil.created(
+            res,
+            await GrowthAttributionService.apply(
+              vendorId,
+              data.kind,
+              data.note,
+            ),
+          );
+        }
+        if (action === "dashboard")
+          return ApiResponseUtil.success(
+            res,
+            await GrowthWalletQueryService.dashboard(vendorId),
+          );
+        if (action === "sync")
+          return ApiResponseUtil.success(
+            res,
+            await TicketRewardsService.reconcile(vendorId),
+          );
+        if (action === "reserve")
+          return ApiResponseUtil.created(
+            res,
+            await GrowthRedemptionService.reserve(
+              vendorId,
+              validate(reserveSchema, req.body),
+            ),
+            "Points reserved; staff fulfilment is pending",
+          );
+        if (action === "cancel") {
+          const requestId = hexId(requireRouteParam(req, "id"));
+          if (!requestId)
+            throw new HttpError(400, "Invalid redemption reference");
+          return ApiResponseUtil.success(
+            res,
+            await GrowthRedemptionService.cancel(vendorId, requestId),
+          );
+        }
+        const filter = validate<
+          Parameters<typeof GrowthWalletQueryService.activity>[1]
+        >(activitySchema, req.query);
+        if (action === "export") {
+          const csv = await GrowthWalletQueryService.exportActivity(
+            vendorId,
+            filter,
+          );
+          res
+            .type("text/csv")
+            .setHeader(
+              "Content-Disposition",
+              'attachment; filename="carrot-dev-rewards-ledger.csv"',
+            );
           return res.send(csv);
         }
-        return ApiResponseUtil.success(res,await GrowthWalletQueryService.activity(vendorId,filter));
-      } catch (error) { return failWithHttpError(res,error,'Growth Wallet request failed'); }
+        return ApiResponseUtil.success(
+          res,
+          await GrowthWalletQueryService.activity(vendorId, filter),
+        );
+      } catch (error) {
+        return failWithHttpError(res, error, "Growth Wallet request failed");
+      }
     };
   }
-  static async fulfil(req: Request,res: Response) {
+  static admin(action: "dashboard" | "settle" | "refund" | "pause" | "review") {
+    return async (req: Request, res: Response) => {
+      try {
+        const actorId = owner(req);
+        if (action === "dashboard")
+          return ApiResponseUtil.success(
+            res,
+            await GrowthAdminService.dashboard(),
+          );
+        if (action === "settle") {
+          const input = validate<
+            Parameters<typeof GrowthAdminService.settle>[1]
+          >(
+            Joi.object({
+              reference: Joi.string().trim().min(8).max(100).required(),
+              eventId: id,
+              buyerId: id,
+              category: Joi.string()
+                .valid(
+                  "accommodation",
+                  "transport",
+                  "experience",
+                  "restaurant",
+                  "supplier",
+                )
+                .required(),
+              currency: Joi.string().valid("SZL", "ZAR").required(),
+              spendCents: Joi.number()
+                .integer()
+                .min(1)
+                .max(100000000)
+                .required(),
+              marginCents: Joi.number()
+                .integer()
+                .min(0)
+                .max(100000000)
+                .required(),
+              purchasedAt: Joi.string().isoDate().required(),
+              evidence: Joi.string().trim().min(10).max(500).required(),
+            }),
+            req.body,
+          );
+          return ApiResponseUtil.created(
+            res,
+            await GrowthAdminService.settle(actorId, input),
+          );
+        }
+        if (action === "pause") {
+          const { paused } = validate<{ paused: boolean }>(
+            Joi.object({ paused: Joi.boolean().strict().required() }),
+            req.body,
+          );
+          return ApiResponseUtil.success(
+            res,
+            await GrowthAdminService.pause(paused),
+          );
+        }
+        const target = hexId(requireRouteParam(req, "id"));
+        if (!target) throw new HttpError(400, "Invalid dev review reference");
+        if (action === "refund") {
+          const { refundedCents } = validate<{ refundedCents: number }>(
+            Joi.object({
+              refundedCents: Joi.number().integer().min(0).required(),
+            }),
+            req.body,
+          );
+          return ApiResponseUtil.success(
+            res,
+            await GrowthAdminService.refund(target, refundedCents),
+          );
+        }
+        const { status } = validate<{ status: "approved" | "declined" }>(
+          Joi.object({
+            status: Joi.string().valid("approved", "declined").required(),
+          }),
+          req.body,
+        );
+        return ApiResponseUtil.success(
+          res,
+          await GrowthAdminService.review(target, actorId, status),
+        );
+      } catch (error) {
+        return failWithHttpError(
+          res,
+          error,
+          "Growth dev administration failed",
+        );
+      }
+    };
+  }
+  static async fulfil(req: Request, res: Response) {
     try {
       const actorId = owner(req);
-      const vendorId = hexId(requireRouteParam(req,'vendorId')), requestId = hexId(requireRouteParam(req,'id'));
-      if (!vendorId || !requestId) throw new HttpError(400,'Invalid owner or redemption reference');
-      const { reference } = validate<{ reference: string }>(Joi.object({ reference: Joi.string().trim().min(10).max(200).required() }),req.body);
-      return ApiResponseUtil.success(res,await GrowthRedemptionService.fulfil(vendorId,requestId,actorId,reference));
-    } catch (error) { return failWithHttpError(res,error,'Growth reward fulfilment failed'); }
+      const vendorId = hexId(requireRouteParam(req, "vendorId")),
+        requestId = hexId(requireRouteParam(req, "id"));
+      if (!vendorId || !requestId)
+        throw new HttpError(400, "Invalid owner or redemption reference");
+      const { reference } = validate<{ reference: string }>(
+        Joi.object({
+          reference: Joi.string().trim().min(10).max(200).required(),
+        }),
+        req.body,
+      );
+      return ApiResponseUtil.success(
+        res,
+        await GrowthRedemptionService.fulfil(
+          vendorId,
+          requestId,
+          actorId,
+          reference,
+        ),
+      );
+    } catch (error) {
+      return failWithHttpError(res, error, "Growth reward fulfilment failed");
+    }
   }
 }

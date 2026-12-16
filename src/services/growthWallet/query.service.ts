@@ -1,98 +1,514 @@
-import mongoose, { FilterQuery, Types } from 'mongoose';
-import { GrowthAccount, GrowthAward, GrowthIssue, GrowthJournal, GrowthRedemption } from '@models/growthWallet.model';
-import { GrowthJournalRecord, GROWTH_BUCKETS } from '@interfaces/growthWallet.interface';
-import { Event } from '@models/event.model';
-import { EventStatus } from '@interfaces/event.interface';
-import { ExportService } from '@services/export.service';
-import { HttpError } from '@utils/httpError.util';
-import { ticketPolicy, GROWTH_OFFERS } from './policy.service';
-import { TicketRewardsService } from './ticketRewards.service';
-
-export interface GrowthActivityFilter { page: number; limit: number; kind?: string; search?: string; from?: string; to?: string }
+import mongoose, { FilterQuery, Types } from "mongoose";
+import {
+  GrowthAccount,
+  GrowthAward,
+  GrowthIssue,
+  GrowthJournal,
+  GrowthRedemption,
+} from "@models/growthWallet.model";
+import {
+  GrowthContribution,
+  GrowthDelivery,
+  GrowthLink,
+  GrowthOrigin,
+  GrowthPartnership,
+} from "@models/growthContribution.model";
+import {
+  GrowthJournalRecord,
+  GROWTH_BUCKETS,
+  GROWTH_ASSETS,
+  GrowthAsset,
+} from "@interfaces/growthWallet.interface";
+import { Event } from "@models/event.model";
+import { ExportService } from "@services/export.service";
+import { HttpError } from "@utils/httpError.util";
+import {
+  ticketPolicy,
+  contributionPolicy,
+  GROWTH_TERMS,
+} from "./policy.service";
+import { growthCatalogue } from "./redemption.service";
+import { TicketRewardsService } from "./ticketRewards.service";
+import { GrowthAttributionService } from "./attribution.service";
+import { ContributionRewardsService } from "./contribution.service";
+import { growthIssuesFor } from "./issues.service";
+import { growthLevel } from "./levels.service";
+export interface GrowthActivityFilter {
+  page: number;
+  limit: number;
+  kind?: string;
+  asset?: GrowthAsset;
+  search?: string;
+  from?: string;
+  to?: string;
+}
 export class GrowthWalletQueryService {
   static async dashboard(vendorId: string) {
-    const policy = await ticketPolicy();
+    const [policy, terms] = await Promise.all([
+      ticketPolicy(),
+      contributionPolicy(),
+    ]);
     const vendor = new Types.ObjectId(vendorId);
     const session = await mongoose.startSession();
     let snapshot!: {
-      balance: { pending: number; available: number; reserved: number; redeemed: number; debt: number };
-      stats: { grossPoints: number; netPoints: number; reversedPoints: number; qualifyingTickets: number; qualifyingSales: number; registeredCustomers: number; guestSales: number; lastProcessedAt: Date | null };
-      spendByCurrency: Array<{ currency: string; cents: number }>;
+      balance: {
+        asset: GrowthAsset;
+        pending: number;
+        available: number;
+        reserved: number;
+        redeemed: number;
+        debt: number;
+      };
+      credits: Array<{
+        asset: GrowthAsset;
+        pending: number;
+        available: number;
+        reserved: number;
+        redeemed: number;
+        debt: number;
+      }>;
+      stats: {
+        grossPoints: number;
+        netPoints: number;
+        reversedPoints: number;
+        qualifyingTickets: number;
+        qualifyingSales: number;
+        registeredCustomers: number;
+        guestSales: number;
+        lastProcessedAt: Date | null;
+      };
       months: Array<{ month: string; points: number; tickets: number }>;
+      spendByCurrency: Array<{ currency: string; cents: number }>;
       nextClearAt: Date | null;
+      contributionSources: Array<{
+        category: string;
+        asset: GrowthAsset;
+        gross: number;
+        net: number;
+      }>;
+      audience: {
+        usersInfluenced: number;
+        roleTransactions: Array<{ role: string; count: number }>;
+        cohortMinimum: number;
+        spendDetailVisible: boolean;
+      };
+      hasDebt: boolean;
     };
     try {
       await session.withTransaction(async () => {
-        const account = await GrowthAccount.findOne({ vendorId: vendor }).session(session).lean();
-        const postings = await GrowthJournal.aggregate<{ _id: string; total: number }>([
-          { $match: { vendorId: vendor } }, { $unwind: '$postings' },
-          { $group: { _id: '$postings.account', total: { $sum: '$postings.delta' } } },
+        const accounts = await GrowthAccount.find({ vendorId: vendor })
+          .session(session)
+          .lean();
+        const rows = await GrowthJournal.aggregate<{
+          _id: { asset: GrowthAsset; bucket: string };
+          total: number;
+        }>([
+          { $match: { vendorId: vendor } },
+          { $unwind: "$postings" },
+          {
+            $group: {
+              _id: { asset: "$asset", bucket: "$postings.account" },
+              total: { $sum: "$postings.delta" },
+            },
+          },
         ]).session(session);
-        const sums = new Map(postings.map(p => [p._id,p.total]));
-        const balance = { pending: 0, available: 0, reserved: 0, redeemed: 0 };
-        for (const key of GROWTH_BUCKETS) {
-          balance[key] = account ? account[key] : 0;
-          if (balance[key] !== (sums.get(key) ?? 0)) throw new Error('Growth ledger reconciliation failed; balance is unavailable until repaired');
+        const awards = await GrowthAward.find({ vendorId: vendor })
+          .session(session)
+          .lean();
+        const contributions = await GrowthContribution.find({
+          "grants.vendorId": vendor,
+        })
+          .session(session)
+          .lean();
+        const exchanges = await GrowthDelivery.find({
+          vendorId: vendor,
+          kind: "credit-exchange",
+        })
+          .session(session)
+          .lean();
+        const assets = GROWTH_ASSETS.map((asset) => {
+          const a = accounts.find((v) => v.asset === asset);
+          const ledger = rows.filter((v) => v._id.asset === asset);
+          if (ledger.reduce((s, r) => s + r.total, 0) !== 0)
+            throw new Error("Growth journal is unbalanced");
+          const balance = {
+            pending: 0,
+            available: 0,
+            reserved: 0,
+            redeemed: 0,
+          };
+          for (const bucket of GROWTH_BUCKETS) {
+            balance[bucket] = a?.[bucket] ?? 0;
+            if (
+              balance[bucket] !==
+              (ledger.find((r) => r._id.bucket === bucket)?.total ?? 0)
+            )
+              throw new Error(
+                "Growth ledger reconciliation failed; balance is unavailable until repaired",
+              );
+          }
+          const ticketEntitlement =
+            asset === "points"
+              ? awards.reduce((s, a) => s + a.currentPoints, 0)
+              : 0;
+          const sharedEntitlement = contributions.reduce(
+            (s, c) =>
+              s +
+              c.grants
+                .filter(
+                  (g) => String(g.vendorId) === vendorId && g.asset === asset,
+                )
+                .reduce((n, g) => n + g.current, 0),
+            0,
+          );
+          const exchanged = exchanges
+            .filter((e) => e.asset === asset)
+            .reduce((s, e) => s + e.amount, 0);
+          if (
+            ticketEntitlement + sharedEntitlement + exchanged !==
+            balance.pending +
+              balance.available +
+              balance.reserved +
+              balance.redeemed
+          )
+            throw new Error(
+              "Growth entitlement reconciliation failed; balance is unavailable until repaired",
+            );
+          return {
+            asset,
+            ...balance,
+            available: Math.max(0, balance.available),
+            debt: Math.max(0, -balance.available),
+          };
+        });
+        const point = assets.find((a) => a.asset === "points")!;
+        const credits = assets.filter((a) => a.asset !== "points");
+        const pointGrants = contributions.flatMap((c) =>
+          c.grants.filter(
+            (g) => String(g.vendorId) === vendorId && g.asset === "points",
+          ),
+        );
+        const grossPoints =
+          awards.reduce((s, a) => s + a.grossPoints, 0) +
+          pointGrants.reduce((s, g) => s + g.gross, 0);
+        const netPoints =
+          awards.reduce((s, a) => s + a.currentPoints, 0) +
+          pointGrants.reduce((s, g) => s + g.current, 0);
+        const buyers = new Set(
+          awards
+            .filter((a) => a.buyerId && a.currentTicketCount > 0)
+            .map((a) => String(a.buyerId)),
+        );
+        const spend = new Map<string, number>();
+        for (const a of awards)
+          spend.set(a.currency, (spend.get(a.currency) ?? 0) + a.netSpendCents);
+        const months = new Map<
+          string,
+          { month: string; points: number; tickets: number }
+        >();
+        for (const a of awards) {
+          const month = a.earnedAt.toISOString().slice(0, 7);
+          const m = months.get(month) ?? { month, points: 0, tickets: 0 };
+          m.points += a.currentPoints;
+          m.tickets += a.currentTicketCount;
+          months.set(month, m);
         }
-        if (postings.reduce((sum,p) => sum+p.total,0) !== 0) throw new Error('Growth journal is unbalanced');
-        const [metrics] = await GrowthAward.aggregate([ { $match: { vendorId: vendor } }, { $facet: {
-          totals: [{ $group: { _id: null, grossPoints: { $sum: '$grossPoints' }, netPoints: { $sum: '$currentPoints' }, qualifyingTickets: { $sum: { $divide: ['$currentPoints','$pointsPerTicket'] } }, qualifyingSales: { $sum: { $cond: [{ $gt: ['$currentPoints',0] },1,0] } }, lastProcessedAt: { $max: '$processedAt' } } }],
-          customers: [{ $match: { buyerId: { $exists: true, $ne: null }, currentPoints: { $gt: 0 } } }, { $group: { _id: '$buyerId' } }, { $count: 'count' }],
-          guests: [{ $match: { buyerId: null, currentPoints: { $gt: 0 } } }, { $count: 'count' }],
-          spend: [{ $group: { _id: '$currency', cents: { $sum: '$netSpendCents' } } }],
-          months: [{ $group: { _id: { $dateToString: { format: '%Y-%m', date: '$earnedAt', timezone: 'UTC' } }, points: { $sum: '$currentPoints' }, tickets: { $sum: { $divide: ['$currentPoints','$pointsPerTicket'] } } } }, { $sort: { _id: 1 } }],
-          clearing: [{ $match: { cleared: false, currentPoints: { $gt: 0 } } }, { $group: { _id: null, nextClearAt: { $min: '$clearAt' } } }],
-        } } ]).session(session);
-        const totals = metrics?.totals[0] ?? { grossPoints: 0, netPoints: 0, qualifyingTickets: 0, qualifyingSales: 0, lastProcessedAt: null };
-        if (totals.netPoints !== balance.pending+balance.available+balance.reserved+balance.redeemed) throw new Error('Growth entitlement reconciliation failed; balance is unavailable until repaired');
-        snapshot = { balance: { ...balance, available: Math.max(0,balance.available), debt: Math.max(0,-balance.available) },
-          stats: { ...totals, reversedPoints: totals.grossPoints-totals.netPoints, registeredCustomers: metrics?.customers[0]?.count ?? 0, guestSales: metrics?.guests[0]?.count ?? 0 },
-          spendByCurrency: (metrics?.spend ?? []).map((row: { _id: string; cents: number }) => ({ currency: row._id, cents: row.cents })),
-          months: (metrics?.months ?? []).map((row: { _id: string; points: number; tickets: number }) => ({ month: row._id, points: row.points, tickets: row.tickets })),
-          nextClearAt: metrics?.clearing[0]?.nextClearAt ?? null,
+        for (const c of contributions) {
+          const month = c.earnedAt.toISOString().slice(0, 7);
+          const m = months.get(month) ?? { month, points: 0, tickets: 0 };
+          m.points += c.grants
+            .filter(
+              (g) => String(g.vendorId) === vendorId && g.asset === "points",
+            )
+            .reduce((s, g) => s + g.current, 0);
+          months.set(month, m);
+        }
+        const sources = new Map<
+          string,
+          { category: string; asset: GrowthAsset; gross: number; net: number }
+        >();
+        for (const c of contributions)
+          for (const g of c.grants.filter(
+            (g) => String(g.vendorId) === vendorId,
+          )) {
+            const key = `${c.category}:${g.asset}`;
+            const row = sources.get(key) ?? {
+              category: c.category,
+              asset: g.asset,
+              gross: 0,
+              net: 0,
+            };
+            row.gross += g.gross;
+            row.net += g.current;
+            sources.set(key, row);
+          }
+        const roleStats = new Map<string, number>();
+        for (const c of contributions)
+          for (const r of c.roles.filter(
+            (r) => String(r.vendorId) === vendorId,
+          ))
+            roleStats.set(r.role, (roleStats.get(r.role) ?? 0) + 1);
+        const influence = new Set(
+          contributions
+            .filter(
+              (c) =>
+                c.buyerId &&
+                c.grants.some(
+                  (g) => String(g.vendorId) === vendorId && g.current > 0,
+                ),
+            )
+            .map((c) => String(c.buyerId)),
+        );
+        const clearDates = [
+          ...awards
+            .filter((a) => !a.cleared && a.currentPoints > 0)
+            .map((a) => a.clearAt),
+          ...contributions
+            .filter((c) =>
+              c.grants.some(
+                (g) =>
+                  String(g.vendorId) === vendorId &&
+                  !g.cleared &&
+                  g.current > 0,
+              ),
+            )
+            .map((c) => c.clearAt),
+        ];
+        snapshot = {
+          balance: point,
+          credits,
+          stats: {
+            grossPoints,
+            netPoints,
+            reversedPoints: grossPoints - netPoints,
+            qualifyingTickets: awards.reduce(
+              (s, a) => s + a.currentTicketCount,
+              0,
+            ),
+            qualifyingSales: awards.filter((a) => a.currentTicketCount > 0)
+              .length,
+            registeredCustomers: buyers.size,
+            guestSales: awards.filter(
+              (a) => !a.buyerId && a.currentTicketCount > 0,
+            ).length,
+            lastProcessedAt:
+              [
+                ...awards.map((a) => a.processedAt),
+                ...contributions.map((c) => c.processedAt),
+              ].sort((a, b) => b.getTime() - a.getTime())[0] ?? null,
+          },
+          months: [...months.values()].sort((a, b) =>
+            a.month.localeCompare(b.month),
+          ),
+          spendByCurrency: [...spend].map(([currency, cents]) => ({
+            currency,
+            cents,
+          })),
+          nextClearAt:
+            clearDates.sort((a, b) => a.getTime() - b.getTime())[0] ?? null,
+          contributionSources: [...sources.values()],
+          audience: {
+            usersInfluenced: influence.size,
+            roleTransactions: [...roleStats].map(([role, count]) => ({
+              role,
+              count,
+            })),
+            cohortMinimum: 5,
+            spendDetailVisible: influence.size >= 5,
+          },
+          hasDebt: assets.some((a) => a.debt > 0),
         };
       });
-    } finally { await session.endSession(); }
-    const [events,redemptions,redemptionCount,issues,candidates] = await Promise.all([
-      Event.find({ vendorId: vendor, status: { $in: [EventStatus.PUBLISHED,EventStatus.ONGOING] } }).select('name startTime').sort({ createdAt: -1 }).limit(100).lean(),
-      GrowthRedemption.find({ vendorId: vendor }).sort({ createdAt: -1, _id: -1 }).limit(50).lean(),
+    } finally {
+      await session.endSession();
+    }
+    const [
+      events,
+      redemptions,
+      redemptionCount,
+      issues,
+      candidates,
+      links,
+      origins,
+      level,
+      partnerships,
+      catalogue,
+    ] = await Promise.all([
+      Event.find({
+        vendorId: vendor,
+        status: { $in: ["published", "ongoing"] },
+      })
+        .select("name currency")
+        .sort({ createdAt: -1 })
+        .limit(100)
+        .lean(),
+      GrowthRedemption.find({ vendorId: vendor })
+        .sort({ createdAt: -1, _id: -1 })
+        .limit(50)
+        .lean(),
       GrowthRedemption.countDocuments({ vendorId: vendor }),
-      GrowthIssue.find({ vendorId: vendor }).select('saleId message attempts updatedAt').sort({ updatedAt: -1 }).limit(10).lean(),
-      TicketRewardsService.candidates(vendorId,1),
+      GrowthIssue.find(growthIssuesFor(vendorId))
+        .select("saleId message attempts")
+        .limit(10)
+        .lean(),
+      TicketRewardsService.candidates(vendorId, 1),
+      GrowthLink.find({ vendorId: vendor })
+        .sort({ createdAt: -1 })
+        .limit(50)
+        .lean(),
+      GrowthOrigin.countDocuments({ vendorId: vendor }),
+      growthLevel(vendorId),
+      GrowthPartnership.find({ vendorId: vendor }).lean(),
+      growthCatalogue(vendorId),
     ]);
-    const failedSales = await GrowthIssue.countDocuments({ vendorId: vendor });
-    return { ...snapshot, policy: { key: policy.key, startsAt: policy.startsAt, pointsPerTicket: policy.pointsPerTicket, holdSeconds: policy.holdSeconds, environment: 'dev', currencyCreditsEnabled: false, acquisitionEnabled: false, tierMultipliersEnabled: false },
-      catalogue: GROWTH_OFFERS, events: events.map(e => ({ id: String(e._id), name: e.name })),
-      redemptions: redemptions.map(r => ({ id: String(r._id), offerName: r.offerName, eventName: r.eventName, points: r.points, status: r.status, createdAt: r.createdAt, completedAt: r.completedAt, completionReference: r.completionReference })), redemptionCount,
-      processing: { failedSales, hasMoreToSync: candidates.length > 0, issues: issues.map(i => ({ saleId: String(i.saleId), message: i.message, attempts: i.attempts })) },
+    return {
+      ...snapshot,
+      policy: {
+        key: terms.key,
+        startsAt: terms.startsAt,
+        ticketStartsAt: policy.startsAt,
+        pointsPerTicket: policy.pointsPerTicket,
+        holdSeconds: policy.holdSeconds,
+        environment: "dev",
+        currencyCreditsEnabled: true,
+        acquisitionEnabled: true,
+        tierMultipliersEnabled: true,
+        paused: terms.paused,
+        terms: GROWTH_TERMS,
+      },
+      catalogue,
+      events: events.map((e) => ({
+        id: String(e._id),
+        name: e.name,
+        currency: e.currency,
+      })),
+      redemptions: redemptions.map((r) => ({
+        id: String(r._id),
+        offerName: r.offerName,
+        eventName: r.eventName,
+        amount: r.amount,
+        asset: r.asset,
+        status: r.status,
+        createdAt: r.createdAt,
+        completedAt: r.completedAt,
+        completionReference: r.completionReference,
+        deliveryId: r.deliveryId ? String(r.deliveryId) : undefined,
+      })),
+      redemptionCount,
+      links: links.map(GrowthAttributionService.linkView),
+      introducedUsers: origins,
+      level,
+      partnerships,
+      processing: {
+        failedSales: await GrowthIssue.countDocuments(
+          growthIssuesFor(vendorId),
+        ),
+        hasMoreToSync:
+          candidates.length > 0 ||
+          (await ContributionRewardsService.hasPending()),
+        issues: issues.map((i) => ({
+          saleId: String(i.saleId),
+          message: i.message,
+          attempts: i.attempts,
+        })),
+      },
     };
   }
-
-  private static activityFilter(vendorId: string, input: GrowthActivityFilter): FilterQuery<GrowthJournalRecord> {
-    const filter: FilterQuery<GrowthJournalRecord> = { vendorId: new Types.ObjectId(vendorId) };
+  private static filter(
+    vendorId: string,
+    input: GrowthActivityFilter,
+  ): FilterQuery<GrowthJournalRecord> {
+    const filter: FilterQuery<GrowthJournalRecord> = {
+      vendorId: new Types.ObjectId(vendorId),
+    };
     if (input.kind) filter.kind = input.kind;
-    if (input.from || input.to) filter.createdAt = { ...(input.from ? { $gte: new Date(input.from+'T00:00:00.000Z') } : {}), ...(input.to ? { $lte: new Date(input.to+'T23:59:59.999Z') } : {}) };
+    if (input.asset) filter.asset = input.asset;
+    if (input.from || input.to)
+      filter.createdAt = {
+        ...(input.from
+          ? { $gte: new Date(input.from + "T00:00:00.000Z") }
+          : {}),
+        ...(input.to ? { $lte: new Date(input.to + "T23:59:59.999Z") } : {}),
+      };
     if (input.search) {
-      const escaped = input.search.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
-      filter.$or = [{ eventName: { $regex: escaped, $options: 'i' } }, { saleRef: { $regex: escaped, $options: 'i' } }, { note: { $regex: escaped, $options: 'i' } }];
+      const escaped = input.search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      filter.$or = [
+        { eventName: { $regex: escaped, $options: "i" } },
+        { saleRef: { $regex: escaped, $options: "i" } },
+        { note: { $regex: escaped, $options: "i" } },
+      ];
     }
     return filter;
   }
   static async activity(vendorId: string, input: GrowthActivityFilter) {
     await ticketPolicy();
-    const filter = this.activityFilter(vendorId,input);
-    const [rows,total] = await Promise.all([
-      GrowthJournal.find(filter).sort({ createdAt: -1, _id: -1 }).skip((input.page-1)*input.limit).limit(input.limit).lean(),
+    const filter = this.filter(vendorId, input);
+    const [rows, total] = await Promise.all([
+      GrowthJournal.find(filter)
+        .sort({ createdAt: -1, _id: -1 })
+        .skip((input.page - 1) * input.limit)
+        .limit(input.limit)
+        .lean(),
       GrowthJournal.countDocuments(filter),
     ]);
-    return { entries: rows.map(row => ({ id: String(row._id), kind: row.kind, points: row.points, postings: row.postings, saleRef: row.saleRef, eventName: row.eventName, note: row.note, createdAt: row.createdAt })), total, page: input.page, limit: input.limit };
+    return {
+      entries: rows.map((r) => ({
+        id: String(r._id),
+        kind: r.kind,
+        asset: r.asset,
+        amount: r.amount,
+        postings: r.postings,
+        roles: r.roles,
+        sourceKey: r.sourceKey,
+        saleRef: r.saleRef,
+        eventName: r.eventName,
+        note: r.note,
+        createdAt: r.createdAt,
+      })),
+      total,
+      page: input.page,
+      limit: input.limit,
+    };
   }
   static async exportActivity(vendorId: string, input: GrowthActivityFilter) {
-    const result = await this.activity(vendorId,{ ...input, page: 1, limit: 10001 });
-    if (result.total > 10000) throw new HttpError(400,'Narrow the export date range to at most 10,000 entries');
-    return '\uFEFF'+ExportService.arrayToCSV([
-      ['Journal reference','Date UTC','Kind','Event','Sale','Points','Unit','Postings','Note'],
-      ...result.entries.map(e => [e.id,new Date(e.createdAt).toISOString(),e.kind,e.eventName.trim(),e.saleRef ?? '',e.points,'points',JSON.stringify(e.postings),e.note.trim()]),
-    ]);
+    const result = await this.activity(vendorId, {
+      ...input,
+      page: 1,
+      limit: 10001,
+    });
+    if (result.total > 10000)
+      throw new HttpError(
+        400,
+        "Narrow the export date range to at most 10,000 entries",
+      );
+    return (
+      "\uFEFF" +
+      ExportService.arrayToCSV([
+        [
+          "Journal reference",
+          "Date UTC",
+          "Kind",
+          "Event",
+          "Sale",
+          "Amount (integer units)",
+          "Asset",
+          "Roles",
+          "Postings",
+          "Note",
+        ],
+        ...result.entries.map((e) => [
+          e.id,
+          new Date(e.createdAt).toISOString(),
+          e.kind,
+          e.eventName,
+          e.saleRef ?? "",
+          e.amount,
+          e.asset,
+          (e.roles ?? []).join(", "),
+          JSON.stringify(e.postings),
+          e.note,
+        ]),
+      ])
+    );
   }
 }

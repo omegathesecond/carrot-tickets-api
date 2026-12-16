@@ -1,3 +1,4 @@
+import { GrowthReferralController } from '@controllers/growthReferral.controller';
 import { OrganizerViewerSessionController as ViewerSession } from '@controllers/organizerViewerSession.controller';
 import { getWhatsHotRanking } from '@controllers/whatsHotRankings.controller';
 import { StoryController } from '@controllers/story.controller';
@@ -31,6 +32,9 @@ import { WeekendRecapController } from '@controllers/weekendRecap.controller';
 import { ShareEarnController } from '@controllers/shareEarn.controller';
 
 const router = Router();
+router.get('/growth/invites/:code', GrowthReferralController.inspect);
+router.post('/growth/touches', authenticateBuyer, GrowthReferralController.capture);
+
 router.get('/dashboard-invitations', authenticatePlanParticipant, OrganizerViewerRecipientController.invitations);
 router.post('/dashboard-invitations/:grantId/accept', authenticatePlanParticipant, OrganizerViewerRecipientController.accept);
 router.post('/dashboard-invitations/:grantId/reject', authenticatePlanParticipant, OrganizerViewerRecipientController.reject);

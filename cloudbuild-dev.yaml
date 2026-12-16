@@ -15,10 +15,11 @@ steps:
       - carrot-tickets-api-dev
       - --platform=managed
       - --image=${_IMAGE}
-      - --update-env-vars=GROWTH_REWARDS_ENABLED=true
+      - --update-env-vars=GROWTH_REWARDS_ENABLED=${_GROWTH_REWARDS_ENABLED}
       - --region=europe-west1
       - --quiet
 substitutions:
+  _GROWTH_REWARDS_ENABLED: 'true'
   # Defaults to 'latest', not ${COMMIT_SHA}: COMMIT_SHA is only populated when
   # Cloud Build is triggered from a connected GitHub push. A local
   # `gcloud builds submit` (how dev is actually deployed today — there is no

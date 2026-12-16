@@ -1,3 +1,4 @@
+import { GrowthAttributionService } from '@services/growthWallet/attribution.service';
 import jwt, { SignOptions } from 'jsonwebtoken';
 import { Buyer, IBuyer } from '@models/buyer.model';
 import { OtpService } from '@services/otp.service';
@@ -79,7 +80,7 @@ export class BuyerAuthService {
    * through OTP-gated registration. Returning buyers get their token straight
    * away with no OTP cost.
    */
-  static async login(rawIdentifier: string, password: string): Promise<LoginResult> {
+  static async login(rawIdentifier: string, password: string, growthCode?: string): Promise<LoginResult> {
     const id = classifyIdentifier(rawIdentifier);
     if (!password || password.length < MIN_PASSWORD_LENGTH) {
       throw new Error(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
@@ -102,6 +103,7 @@ export class BuyerAuthService {
     existing.lastLoginAt = new Date();
     await existing.save();
 
+    if(growthCode)await GrowthAttributionService.capture(String(existing._id),growthCode,false);
     return { requiresRegistration: false, accessToken: this.signToken(existing), identity: this.identityOf(existing) };
   }
 
@@ -137,7 +139,8 @@ export class BuyerAuthService {
     rawIdentifier: string,
     code: string,
     password: string,
-    name?: string
+    name?: string,
+    growthCode?: string
   ): Promise<{ accessToken: string; identity: BuyerIdentity }> {
     const id = classifyIdentifier(rawIdentifier);
     if (!password || password.length < MIN_PASSWORD_LENGTH) {
@@ -163,6 +166,7 @@ export class BuyerAuthService {
         lastLoginAt: new Date(),
       }], { session });
       if (!created) throw new Error('Buyer creation returned no account');
+      if(growthCode)await GrowthAttributionService.capture(String(created._id),growthCode,true,session);
       return created;
     });
 

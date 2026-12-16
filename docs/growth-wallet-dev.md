@@ -48,3 +48,7 @@ The synthetic dataset generator `src/scripts/seedGrowthWalletDev.ts` accepts onl
 Replica-set integration and authenticated route tests cover earning/clearing, repeated work, concurrency, partial refunds, excluded activity, incomplete fulfilment, atomic rollback/recovery, cancellation, refund-after-redemption debt, owner isolation, price/key tampering, filtered exports, production disablement and journal reconciliation. UI checks cover server failure, request review, idempotent retry and blocked processing/debt states.
 
 Before promotion: approve production rates/funding/hold rules, replace the dev-only policy activation boundary intentionally, reconcile a shadow run and obtain business acceptance. Check the final source diff against the then-current production branch and repeat a dev deployment with production-like data. Do not promote unrelated historical dev differences or dev fixture credentials.
+
+## v2 update
+
+The remaining wallet flows are now implemented in the v2 development programme. The v1-only scope above describes the first release. See `growth-wallet-v2-dev.md` for the current rates, attribution/credit rules, source integration boundaries and explicit dev metadata migration.
