@@ -1,3 +1,4 @@
+import { GrowthWalletController } from '@controllers/growthWallet.controller';
 import { OrganizerViewerGrantController } from '@controllers/organizerViewerGrant.controller';
 import { AttendeeExportController } from '@controllers/attendeeExport.controller';
 import { FeedModeratorController } from '@controllers/feedModerator.controller';
@@ -86,6 +87,13 @@ router.post('/auth/handoff/exchange', TicketsController.socialHandoffExchange);
  * - Service key (x-service-key header) for proxied app requests from main Keshless API
  */
 router.use(dualAuth);
+router.get('/growth-wallet', GrowthWalletController.handle('dashboard'));
+router.get('/growth-wallet/activity', GrowthWalletController.handle('activity'));
+router.get('/growth-wallet/activity/export', GrowthWalletController.handle('export'));
+router.post('/growth-wallet/sync', GrowthWalletController.handle('sync'));
+router.post('/growth-wallet/redemptions', GrowthWalletController.handle('reserve'));
+router.post('/growth-wallet/redemptions/:id/cancel', GrowthWalletController.handle('cancel'));
+router.post('/growth-wallet/owners/:vendorId/redemptions/:id/fulfil', requireSuperAdmin, GrowthWalletController.fulfil);
 router.get('/organizers/:ownerId/viewers/search', requireSuperAdminOrPermission(TicketsPermission.MANAGE_ACCESS), OrganizerViewerGrantController.search);
 router.get('/organizers/:ownerId/viewer-events', requireSuperAdminOrPermission(TicketsPermission.MANAGE_ACCESS), OrganizerViewerGrantController.events);
 router.get('/organizers/:ownerId/viewers', requireSuperAdminOrPermission(TicketsPermission.MANAGE_ACCESS), OrganizerViewerGrantController.list);

@@ -1,3 +1,5 @@
+import { TicketRewardsService } from '@services/growthWallet/ticketRewards.service';
+import { growthRewardsEnabled } from '@services/growthWallet/policy.service';
 import { ReservationService } from '@services/reservation.service';
 import { TicketService } from '@services/ticket.service';
 import { EventReminderService } from '@services/eventReminder.service';
@@ -202,6 +204,10 @@ export function startBackgroundTasks(): NodeJS.Timeout[] {
     ShareEarnService.autoCloseExpiredCampaigns().catch((err) => console.error('[share-earn-sweep] error', err));
     ShareEarnService.notifyCampaignsClosingSoon().catch((err) => console.error('[share-earn-closing-soon] error', err));
   }, SHARE_EARN_SWEEP_MS));
+
+  if (growthRewardsEnabled()) handles.push(setInterval(() => {
+    TicketRewardsService.sweep().catch(error => console.error('[growth-wallet] reconciliation unavailable', error));
+  }, 30_000));
 
   return handles;
 }

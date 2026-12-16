@@ -1,3 +1,4 @@
+import { initializeGrowthRewards } from '@services/growthWallet/policy.service';
 import { enforceOnboarding } from '@middleware/onboarding.middleware';
 import { publicTagWithdrawalRoutes, adminTagWithdrawalRoutes } from '@routes/tagWithdrawal.route';
 import dotenv from 'dotenv';
@@ -251,6 +252,7 @@ if (process.env['NODE_ENV'] !== 'test') {
  * on Cloud Run.
  */
 async function initAfterConnect(): Promise<void> {
+  await initializeGrowthRewards();
   await migrateServiceCategories();
   await ensurePreparationCategories();
   console.log(`📦 Database: ${mongoose.connection.name}`);
