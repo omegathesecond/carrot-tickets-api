@@ -39,3 +39,22 @@ it('exports issued tickets sold from a reseller allocation tier', async () => {
   expect(response.text).toContain('Attendee name (registration),Recorded ticket contact name,Order contact name');
   expect(response.text).toContain(',Allocation Attendee,,,attendee@example.test,,,,Reseller,1,');
 });
+
+
+it('downloads only issued tickets and omits unissued payment attempts', async () => {
+  const date = new Date(Date.now() + 86400000);
+  const event = await Event.create({ vendorId: new mongoose.Types.ObjectId(owner), name: 'Race', venue: 'V', eventDate: date, startTime: date, endTime: date, status: EventStatus.PUBLISHED, ticketTypes: [] });
+  const base = { eventId: event._id, vendorId: owner, quantity: 1, soldBy: owner, soldByType: 'Vendor', paymentMethod: 'cash', totalAmount: 100 };
+  const issued = await TicketSale.create({ ...base, paymentStatus: 'completed' });
+  await Ticket.create({ eventId: event._id, vendorId: owner, saleId: issued._id, ticketType: 'Race', price: 100, customerName: 'Issued runner' });
+  const unissued = await TicketSale.create({ ...base, paymentStatus: 'failed', customerName: 'Failed attempt', registrations: [{ form: { fields: [{ id: 'private', type: 'text', label: 'Unissued-only field' }] }, answers: { private: 'Unissued answer' } }] });
+  const response = await request(app).get(`/api/tickets/events/${event._id}/attendees.csv`).set('Authorization', `Bearer ${await signAdminSessionToken()}`);
+  expect(response.status).toBe(200);
+  expect(response.text.split('\n')).toHaveLength(2);
+  expect(response.text).toContain('Issued runner');
+  expect(response.text).toContain(issued.saleId);
+  expect(response.text).not.toContain(unissued.saleId);
+  expect(response.text).not.toContain('Failed attempt');
+  expect(response.text).not.toContain('Unissued-only field');
+  expect(response.text).not.toContain('Not issued');
+});

@@ -1,3 +1,4 @@
+import { registrationColumns } from '@services/registrationExport';
 import { buyerTicketOr } from '@utils/ticketHolder.util';
 import { Event } from '@models/event.model';
 import { Ticket } from '@models/ticket.model';
@@ -99,11 +100,8 @@ export class RegistrationService {
         await this.event(eventId, vendorId, isAdmin);
         const tickets = await Ticket.find({ eventId, registration: { $exists: true } }).select('ticketId ticketType status registration saleId').populate('saleId', 'saleId paymentMethod paymentStatus').sort({ _id: 1 }).lean();
         // One row per attendee; keep changed labels from earlier form versions as distinct columns.
-        const columns = new Map<string, string>();
-        for (const ticket of tickets)
-            for (const field of ticket.registration!.form.fields.filter(f => !['info', 'heading'].includes(f.type)))
-                columns.set(JSON.stringify([field.id, field.label]), `${field.label} [${field.id}]`);
-        const rows: unknown[][] = [['Ticket', 'Ticket type', 'Ticket status', 'Sale reference', 'Payment method', 'Payment status', 'Registration status', 'Form version', 'Submitted at', 'Submitted by', ...columns.values()]];
+        const columns = registrationColumns(tickets.map(ticket => ticket.registration));
+        const rows: unknown[][] = [['Ticket', 'Ticket type', 'Ticket status', 'Sale reference', 'Payment method', 'Payment status', 'Registration status', 'Form version', 'Submitted at', 'Submitted by', ...columns.headers]];
         for (const ticket of tickets) {
             const registration = ticket.registration!;
             const sale = ticket.saleId as unknown as {
@@ -111,8 +109,7 @@ export class RegistrationService {
                 paymentMethod?: string;
                 paymentStatus?: string;
             } | null;
-            const values = new Map(registration.form.fields.map(field => [JSON.stringify([field.id, field.label]), registration.answers[field.id] ?? '']));
-            rows.push([ticket.ticketId, ticket.ticketType, ticket.status, sale?.saleId ?? '', sale?.paymentMethod ?? '', sale?.paymentStatus ?? '', registration.submittedAt ? 'Complete' : 'Incomplete', registration.form.version, registration.submittedAt ?? '', registration.submittedBy ?? '', ...Array.from(columns.keys(), key => values.get(key) ?? '')]);
+            rows.push([ticket.ticketId, ticket.ticketType, ticket.status, sale?.saleId ?? '', sale?.paymentMethod ?? '', sale?.paymentStatus ?? '', registration.submittedAt ? 'Complete' : 'Incomplete', registration.form.version, registration.submittedAt ?? '', registration.submittedBy ?? '', ...columns.values(registration)]);
         }
         return { csv: ExportService.arrayToCSV(rows) };
     }
