@@ -148,7 +148,7 @@ async function main() {
       ),
     );
     save();
-    const sell = async (quantity: number, buyerId: string) => {
+    const sell = async (quantity: number, buyerId: string, reconcile=true) => {
       const result = await TicketService.sellTickets({
         vendorId: initial.ownerId,
         eventId: String(template._id),
@@ -163,7 +163,7 @@ async function main() {
       });
       record.sales.push(String(result.sale._id));
       save();
-      await TicketRewardsService.reconcile(initial.ownerId);
+      if(reconcile)await TicketRewardsService.reconcile(initial.ownerId);
     };
     await sell(12, record.buyerId);
     // Increase only the synthetic event's inventory for a realistic Silver test.
@@ -171,7 +171,8 @@ async function main() {
       { _id: template._id },
       { $inc: { "ticketTypes.0.quantity": 1200 } },
     );
-    await sell(1000, initial.buyerIds[0]);
+    for(let batch=0;batch<10;batch++)await sell(100,initial.buyerIds[0],false);
+    await TicketRewardsService.reconcile(initial.ownerId);
     await sell(2, record.buyerId);
     for (const category of [
       "accommodation",
