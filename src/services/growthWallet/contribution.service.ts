@@ -331,7 +331,8 @@ export class ContributionRewardsService {
       );
     const event = await Event.findById(sale.eventId).lean();
     if (!event) throw new Error("Ticket contribution event is missing");
-    const rates = (await growthPolicyAt(sale.createdAt)).rates;
+    const sourcePolicy = await growthPolicyAt(sale.createdAt);
+    const rates = sourcePolicy.rates;
     const activeSource =
       sale.createdAt >= (await contributionPolicy()).startsAt;
     const grossSpend = award.eligibleTicketIds.length
@@ -455,7 +456,7 @@ export class ContributionRewardsService {
         rates.repeatEventPoints,
         now,
       );
-    const level = await growthLevel(String(sale.vendorId));
+    const level = await growthLevel(String(sale.vendorId), undefined, sourcePolicy);
     for (const tier of level.tiers.filter((t) => t.tickets > 0)) {
       if (
         level.tickets < tier.tickets &&

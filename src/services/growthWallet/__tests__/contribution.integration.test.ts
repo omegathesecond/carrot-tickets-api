@@ -586,3 +586,15 @@ it("excludes transactions during deactivation after reactivation", async () => {
   await ContributionRewardsService.process(source({key: "settlement:after-reactivation", earnedAt: new Date()}), later());
   expect(await available(1)).toBe(4800);
 });
+
+it("uses source-time level thresholds for delayed milestone processing", async () => {
+ const oldSale = await sell(10);
+ const base = await growthPolicyAt();
+ const rates = structuredClone(base.rates); rates.levels[1]!.tickets = 5;
+ await publishGrowthPolicy(String(owners[0]), {expectedKey:base.key, reason:"Change future milestone threshold for verification", pointsPerTicket:10, holdSeconds:60, rates});
+ await ContributionRewardsService.processTicket(String(oldSale.sale._id), later());
+ expect(await GrowthContribution.exists({sourceKey:`level:${owners[1]}:Silver`})).toBeNull();
+ const newSale = await sell(1);
+ await ContributionRewardsService.processTicket(String(newSale.sale._id), later());
+ expect((await GrowthContribution.findOne({sourceKey:`level:${owners[1]}:Silver`}).lean())?.grants[0]?.gross).toBe(100000);
+});
