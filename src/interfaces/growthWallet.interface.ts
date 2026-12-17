@@ -34,6 +34,17 @@ export type GrowthPosting = {
 };
 export type GrowthJournalKind =
   "award" | "clear" | "reversal" | "reserve" | "release" | "fulfil";
+export interface GrowthRates {
+  originDays: number; referralDays: number; beforeEventDays: number; afterEventDays: number;
+  poolBps: number; poolCapCents: number; acquisitionPoints: number; activationPoints: number;
+  dormancyDays: number; repeatEventPoints: number;
+  originatorBps: number; eventBps: number; referrerBps: number;
+  preferredMultiplierBps: number; exclusiveMultiplierBps: number;
+  exchangePoints: number; exchangeCreditCents: number; creditRequestCents: number;
+  homepagePoints: number; pushPoints: number; cashlessPoints: number; featuredPoints: number; supplierPoints: number;
+  manualSettlementsEnabled: boolean;
+  levels: Array<{name: string; tickets: number; multiplierBps: number; marketingCreditCents: number; cashlessDiscountBps: number}>;
+}
 export interface GrowthPolicyRecord {
   _id: Types.ObjectId;
   key: string;
@@ -41,6 +52,9 @@ export interface GrowthPolicyRecord {
   pointsPerTicket: number;
   holdSeconds: number;
   paused: boolean;
+  rates: GrowthRates;
+  createdBy?: Types.ObjectId;
+  reason: string;
 }
 export interface GrowthAccountRecord {
   _id: Types.ObjectId;
@@ -115,6 +129,7 @@ export interface GrowthRedemptionRecord {
   requestKey: string;
   offerId: string;
   offerName: string;
+  policyKey: string;
   asset: GrowthAsset;
   amount: number;
   status: "reserved" | "cancelled" | "fulfilled";

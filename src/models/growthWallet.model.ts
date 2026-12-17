@@ -27,6 +27,9 @@ const policy = new Schema<GrowthPolicyRecord>(
     pointsPerTicket: { ...nonnegative, immutable: true },
     holdSeconds: { ...nonnegative, immutable: true },
     paused: { type: Boolean, required: true, default: false },
+    rates: { type: Schema.Types.Mixed, required: true, immutable: true },
+    createdBy: { type: Schema.Types.ObjectId, immutable: true },
+    reason: { type: String, required: true, immutable: true },
   },
   options,
 );
@@ -170,6 +173,7 @@ const redemption = new Schema<GrowthRedemptionRecord>(
     requestKey: { type: String, required: true },
     offerId: { type: String, required: true },
     offerName: { type: String, required: true },
+    policyKey: {type: String, required: true, immutable: true},
     asset: { type: String, enum: GROWTH_ASSETS, required: true },
     amount: nonnegative,
     deliveryId: Schema.Types.ObjectId,
@@ -201,3 +205,13 @@ export const GrowthRedemption = model<GrowthRedemptionRecord>(
   "GrowthRedemption",
   redemption,
 );
+
+const control = new Schema({
+  active: {type: Boolean, required: true, immutable: true},
+  actorId: {type: Schema.Types.ObjectId, immutable: true},
+  reason: {type: String, required: true, immutable: true},
+  effectiveAt: {type: Date, required: true, immutable: true},
+}, options);
+control.index({effectiveAt: -1, _id: -1});
+control.pre("save", function () { if (!this.isNew) throw new Error("Programme controls are append-only"); });
+export const GrowthControl = model("GrowthControl", control);

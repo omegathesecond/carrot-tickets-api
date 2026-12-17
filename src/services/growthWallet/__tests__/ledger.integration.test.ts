@@ -19,7 +19,7 @@ import {
   GrowthRedemption,
 } from "@models/growthWallet.model";
 import { TicketService } from "@services/ticket.service";
-import { initializeGrowthRewards } from "../policy.service";
+import { initializeGrowthRewards, growthPolicyAt, publishGrowthPolicy, setGrowthActive } from "../policy.service";
 import { TicketRewardsService } from "../ticketRewards.service";
 import { GrowthWalletQueryService } from "../query.service";
 import { GrowthRedemptionService } from "../redemption.service";
@@ -370,4 +370,27 @@ it("replays a successful reservation even when a later unrelated sale needs repa
   const replay = await GrowthRedemptionService.reserve(vendorId, payload);
   expect(String(replay._id)).toBe(String(saved._id));
   expect(await GrowthJournal.countDocuments({ kind: "reserve" })).toBe(1);
+});
+
+it("uses admin rates for new ticket sales and freezes old rates through refunds", async () => {
+  const first = await sell(3);
+  await clearSale(String(first.sale._id));
+  const base = await growthPolicyAt();
+  await publishGrowthPolicy(vendorId, {expectedKey:base.key, reason:"Revised base ticket rate for verification", pointsPerTicket:12, holdSeconds:60, rates:base.rates});
+  const second = await sell(2);
+  await clearSale(String(second.sale._id));
+  expect((await GrowthAward.findOne({saleId:first.sale._id}).lean())?.grossPoints).toBe(30);
+  expect((await GrowthAward.findOne({saleId:second.sale._id}).lean())?.grossPoints).toBe(24);
+});
+it("never awards real ticket sales made while the programme is deactivated", async () => {
+  await setGrowthActive(vendorId, false, "Emergency stop before new sale");
+  const offSale = await sell(2);
+  await setGrowthActive(vendorId, true, "Issue fixed and rates reviewed");
+  await clearSale(String(offSale.sale._id));
+  const award = await GrowthAward.findOne({saleId:offSale.sale._id}).lean();
+  expect(award?.grossPoints).toBe(0);
+  expect(award?.currentTicketCount).toBe(0);
+  const onSale = await sell(2);
+  await clearSale(String(onSale.sale._id));
+  expect((await GrowthAward.findOne({saleId:onSale.sale._id}).lean())?.grossPoints).toBe(20);
 });

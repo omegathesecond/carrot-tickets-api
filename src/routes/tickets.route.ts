@@ -97,7 +97,8 @@ router.post('/growth-wallet/partnerships', GrowthWalletController.handle('partne
 router.get('/growth-wallet/admin', requireSuperAdmin, GrowthWalletController.admin('dashboard'));
 router.post('/growth-wallet/admin/settlements', requireSuperAdmin, GrowthWalletController.admin('settle'));
 router.post('/growth-wallet/admin/settlements/:id/refund', requireSuperAdmin, GrowthWalletController.admin('refund'));
-router.post('/growth-wallet/admin/pause', requireSuperAdmin, GrowthWalletController.admin('pause'));
+router.post('/growth-wallet/admin/activation', requireSuperAdmin, GrowthWalletController.admin('activation'));
+router.post('/growth-wallet/admin/rates', requireSuperAdmin, GrowthWalletController.admin('rates'));
 router.post('/growth-wallet/admin/partnerships/:id/review', requireSuperAdmin, GrowthWalletController.admin('review'));
 router.post('/growth-wallet/redemptions', GrowthWalletController.handle('reserve'));
 router.post('/growth-wallet/redemptions/:id/cancel', GrowthWalletController.handle('cancel'));

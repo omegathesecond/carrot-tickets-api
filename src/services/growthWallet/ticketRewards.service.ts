@@ -11,7 +11,7 @@ import {
 } from "@interfaces/ticket.interface";
 import { EventStatus } from "@interfaces/event.interface";
 import { toCents } from "@utils/serviceFee.util";
-import { ticketPolicy, growthRewardsEnabled } from "./policy.service";
+import { ticketPolicy, growthRewardsEnabled, growthPolicyAt, growthEarningActiveAt, assertGrowthTransactionActive } from "./policy.service";
 import { growthLevel } from "./levels.service";
 import { contributionPolicy } from "./policy.service";
 import { ContributionRewardsService } from "./contribution.service";
@@ -76,18 +76,19 @@ export class TicketRewardsService {
       },
       {
         $match: {
+          ...(v2.paused ? {"award._id": {$exists: true}} : {}),
           $or: [
-            { "award._id": { $exists: false } },
+            ...(!v2.paused ? [{ "award._id": { $exists: false } }] : []),
             { "issues.0": { $exists: true } },
             {
               createdAt: { $gte: v2.startsAt },
               "contributions.0": { $exists: false },
+              ...(v2.paused ? {"award._id": {$exists: true}} : {}),
             },
             { $expr: { $lt: ["$award.sourceUpdatedAt", "$updatedAt"] } },
             {
-              $expr: {
-                $ne: ["$award.eventUpdatedAt", "$sourceEvent.updatedAt"],
-              },
+              "sourceEvent.status": "cancelled",
+              "award.currentTicketCount": {$gt: 0},
             },
             {
               "award.cleared": false,
@@ -150,7 +151,8 @@ export class TicketRewardsService {
         }
         if (allTickets.some((t) => !Number.isFinite(t.price) || t.price < 0))
           throw new Error("Invalid source ticket price");
-        const excluded =
+        const version = await growthPolicyAt(sale.createdAt);
+        const excluded = !(await growthEarningActiveAt(sale.createdAt)) ||
           sale.isAllocation === true ||
           sale.channel === SalesChannel.WRISTBAND ||
           sale.totalAmount <= 0;
@@ -163,14 +165,15 @@ export class TicketRewardsService {
         if (!award) {
           const currentPolicy = await contributionPolicy();
           if (currentPolicy.paused)
-            throw new Error("Dev reward earning is paused");
-          const tier = await growthLevel(String(sale.vendorId), session);
+            throw new Error("Growth reward earning is paused");
+          await assertGrowthTransactionActive(session);
+          const tier = await growthLevel(String(sale.vendorId), session, version);
           const multiplierBps =
             sale.createdAt >= currentPolicy.startsAt
               ? tier.multiplierBps
               : 10000;
           const grossPoints = Math.floor(
-            (originallyPaid.length * policy.pointsPerTicket * multiplierBps) /
+            (originallyPaid.length * version.pointsPerTicket * multiplierBps) /
               10000,
           );
           const earnedAt = new Date(
@@ -188,8 +191,8 @@ export class TicketRewardsService {
                 buyerId: sale.buyerId,
                 saleRef: sale.saleId,
                 eventName: event.name,
-                policyKey: policy.key,
-                pointsPerTicket: policy.pointsPerTicket,
+                policyKey: version.key,
+                pointsPerTicket: version.pointsPerTicket,
                 multiplierBps,
                 level: tier.current,
                 currentTicketCount: originallyPaid.length,
@@ -199,7 +202,7 @@ export class TicketRewardsService {
                 cleared: false,
                 earnedAt,
                 clearAt: new Date(
-                  earnedAt.getTime() + policy.holdSeconds * 1000,
+                  earnedAt.getTime() + version.holdSeconds * 1000,
                 ),
                 sourceUpdatedAt: sale.updatedAt,
                 eventUpdatedAt: event.updatedAt,
@@ -221,7 +224,7 @@ export class TicketRewardsService {
               saleRef: sale.saleId,
               eventId: sale.eventId,
               eventName: event.name,
-              note: "Paid ticket points awarded to pending under the dev ticket policy",
+              note: "Paid ticket points awarded to pending under the ticket policy",
               postings: [
                 { account: "programme", delta: -grossPoints },
                 { account: "pending", delta: grossPoints },
@@ -313,6 +316,7 @@ export class TicketRewardsService {
       failed = 0;
     for (const row of rows) {
       try {
+        if ((await contributionPolicy()).paused && !(await GrowthAward.exists({saleId: row._id}))) continue;
         await this.processSale(String(row._id));
         await ContributionRewardsService.processTicket(String(row._id));
         processed++;

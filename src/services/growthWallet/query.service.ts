@@ -25,7 +25,7 @@ import { HttpError } from "@utils/httpError.util";
 import {
   ticketPolicy,
   contributionPolicy,
-  GROWTH_TERMS,
+  growthPolicyAt,
 } from "./policy.service";
 import { growthCatalogue } from "./redemption.service";
 import { TicketRewardsService } from "./ticketRewards.service";
@@ -48,6 +48,7 @@ export class GrowthWalletQueryService {
       ticketPolicy(),
       contributionPolicy(),
     ]);
+    const version = await growthPolicyAt();
     const vendor = new Types.ObjectId(vendorId);
     const session = await mongoose.startSession();
     let snapshot!: {
@@ -364,17 +365,18 @@ export class GrowthWalletQueryService {
     return {
       ...snapshot,
       policy: {
-        key: terms.key,
+        key: version.key,
         startsAt: terms.startsAt,
         ticketStartsAt: policy.startsAt,
-        pointsPerTicket: policy.pointsPerTicket,
-        holdSeconds: policy.holdSeconds,
-        environment: "dev",
+        pointsPerTicket: version.pointsPerTicket,
+        holdSeconds: version.holdSeconds,
+        environment: process.env["NODE_ENV"] === "production" ? "production" : "dev",
         currencyCreditsEnabled: true,
         acquisitionEnabled: true,
         tierMultipliersEnabled: true,
         paused: terms.paused,
-        terms: GROWTH_TERMS,
+        terms: version.rates,
+        active: !terms.paused,
       },
       catalogue,
       events: events.map((e) => ({

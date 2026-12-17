@@ -2,13 +2,14 @@ import {
   GrowthSettlement,
   GrowthPartnership,
 } from "@models/growthContribution.model";
-import { GrowthPolicy, GrowthRedemption } from "@models/growthWallet.model";
+import { GrowthPolicy, GrowthControl, GrowthRedemption } from "@models/growthWallet.model";
 import { Event } from "@models/event.model";
 import { Buyer } from "@models/buyer.model";
 import { HttpError } from "@utils/httpError.util";
 import {
   contributionPolicy,
-  CONTRIBUTION_POLICY_KEY,
+  setGrowthActive,
+  growthPolicyAt,
   assertGrowthSpendingAllowed,
 } from "./policy.service";
 import { ContributionRewardsService } from "./contribution.service";
@@ -31,6 +32,10 @@ export class GrowthAdminService {
       .limit(100)
       .lean();
     return {
+      policy: await growthPolicyAt(),
+      policyHistory: await GrowthPolicy.find().sort({startsAt: -1, _id: -1}).limit(50).lean(),
+      controls: await GrowthControl.find().sort({effectiveAt: -1, _id: -1}).limit(50).lean(),
+      active: !(await contributionPolicy()).paused,
       requests,
       settlements,
       partnerships,
@@ -57,12 +62,13 @@ export class GrowthAdminService {
     },
   ) {
     await assertGrowthSpendingAllowed();
+    if (!(await growthPolicyAt()).rates.manualSettlementsEnabled) throw new HttpError(409, "Manual service settlements are disabled by the reward policy");
     const when = new Date(input.purchasedAt),
       policy = await contributionPolicy();
     if (when < policy.startsAt || when > new Date())
       throw new HttpError(
         400,
-        "Dev settlement must be within the active test policy and not in the future",
+        "Service settlement must be within the active test policy and not in the future",
       );
     if (input.marginCents > input.spendCents)
       throw new HttpError(400, "Retained margin cannot exceed spend");
@@ -141,13 +147,8 @@ export class GrowthAdminService {
     await ContributionRewardsService.reconcile();
     return s;
   }
-  static async pause(paused: boolean) {
-    await contributionPolicy();
-    await GrowthPolicy.updateOne(
-      { key: CONTRIBUTION_POLICY_KEY },
-      { $set: { paused } },
-    );
-    return { paused };
+  static async activate(actorId: string, active: boolean, reason: string) {
+    return setGrowthActive(actorId, active, reason);
   }
   static async review(
     id: string,

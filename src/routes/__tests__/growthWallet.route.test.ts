@@ -228,14 +228,14 @@ it("fails loudly when the account projection and journal disagree", async () => 
     .expect(500);
   expect(result.body.message).toMatch(/reconciliation failed/);
 });
-it("stays unavailable in production even if the enable flag is set", async () => {
+it("refuses a production runtime without an exact approved database binding", async () => {
   const old = process.env["NODE_ENV"];
   process.env["NODE_ENV"] = "production";
   try {
     await request(app)
       .get("/api/tickets/growth-wallet")
       .set(auth())
-      .expect(404);
+      .expect(500);
   } finally {
     process.env["NODE_ENV"] = old;
   }
@@ -278,4 +278,14 @@ it("keeps dev finance controls admin-only and validates owned invitation links",
     .post("/api/public/growth/touches")
     .send({ code: created.body.data.code })
     .expect(401);
+});
+
+it("reserves rate and activation changes for actual super admins", async () => {
+  for (const path of ["rates", "activation"]) await request(app).post(`/api/tickets/growth-wallet/admin/${path}`).set(auth()).send({}).expect(403);
+  await Vendor.updateOne({_id: vendorId}, {$set: {isSuperAdmin: true}});
+  await request(app).post("/api/tickets/growth-wallet/admin/activation").set(auth()).send({active: false, reason: "Emergency stop route verification"}).expect(200);
+  const admin = await request(app).get("/api/tickets/growth-wallet/admin").set(auth()).expect(200);
+  expect(admin.body.data.active).toBe(false);
+  expect(admin.body.data.controls[0].actorId).toBe(vendorId);
+  await request(app).post("/api/tickets/growth-wallet/admin/activation").set(auth()).send({active: true, reason: "short"}).expect(400);
 });

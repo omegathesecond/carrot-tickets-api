@@ -10,7 +10,7 @@ import { GrowthAward, GrowthIssue } from "@models/growthWallet.model";
 import { Event } from "@models/event.model";
 import { TicketSale } from "@models/ticketSale.model";
 import { GrowthAsset } from "@interfaces/growthWallet.interface";
-import { contributionPolicy, GROWTH_TERMS } from "./policy.service";
+import { contributionPolicy, growthPolicyAt, growthPolicyByKey, assertGrowthTransactionActive, growthEarningActiveAt } from "./policy.service";
 import {
   withGrowthAccounts,
   accountKey,
@@ -18,7 +18,7 @@ import {
 } from "./journal.service";
 import { toCents } from "@utils/serviceFee.util";
 import { recordGrowthIssue } from "./issues.service";
-import { growthLevel, GROWTH_LEVELS } from "./levels.service";
+import { growthLevel } from "./levels.service";
 const DAY = 86400000;
 type Grant = GrowthContributionRecord["grants"][number];
 export interface GrowthSource {
@@ -93,19 +93,19 @@ function grouped(
   return [...map.values()];
 }
 export class ContributionRewardsService {
-  private static async roles(source: GrowthSource) {
+  private static async roles(source: GrowthSource, rates: import("@interfaces/growthWallet.interface").GrowthRates) {
     const roles: GrowthContributionRecord["roles"] = [];
     const event = await Event.findById(source.eventId).lean();
     if (!event) throw new Error("Attribution event is missing");
     const inWindow =
       source.earnedAt.getTime() >=
-        event.startTime.getTime() - GROWTH_TERMS.beforeEventDays * DAY &&
+        event.startTime.getTime() - rates.beforeEventDays * DAY &&
       source.earnedAt.getTime() <=
-        event.endTime.getTime() + GROWTH_TERMS.afterEventDays * DAY;
+        event.endTime.getTime() + rates.afterEventDays * DAY;
     // Tickets directly activate their event even when sold before travel window.
     const currentEligible = source.category === "ticket" || inWindow;
     if (currentEligible)
-      roles.push({ role: "event", vendorId: source.eventOwner, bps: 6000 });
+      roles.push({ role: "event", vendorId: source.eventOwner, bps: rates.eventBps });
     let originId: Types.ObjectId | undefined,
       referrerId: Types.ObjectId | undefined;
     if (source.buyerId) {
@@ -119,7 +119,7 @@ export class ContributionRewardsService {
         buyerId: source.buyerId,
         touchedAt: {
           $gte: new Date(
-            source.earnedAt.getTime() - GROWTH_TERMS.referralDays * DAY,
+            source.earnedAt.getTime() - rates.referralDays * DAY,
           ),
           $lte: source.earnedAt,
         },
@@ -129,31 +129,34 @@ export class ContributionRewardsService {
       referrerId = touch?.vendorId;
     }
     if (originId)
-      roles.push({ role: "originator", vendorId: originId, bps: 2000 });
-    else if (currentEligible) roles[0]!.bps += 2000;
+      roles.push({ role: "originator", vendorId: originId, bps: rates.originatorBps });
+    else if (currentEligible) roles[0]!.bps += rates.originatorBps;
     if (referrerId)
-      roles.push({ role: "referrer", vendorId: referrerId, bps: 2000 });
-    else if (currentEligible) roles[0]!.bps += 2000;
+      roles.push({ role: "referrer", vendorId: referrerId, bps: rates.referrerBps });
+    else if (currentEligible) roles[0]!.bps += rates.referrerBps;
     return roles;
   }
   static async process(source: GrowthSource, now = new Date()) {
-    const policy = await contributionPolicy();
+    const programme = await contributionPolicy();
     const previous = await GrowthContribution.findOne({
       sourceKey: source.key,
     }).lean();
-    if (!previous && source.earnedAt < policy.startsAt) return;
+    if (!previous && source.earnedAt < programme.startsAt) return;
+    const policy = previous ? await growthPolicyByKey(previous.policyKey) : await growthPolicyAt(source.earnedAt);
+    const rates = policy.rates;
+    const earningActive = previous || await growthEarningActiveAt(source.earnedAt);
     if (
       previous &&
       previous.triggerKey !== (source.triggerKey ?? source.key) &&
       source.category !== "level-benefit"
     )
       return;
-    if (!previous && policy.paused)
-      throw new Error("Dev shared reward earning is paused");
-    const roles = previous?.roles ?? (await this.roles(source));
-    const pool = Math.min(
-      GROWTH_TERMS.poolCapCents,
-      Math.floor((source.grossMargin * GROWTH_TERMS.poolBps) / 10000),
+    if (!previous && programme.paused)
+      throw new Error("Growth reward earning is paused");
+    const roles = previous?.roles ?? (await this.roles(source, rates));
+    const pool = !earningActive ? 0 : Math.min(
+      rates.poolCapCents,
+      Math.floor((source.grossMargin * rates.poolBps) / 10000),
     );
     const bucket =
       source.category === "ticket"
@@ -167,7 +170,7 @@ export class ContributionRewardsService {
     const initialGrants =
       previous?.grants ??
       grouped(
-        source.grants ??
+        (!earningActive ? [] : source.grants) ??
           roles.map((r, i) => ({
             vendorId: r.vendorId,
             asset: `${bucket}:${source.currency}` as GrowthAsset,
@@ -188,6 +191,7 @@ export class ContributionRewardsService {
           sourceKey: source.key,
         }).session(session);
         if (!record) {
+          await assertGrowthTransactionActive(session);
           const [created] = await GrowthContribution.create(
             [
               {
@@ -235,7 +239,7 @@ export class ContributionRewardsService {
               policyKey: policy.key,
               eventId: source.eventId,
               eventName: source.eventName,
-              note: `Dev ${source.category} contribution: ${g.roles.join(", ")}`,
+              note: `${source.category} contribution: ${g.roles.join(", ")}`,
               postings: [
                 { account: "programme", delta: -g.gross },
                 { account: "pending", delta: g.gross },
@@ -247,8 +251,8 @@ export class ContributionRewardsService {
           ? 0
           : Math.min(
               record.netPoolCents,
-              GROWTH_TERMS.poolCapCents,
-              Math.floor((source.netMargin * GROWTH_TERMS.poolBps) / 10000),
+              rates.poolCapCents,
+              Math.floor((source.netMargin * rates.poolBps) / 10000),
             );
         // Every beneficiary reverses its original allocation proportionally. Original
         // role, currency, policy and owner snapshots never change on a refund.
@@ -298,7 +302,7 @@ export class ContributionRewardsService {
               operationKey: `clear:${source.key}`,
               kind: "clear",
               amount: target,
-              note: "Dev contribution clearing hold completed",
+              note: "Contribution clearing hold completed",
               postings: [
                 { account: "pending", delta: -target },
                 { account: "available", delta: target },
@@ -327,6 +331,7 @@ export class ContributionRewardsService {
       );
     const event = await Event.findById(sale.eventId).lean();
     if (!event) throw new Error("Ticket contribution event is missing");
+    const rates = (await growthPolicyAt(sale.createdAt)).rates;
     const activeSource =
       sale.createdAt >= (await contributionPolicy()).startsAt;
     const grossSpend = award.eligibleTicketIds.length
@@ -365,11 +370,12 @@ export class ContributionRewardsService {
       netMargin: Math.floor(margin * ratio),
       cancelled: award.currentTicketCount === 0,
     };
-    await this.process(source, now);
+    if (!(await contributionPolicy()).paused || await GrowthContribution.exists({sourceKey: source.key})) await this.process(source, now);
     if (sale.buyerId && award.eligibleTicketIds.length) {
       const origin = await GrowthOrigin.findOne({
         buyerId: sale.buyerId,
         introducedAt: { $lte: sale.createdAt },
+        expiresAt: {$gte: sale.createdAt},
       }).lean();
       if (origin)
         await this.bonus(
@@ -379,7 +385,7 @@ export class ContributionRewardsService {
             category: "acquisition",
           },
           origin.vendorId,
-          GROWTH_TERMS.acquisitionPoints,
+          rates.acquisitionPoints,
           now,
         );
       const prior = await TicketSale.exists({
@@ -403,7 +409,7 @@ export class ContributionRewardsService {
             category: "activation",
           },
           sale.vendorId,
-          GROWTH_TERMS.activationPoints,
+          rates.activationPoints,
           now,
         );
       const recent = await TicketSale.exists({
@@ -411,7 +417,7 @@ export class ContributionRewardsService {
         createdAt: {
           $lt: sale.createdAt,
           $gte: new Date(
-            sale.createdAt.getTime() - GROWTH_TERMS.dormancyDays * DAY,
+            sale.createdAt.getTime() - rates.dormancyDays * DAY,
           ),
         },
         paymentStatus: "completed",
@@ -432,7 +438,7 @@ export class ContributionRewardsService {
             category: "reactivation",
           },
           sale.vendorId,
-          GROWTH_TERMS.activationPoints,
+          rates.activationPoints,
           now,
         );
     }
@@ -446,11 +452,11 @@ export class ContributionRewardsService {
       await this.bonus(
         { ...source, key: `repeat:${sale.eventId}`, category: "repeat-event" },
         sale.vendorId,
-        GROWTH_TERMS.repeatEventPoints,
+        rates.repeatEventPoints,
         now,
       );
     const level = await growthLevel(String(sale.vendorId));
-    for (const tier of GROWTH_LEVELS.filter((t) => t.tickets > 0)) {
+    for (const tier of level.tiers.filter((t) => t.tickets > 0)) {
       if (
         level.tickets < tier.tickets &&
         !(await GrowthContribution.exists({
@@ -459,6 +465,9 @@ export class ContributionRewardsService {
       )
         continue;
       const key = `level:${sale.vendorId}:${tier.name}`;
+      if ((await contributionPolicy()).paused && !(await GrowthContribution.exists({sourceKey: key}))) continue;
+      const existingBenefit = await GrowthContribution.findOne({sourceKey: key}).lean();
+      const originalTier = existingBenefit ? (await growthPolicyByKey(existingBenefit.policyKey)).rates.levels.find(t => t.name === tier.name)! : tier;
       await this.process(
         {
           ...source,
@@ -468,7 +477,7 @@ export class ContributionRewardsService {
           netMargin: 0,
           grossSpend: 0,
           netSpend: 0,
-          cancelled: level.tickets < tier.tickets,
+          cancelled: level.tickets < originalTier.tickets,
           grants: [
             {
               vendorId: sale.vendorId,
@@ -491,6 +500,7 @@ export class ContributionRewardsService {
     const old = await GrowthContribution.findOne({
       sourceKey: source.key,
     }).lean();
+    if (!old && (await contributionPolicy()).paused) return;
     // A one-off reward keeps its first source; another sale cannot transfer or
     // reactivate an already reversed entitlement.
     if (old && String(old.eventId) !== String(source.eventId)) return;
@@ -536,6 +546,7 @@ export class ContributionRewardsService {
       },
       {
         $match: {
+          ...(policy.paused ? {"rewards.0": {$exists: true}} : {}),
           $or: [
             { "rewards.0": { $exists: false } },
             {
@@ -547,12 +558,8 @@ export class ContributionRewardsService {
               },
             },
             {
-              $expr: {
-                $gt: [
-                  { $arrayElemAt: ["$sourceEvents.updatedAt", 0] },
-                  { $arrayElemAt: ["$rewards.sourceUpdatedAt", 0] },
-                ],
-              },
+              "sourceEvents.status": "cancelled",
+              "rewards.cancelled": false,
             },
             {
               "rewards.grants": {
@@ -592,9 +599,10 @@ export class ContributionRewardsService {
     const sources = await this.settlementCandidates();
     for (const s of sources) {
       try {
+        if ((await contributionPolicy()).paused && !(await GrowthContribution.exists({sourceKey: `settlement:${s._id}`}))) continue;
         const event = await Event.findById(s.eventId).lean();
         if (!event || !event.vendorId)
-          throw new Error("Dev settlement event missing its organiser");
+          throw new Error("Service settlement event missing its organiser");
         const remaining = Math.max(0, s.spendCents - s.refundedCents);
         await this.process({
           key: `settlement:${s._id}`,

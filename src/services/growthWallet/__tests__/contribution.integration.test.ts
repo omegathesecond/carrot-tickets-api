@@ -35,6 +35,7 @@ import {
 } from "../redemption.service";
 import {
   initializeGrowthRewards,
+  growthPolicyAt, publishGrowthPolicy, growthEarningActiveAt,
   CONTRIBUTION_POLICY_KEY,
 } from "../policy.service";
 import { growthLevel } from "../levels.service";
@@ -390,7 +391,7 @@ it("records admin settlement evidence idempotently and refunds monotonically thr
 it("pauses new grants and redemption while preserving refund reversals", async () => {
   const s = source();
   await ContributionRewardsService.process(s, later());
-  await GrowthAdminService.pause(true);
+  await GrowthAdminService.activate(String(owners[0]), false, "Testing emergency deactivation");
   await expect(
     ContributionRewardsService.process(
       source({ key: "paused-source" }),
@@ -549,4 +550,39 @@ it("reconciles a later milestone downgrade caused by refunding pre-v2 paid ticke
   await TicketRewardsService.reconcile(String(owners[1]));
   expect((await growthLevel(String(owners[1]))).current).toBe("Starter");
   expect(await available(1)).toBe(0);
+});
+
+it("freezes shared reward rates and refund allocations across policy changes", async () => {
+  const first = source({earnedAt: new Date()});
+  await ContributionRewardsService.process(first, later());
+  const prior = await growthPolicyAt();
+  const updated = {...structuredClone(prior.rates), poolBps: 1000, poolCapCents: 5000, originatorBps: 1000, eventBps: 8000, referrerBps: 1000};
+  await publishGrowthPolicy(String(owners[0]), {expectedKey: prior.key, reason: "Testing revised shared reward rates", pointsPerTicket: 20, holdSeconds: 60, rates: updated});
+  await ContributionRewardsService.process({...first, netSpend: 100000, netMargin: 20000, updatedAt: new Date()}, later());
+  expect(await available(0)).toBe(800);
+  expect(await available(1)).toBe(2400);
+  const second = source({key: "settlement:after-rate-change", earnedAt: new Date()});
+  await ContributionRewardsService.process(second, later());
+  expect(await available(0)).toBe(1200);
+  expect(await available(1)).toBe(5600);
+  const record = await GrowthContribution.findOne({sourceKey: first.key}).lean();
+  expect(record?.policyKey).toBe(prior.key);
+});
+it("rejects stale publications and invalid split totals", async () => {
+  const prior = await growthPolicyAt();
+  const input = {expectedKey: prior.key, reason: "Testing valid admin rate publishing", pointsPerTicket: 12, holdSeconds: 60, rates: prior.rates};
+  await expect(publishGrowthPolicy(String(owners[0]), {...input, rates: {...prior.rates, eventBps: 5000}})).rejects.toThrow(/100%/);
+  await publishGrowthPolicy(String(owners[0]), input);
+  await expect(publishGrowthPolicy(String(owners[0]), input)).rejects.toThrow(/Rates changed/);
+});
+it("excludes transactions during deactivation after reactivation", async () => {
+  await GrowthAdminService.activate(String(owners[0]), false, "Emergency switch regression test");
+  const off = source({earnedAt: new Date()});
+  expect(await growthEarningActiveAt(off.earnedAt)).toBe(false);
+  await GrowthAdminService.activate(String(owners[0]), true, "Issue fixed and programme reviewed");
+  await ContributionRewardsService.process(off, later());
+  expect(await available(0)).toBe(0);
+  expect((await GrowthContribution.findOne({sourceKey: off.key}).lean())?.grants).toHaveLength(0);
+  await ContributionRewardsService.process(source({key: "settlement:after-reactivation", earnedAt: new Date()}), later());
+  expect(await available(1)).toBe(4800);
 });

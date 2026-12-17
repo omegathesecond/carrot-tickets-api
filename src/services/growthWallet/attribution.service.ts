@@ -13,7 +13,7 @@ import { HttpError } from "@utils/httpError.util";
 import {
   contributionPolicy,
   assertGrowthSpendingAllowed,
-  GROWTH_TERMS,
+  growthPolicyAt,
 } from "./policy.service";
 const DAY = 86400000;
 export async function assertEligibleGrowthVendor(
@@ -62,7 +62,7 @@ export class GrowthAttributionService {
       eventId: String(link.eventId),
       name: link.name,
       active: link.active,
-      url: `https://dev.carrottickets.com/events/${link.eventId}?growth=${link.code}`,
+      url: `${process.env["NODE_ENV"] === "production" ? "https://carrottickets.com" : "https://dev.carrottickets.com"}/events/${link.eventId}?growth=${link.code}`,
     };
   }
   static async setLinkStatus(vendorId: string, id: string, active: boolean) {
@@ -95,7 +95,7 @@ export class GrowthAttributionService {
       eventId: String(link.eventId),
       eventName: event.name,
       notice:
-        "This invitation records the organiser who contributed to your visit. It does not restrict who you can buy from. Test rewards on dev only.",
+        "This invitation records the organiser who contributed to your visit. It does not restrict who you can buy from. Reward rates and availability are set by Carrot administrators.",
     };
   }
   /** Called in OTP registration's transaction for new buyers, and after normal
@@ -156,6 +156,7 @@ export class GrowthAttributionService {
     if (!(await eventQuery))
       throw new HttpError(404, "The invitation event is no longer eligible");
     const now = new Date();
+    const rates = (await growthPolicyAt(now)).rates;
     if (isNew) {
       if (!buyer.emailVerifiedAt && !buyer.phoneVerifiedAt)
         throw new HttpError(
@@ -178,7 +179,7 @@ export class GrowthAttributionService {
             vendorId: link.vendorId,
             linkId: link._id,
             introducedAt: now,
-            expiresAt: new Date(now.getTime() + GROWTH_TERMS.originDays * DAY),
+            expiresAt: new Date(now.getTime() + rates.originDays * DAY),
           },
         },
         { upsert: true, session },

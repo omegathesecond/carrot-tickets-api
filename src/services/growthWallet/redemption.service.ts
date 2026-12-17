@@ -10,8 +10,9 @@ import { GrowthAsset, GROWTH_ASSETS } from "@interfaces/growthWallet.interface";
 import { HttpError } from "@utils/httpError.util";
 import { EventStatus } from "@interfaces/event.interface";
 import {
-  GROWTH_OFFERS,
-  CONTRIBUTION_POLICY_KEY,
+  growthOffers,
+  growthPolicyAt,
+  assertGrowthTransactionActive,
   assertGrowthEnabled,
   assertGrowthSpendingAllowed,
 } from "./policy.service";
@@ -28,7 +29,8 @@ import { growthLevel } from "./levels.service";
 
 export async function growthCatalogue(vendorId: string) {
   const level = await growthLevel(vendorId);
-  return GROWTH_OFFERS.map((o) => ({
+  const policy = await growthPolicyAt();
+  return growthOffers(policy.rates).map((o) => ({
     ...o,
     amount: o.id.startsWith("use-cashless-")
       ? Math.ceil(
@@ -105,6 +107,7 @@ export class GrowthRedemptionService {
       (o) => o.id === input.offerId,
     );
     if (!offered) throw new HttpError(404, "Reward offer not found");
+    const policy = await growthPolicyAt();
     const keys = GROWTH_ASSETS.map((asset) => ({ vendorId, asset }));
     return withGrowthAccounts(keys, async (accounts, session) => {
       const existing = await GrowthRedemption.findOne({
@@ -115,10 +118,13 @@ export class GrowthRedemptionService {
         this.assertReplay(existing, input);
         return existing.toObject();
       }
+      await assertGrowthTransactionActive(session);
+      const latest = await growthPolicyAt();
+      if (latest.key !== policy.key) throw new HttpError(409, "Rates changed; review the current offer");
       const level = await growthLevel(vendorId, session);
       const amount = offered.id.startsWith("use-cashless-")
         ? Math.ceil(
-            (1000 * (10000 - level.benefits.cashlessDiscountBps)) / 10000,
+            (policy.rates.creditRequestCents * (10000 - level.benefits.cashlessDiscountBps)) / 10000,
           )
         : offered.amount;
       if (amount !== input.amount || offered.asset !== input.asset)
@@ -162,6 +168,7 @@ export class GrowthRedemptionService {
             eventName: event.name,
             offerId: offered.id,
             offerName: offered.name,
+            policyKey: policy.key,
             requestKey: input.requestKey,
             asset: offered.asset,
             amount,
@@ -170,7 +177,7 @@ export class GrowthRedemptionService {
               ? {
                   completedAt: new Date(),
                   completionReference:
-                    "Automatic dev restricted-credit exchange",
+                    "Automatic restricted-credit exchange",
                 }
               : {}),
           },
@@ -178,7 +185,7 @@ export class GrowthRedemptionService {
         { session },
       );
       const base = {
-        policyKey: CONTRIBUTION_POLICY_KEY,
+        policyKey: policy.key,
         redemptionId: request!._id,
         eventId: event._id,
         eventName: event.name,
@@ -194,7 +201,7 @@ export class GrowthRedemptionService {
               asset: offered.creditAsset,
               amount: offered.creditCents,
               kind: "credit-exchange",
-              reference: "dev-exchange",
+              reference: "credit-exchange",
             },
           ],
           { session },
@@ -204,7 +211,7 @@ export class GrowthRedemptionService {
           operationKey: `exchange:${request!._id}`,
           kind: "fulfil",
           amount,
-          note: "Points exchanged for restricted dev credit; no cash value or cash-out",
+          note: "Points exchanged for restricted credit; no cash value or cash-out",
           postings: [
             { account: "available", delta: -amount },
             { account: "redeemed", delta: amount },
@@ -265,7 +272,7 @@ export class GrowthRedemptionService {
           operationKey: `release:${r._id}`,
           kind: "release",
           amount: r.amount,
-          policyKey: CONTRIBUTION_POLICY_KEY,
+          policyKey: r.policyKey,
           redemptionId: r._id,
           eventId: r.eventId,
           eventName: r.eventName,
@@ -289,12 +296,17 @@ export class GrowthRedemptionService {
     actorId: string,
     reference: string,
   ) {
-    await this.ready(vendorId);
+    assertGrowthEnabled();
     const source = await GrowthRedemption.findOne({
       _id: redemptionId,
       vendorId,
     }).lean();
     if (!source) throw new HttpError(404, "Redemption request not found");
+    if (source.status === "fulfilled") {
+      if (source.completionReference !== reference) throw new HttpError(409, "Already fulfilled with a different reference");
+      return source;
+    }
+    await this.ready(vendorId);
     return withGrowthAccounts(
       GROWTH_ASSETS.map((asset) => ({ vendorId, asset })),
       async (accounts, session) => {
@@ -325,6 +337,7 @@ export class GrowthRedemptionService {
             409,
             "Cancelled requests or refund shortfalls cannot be fulfilled",
           );
+        await assertGrowthTransactionActive(session);
         const [delivery] = await GrowthDelivery.create(
           [
             {
@@ -333,7 +346,7 @@ export class GrowthRedemptionService {
               eventId: r.eventId,
               asset: r.asset,
               amount: r.amount,
-              kind: "dev-staff-service",
+              kind: "staff-service",
               reference,
             },
           ],
@@ -343,12 +356,12 @@ export class GrowthRedemptionService {
           operationKey: `fulfil:${r._id}`,
           kind: "fulfil",
           amount: r.amount,
-          policyKey: CONTRIBUTION_POLICY_KEY,
+          policyKey: r.policyKey,
           redemptionId: r._id,
           eventId: r.eventId,
           eventName: r.eventName,
           actorId: new Types.ObjectId(actorId),
-          note: `Dev staff fulfilment recorded: ${reference}`,
+          note: `Staff fulfilment recorded: ${reference}`,
           postings: [
             { account: "reserved", delta: -r.amount },
             { account: "redeemed", delta: r.amount },

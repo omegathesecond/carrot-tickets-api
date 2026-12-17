@@ -1,3 +1,4 @@
+import { growthPolicyInputSchema, publishGrowthPolicy } from "@services/growthWallet/policy.service";
 import { Request, Response } from "express";
 import Joi from "joi";
 import {
@@ -207,7 +208,7 @@ export class GrowthWalletController {
       }
     };
   }
-  static admin(action: "dashboard" | "settle" | "refund" | "pause" | "review") {
+  static admin(action: "dashboard" | "settle" | "refund" | "activation" | "rates" | "review") {
     return async (req: Request, res: Response) => {
       try {
         const actorId = owner(req);
@@ -254,15 +255,12 @@ export class GrowthWalletController {
             await GrowthAdminService.settle(actorId, input),
           );
         }
-        if (action === "pause") {
-          const { paused } = validate<{ paused: boolean }>(
-            Joi.object({ paused: Joi.boolean().strict().required() }),
-            req.body,
-          );
-          return ApiResponseUtil.success(
-            res,
-            await GrowthAdminService.pause(paused),
-          );
+        if (action === "rates") {
+          return ApiResponseUtil.created(res, await publishGrowthPolicy(actorId, validate(growthPolicyInputSchema, req.body)));
+        }
+        if (action === "activation") {
+          const {active, reason} = validate<{active: boolean; reason: string}>(Joi.object({active: Joi.boolean().strict().required(), reason: Joi.string().trim().min(10).max(500).required()}), req.body);
+          return ApiResponseUtil.success(res, await GrowthAdminService.activate(actorId, active, reason));
         }
         const target = hexId(requireRouteParam(req, "id"));
         if (!target) throw new HttpError(400, "Invalid dev review reference");
