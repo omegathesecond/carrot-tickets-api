@@ -80,7 +80,7 @@ async function main() {
           if (prior) {console.log(JSON.stringify({...prior, reusedReadAt: 'previous-inventory'})); return;}
           try {
             const currentLocation = location(ref.currentUrl);
-            const sourceLocation = ref.sourceKey ? location(ref.sourceUrl) ?? (/^updates\//.test(ref.sourceKey) ? {store: 'updates', key: ref.sourceKey} : /^(buyers|vendors|events)\//.test(ref.sourceKey) ? {store: 'legacy', key: ref.sourceKey} : null) : null;
+            const sourceLocation = ref.sourceKey ? location(ref.sourceUrl) ?? (/^updates\//.test(ref.sourceKey) ? {store: 'updates', key: ref.sourceKey} : /^(buyers|vendors|events|marketplace)\//.test(ref.sourceKey) ? {store: 'legacy', key: ref.sourceKey} : null) : null;
             if (ref.sourceKey && !sourceLocation) throw new Error('Unknown retained source storage');
             // No distinct retained source can improve this reference. State the
             // storage comparison explicitly, without inventing dimensions/hashes
