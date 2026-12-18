@@ -18,12 +18,13 @@ export async function resolveDownloadMedia(id: string, index: number, surface: D
   const item = post.media[index];
   if (!item || item.status !== 'ready') throw new HttpError(404, 'Media unavailable');
   // Read the stored upload directly; playback URLs can expire or be lower quality.
-  const key = (post.kind === 'image' && item.image?.url) ||
-    (post.kind === 'video' && item.video) ? item.rawKey : null;
-  if (!key) throw new HttpError(404, 'Media unavailable');
   const avatarPrefix = `buyers/${String(post.authorId)}/avatar/`;
+  const avatarHigh = post.kind === 'image' && post.authorType === 'buyer' && item.rawKey?.startsWith(avatarPrefix) ? item.image?.high?.key : undefined;
+  const key = avatarHigh || (((post.kind === 'image' && item.image?.url) ||
+    (post.kind === 'video' && item.video)) ? item.rawKey : null);
+  if (!key) throw new HttpError(404, 'Media unavailable');
   const isAvatar = post.kind === 'image' && post.authorType === 'buyer' &&
-    key.startsWith(avatarPrefix) && /^\d{13}-avatar\.[a-zA-Z0-9_]+$/.test(key.slice(avatarPrefix.length));
+    key.startsWith(avatarPrefix) && /^(?:\d{13}-avatar\.[a-zA-Z0-9_]+|[a-f0-9-]{36}\/high\.webp)$/.test(key.slice(avatarPrefix.length));
   if (!isAvatar && !/^updates\/(raw\/[a-zA-Z0-9.-]+|ready\/[a-f0-9]{24}\/720\.mp4)$/.test(key)) {
     throw new HttpError(404, 'Media unavailable');
   }

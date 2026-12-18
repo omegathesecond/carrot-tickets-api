@@ -364,14 +364,11 @@ export class MediaController {
         return ApiResponseUtil.notFound(res, 'Event not found');
       }
 
-      const key = R2Service.generateMediaKey(`events/${eventId}/wristbands`, file.originalname);
-      await R2Service.uploadBufferToR2(key, file.buffer, file.mimetype);
-      const url = R2Service.getPublicUrl(key);
-
-      ApiResponseUtil.created(res, { url });
+      const asset = await uploadMultipartImage(file, `events/${eventId}/wristbands`, multipartCrops(req.body, 'artwork', 1)[0], true);
+      ApiResponseUtil.created(res, { url: asset.print!.url });
     } catch (error: any) {
       console.error('Upload wristband asset error:', error);
-      ApiResponseUtil.serverError(res, error.message || 'Failed to upload wristband artwork');
+      failWithHttpError(res, error, 'Failed to upload wristband artwork');
     }
   }
 
