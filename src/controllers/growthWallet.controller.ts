@@ -179,7 +179,7 @@ export class GrowthWalletController {
         }
         if (action === "dashboard") {
           const preferences = await ReportingPreferencesService.get(vendorId);
-          return ApiResponseUtil.success(res, { ...await GrowthWalletQueryService.dashboard(vendorId, preferences?.timeZone ?? null), reportingPreferences: preferences });
+          return ApiResponseUtil.success(res, { ...await GrowthWalletQueryService.dashboard(vendorId, preferences.timeZone), reportingPreferences: preferences });
         }
         if (action === "sync")
           return ApiResponseUtil.success(
