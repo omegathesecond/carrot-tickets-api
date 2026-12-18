@@ -394,3 +394,24 @@ it("never awards real ticket sales made while the programme is deactivated", asy
   await clearSale(String(onSale.sale._id));
   expect((await GrowthAward.findOne({saleId:onSale.sale._id}).lean())?.grossPoints).toBe(20);
 });
+
+it("keeps source/status filters, deterministic sorting and CSV on the same earnings set", async () => {
+  const first = await sell(2);
+  const second = await sell(5);
+  await clearSale(String(first.sale._id));
+  await clearSale(String(second.sale._id));
+  const filters = { page: 1, limit: 1, source: "tickets" as const, status: "pending", sort: "highest" as const, timeZone: "Africa/Mbabane" };
+  const result = await GrowthWalletQueryService.activity(vendorId, filters);
+  expect(result.total).toBe(2);
+  expect(result.entries).toHaveLength(1);
+  expect(result.entries[0]).toMatchObject({ kind: "award", source: "ticket", amount: 50 });
+  const next = await GrowthWalletQueryService.activity(vendorId, {...filters, page: 2});
+  expect(next.entries[0]).toMatchObject({ amount: 20 });
+  const csv = await GrowthWalletQueryService.exportActivity(vendorId, filters);
+  expect(csv).toContain("Date (Africa/Mbabane)");
+  expect(csv).toContain(result.entries[0]!.id);
+  expect(csv).toContain(next.entries[0]!.id);
+  expect(csv).not.toContain("clearing hold completed");
+  expect((await GrowthWalletQueryService.activity(vendorId, {...filters, source: "accommodation"})).total).toBe(0);
+  expect((await GrowthWalletQueryService.activity(String(new mongoose.Types.ObjectId()), filters)).total).toBe(0);
+});
