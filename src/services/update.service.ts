@@ -1,3 +1,4 @@
+import { publicMedia } from '@utils/publicMedia.util';
 import { type ImageCrop } from '@services/imageRenditions.service';
 import { finalizeImage } from '@services/imageFinalize.service';
 import { publishLikeActivity, removeActivity } from '@services/activityPost.service';
@@ -220,7 +221,7 @@ export class UpdateService {
       return {
         type: 'update', id: String(u._id), sortAt: u.createdAt.toISOString(),
         kind: u.kind, category: u.category ?? 'general', caption: u.caption, location: u.location ?? null,
-        editedAt: u.editedAt ? u.editedAt.toISOString() : null, media: u.media,
+        editedAt: u.editedAt ? u.editedAt.toISOString() : null, media: u.media.map(publicMedia),
         likeCount: u.likeCount, saveCount: u.saveCount, shareCount: u.shareCount, viewCount: u.viewCount ?? 0,
         eventId: u.eventId ? String(u.eventId) : null, author,
         viewerReactions: reactions[String(u._id)] ?? { liked: false, saved: false },

@@ -1,3 +1,4 @@
+import { publicMedia } from '@utils/publicMedia.util';
 import { validateImageCrop } from '@services/imageRenditions.service';
 import { Request, Response } from 'express';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
@@ -137,7 +138,7 @@ export class StoryController {
     }
     try {
       const story = await finalizeStory(id);
-      return ApiResponseUtil.success(res, { id: story.id, kind: story.kind, media: story.media });
+      return ApiResponseUtil.success(res, { id: story.id, kind: story.kind, media: publicMedia(story.media) });
     } catch (error: any) {
       return failWithHttpError(res, error, 'Failed to finalize story');
     }

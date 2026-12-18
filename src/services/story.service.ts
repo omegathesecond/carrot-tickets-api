@@ -1,3 +1,4 @@
+import { publicImage } from '@utils/publicMedia.util';
 import { type ImageCrop } from '@services/imageRenditions.service';
 import { finalizeImage } from '@services/imageFinalize.service';
 import { hasUploadedProfilePhoto } from '@utils/profilePhoto.util';
@@ -564,7 +565,7 @@ export async function listForViewer(actor: SocialActor | null): Promise<StoryGro
     group.items.push({
       id: s.id,
       mediaUrl,
-      ...(s.media?.image ? { image: s.media.image } : {}),
+      ...(s.media?.image ? { image: publicImage(s.media.image) } : {}),
       kind: s.kind,
       ...(s.kind === 'if_i_go' && visualKind ? { mediaKind: visualKind } : {}),
       durationSec: playbackDurationSec(s),

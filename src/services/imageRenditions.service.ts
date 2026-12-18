@@ -13,6 +13,8 @@ export async function withImageAdmission<T>(work: () => Promise<T>): Promise<T> 
 export const MAX_IMAGE_BYTES = 40 * 1024 * 1024;
 export const MAX_IMAGE_PIXELS = 40_000_000;
 
+export interface ImageStorage { publicUrl(key: string): string; putImmutableBuffer(key: string, input: Buffer, contentType: string): Promise<unknown> }
+
 export interface ImageCrop { left: number; top: number; width: number; height: number }
 export interface ImageAsset { key: string; url: string; width: number; height: number; contentType: string; bytes: number }
 export interface ImageRenditions {
@@ -30,7 +32,7 @@ export function validateImageCrop(crop: unknown): crop is ImageCrop {
 }
 
 /** Crop coordinates are integer pixels in the auto-oriented original. */
-export async function createImageRenditions(input: Buffer, crop?: ImageCrop): Promise<ImageRenditions> {
+export async function createImageRenditions(input: Buffer, crop?: ImageCrop, storage: ImageStorage = updatesR2, folder = 'updates/images'): Promise<ImageRenditions> {
   if (!Buffer.isBuffer(input) || !input.length || input.length > MAX_IMAGE_BYTES) {
     throw new Error('Image must be between 1 byte and 40 MiB');
   }
@@ -58,24 +60,25 @@ export async function createImageRenditions(input: Buffer, crop?: ImageCrop): Pr
   await sharp(input, { limitInputPixels: MAX_IMAGE_PIXELS, failOn: 'warning' })
     .rotate().resize(1, 1, { fit: 'inside' }).raw().toBuffer();
   const id = crypto.randomUUID();
-  const prefix = `updates/images/${id}`;
-  const originalKey = `${prefix}/original.${format.ext}`;
-  const original: ImageAsset = { key: originalKey, url: updatesR2.publicUrl(originalKey), width, height,
+  const prefix = `${folder}/${id}`;
+  // A separate random identifier prevents deriving the uncropped source from a public rendition.
+  const originalKey = `${folder}/originals/${crypto.randomUUID()}.${format.ext}`;
+  const original: ImageAsset = { key: originalKey, url: storage.publicUrl(originalKey), width, height,
     contentType: format.contentType, bytes: input.length };
   const make = async (name: string, bound: number): Promise<{ asset: ImageAsset; data: Buffer }> => {
     let pipeline = sharp(input, { limitInputPixels: MAX_IMAGE_PIXELS, failOn: 'warning' }).rotate().toColourspace('srgb');
     if (crop) pipeline = pipeline.extract(crop);
     const { data, info } = await pipeline.resize({ width: bound, height: bound, fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: 90 }).toBuffer({ resolveWithObject: true });
+      .webp({ quality: name === 'high' ? 95 : 90 }).toBuffer({ resolveWithObject: true });
     const key = `${prefix}/${name}.webp`;
-    return { data, asset: { key, url: updatesR2.publicUrl(key), width: info.width, height: info.height,
+    return { data, asset: { key, url: storage.publicUrl(key), width: info.width, height: info.height,
       contentType: 'image/webp', bytes: data.length } };
   };
-  await updatesR2.putImmutableBuffer(originalKey, input, format.contentType);
+  await storage.putImmutableBuffer(originalKey, input, format.contentType);
   const assets: ImageAsset[] = [];
-  for (const [name, bound] of [['high', 2560], ['display', 1280], ['thumbnail', 320]] as const) {
+  for (const [name, bound] of [['high', 4096], ['display', 1280], ['thumbnail', 320]] as const) {
     const rendition = await make(name, bound);
-    await updatesR2.putImmutableBuffer(rendition.asset.key, rendition.data, rendition.asset.contentType);
+    await storage.putImmutableBuffer(rendition.asset.key, rendition.data, rendition.asset.contentType);
     assets.push(rendition.asset);
   }
   return { original, ...(crop ? { crop } : {}), high: assets[0]!, display: assets[1]!, thumbnail: assets[2]! };

@@ -1,3 +1,4 @@
+import { publicMedia } from '@utils/publicMedia.util';
 import { Request, Response } from 'express';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
 import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
@@ -409,7 +410,7 @@ export class UpdateController {
       location: update.location ?? null,
       editedAt: update.editedAt ? update.editedAt.toISOString() : null,
       eventId: update.eventId ? String(update.eventId) : null,
-      media: update.media,
+      media: update.media.map(publicMedia),
       likeCount: update.likeCount,
       saveCount: update.saveCount,
       shareCount: update.shareCount,

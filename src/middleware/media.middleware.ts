@@ -1,18 +1,19 @@
 import { Request, Response, NextFunction } from 'express';
 import multer from 'multer';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
+import { MAX_IMAGE_BYTES } from '@services/imageRenditions.service';
 
 /**
  * File size limits for different media types (in bytes)
  */
 const FILE_SIZE_LIMITS = {
-  poster: 5 * 1024 * 1024,      // 5MB for posters
-  thumbnail: 2 * 1024 * 1024,   // 2MB for thumbnails
-  gallery: 10 * 1024 * 1024,    // 10MB for gallery images
+  poster: MAX_IMAGE_BYTES,      // 5MB for posters
+  thumbnail: MAX_IMAGE_BYTES,   // 2MB for thumbnails
+  gallery: MAX_IMAGE_BYTES,    // 10MB for gallery images
   qrcode: 2 * 1024 * 1024,      // 2MB for QR codes
   wristband: 10 * 1024 * 1024,  // 10MB for wristband artwork (photo-quality backgrounds)
-  avatar: 5 * 1024 * 1024,      // 5MB for buyer profile pictures (client already downscales)
-  itemImage: 5 * 1024 * 1024,   // 5MB for menu item and product photos
+  avatar: MAX_IMAGE_BYTES,      // 5MB for buyer profile pictures (client already downscales)
+  itemImage: MAX_IMAGE_BYTES,   // 5MB for menu item and product photos
 };
 
 /**
@@ -34,7 +35,45 @@ const ALLOWED_QRCODE_TYPES = [
  * Multer memory storage configuration
  * Files are stored in memory as buffers for direct R2 upload
  */
-const storage = multer.memoryStorage();
+// Only one multipart request may hold image buffers at a time on the 512 MiB service.
+let multipartBusy = false;
+export const admitMultipartImages = (req: Request, res: Response, next: NextFunction): void => {
+  if (multipartBusy) { res.status(503).json({ success: false, message: 'Image upload is busy. Please retry.' }); return; }
+  multipartBusy = true;
+  let released = false;
+  const release = () => { if (!released) { released = true; multipartBusy = false; } };
+  (req as any).releaseImageAdmission = release;
+  res.once('finish', release);
+  res.once('close', () => { if (!(req as any).imageHandlerStarted) release(); });
+  next();
+};
+export const finishMultipartImages = (handler: (req: Request, res: Response) => Promise<any>) =>
+  async (req: Request, res: Response): Promise<void> => {
+    if (res.destroyed) { (req as any).releaseImageAdmission?.(); return; }
+    (req as any).imageHandlerStarted = true;
+    try { await handler(req, res); } finally { (req as any).releaseImageAdmission?.(); }
+  };
+const storage: multer.StorageEngine = {
+  _handleFile(req, file, cb) {
+    const chunks: Buffer[] = [];
+    let completed = false;
+    const done = (error?: Error | null, info?: Partial<Express.Multer.File>) => {
+      if (completed) return;
+      completed = true;
+      cb(error ?? null, info);
+    };
+    file.stream.on('data', (chunk: Buffer) => {
+      const state = req as Request & { imageBytes?: number };
+      state.imageBytes = (state.imageBytes || 0) + chunk.length;
+      if (state.imageBytes > MAX_IMAGE_BYTES) {
+        file.stream.destroy(new multer.MulterError('LIMIT_FILE_SIZE', file.fieldname));
+      } else chunks.push(chunk);
+    });
+    file.stream.on('error', done);
+    file.stream.on('end', () => done(null, { buffer: Buffer.concat(chunks), size: chunks.reduce((n, c) => n + c.length, 0) }));
+  },
+  _removeFile(_req, file, cb) { delete (file as any).buffer; cb(null); },
+};
 
 /**
  * File filter for image validation

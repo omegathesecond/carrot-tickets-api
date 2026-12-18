@@ -20,6 +20,7 @@ it('preserves exact original and crops derivatives without enlarging', async () 
     expect((await sharp(objects.get(asset.key)!).metadata()).format).toBe('webp');
   }
   expect(new Set([...objects.keys()]).size).toBe(4);
+  expect(result.original.key.split('/').slice(-1)[0]!).not.toContain(result.high.key.split('/').slice(-2)[0]!);
   const second = await createImageRenditions(input);
   expect(second.original.key).not.toBe(result.original.key);
 });
@@ -59,4 +60,17 @@ it('applies crop coordinates after EXIF orientation', async () => {
   const { data } = await sharp(objects.get(result.high.key)!).raw().toBuffer({ resolveWithObject: true });
   expect([result.high.width, result.high.height]).toEqual([10, 40]);
   expect(data[2]!).toBeGreaterThan(data[0]!);
+});
+
+it('uses the supplied storage namespace and retains a high-resolution rendition', async () => {
+  const writes = new Map<string, Buffer>();
+  const storage = { publicUrl: (key: string) => `https://tickets.test/${key}`,
+    putImmutableBuffer: async (key: string, data: Buffer) => { writes.set(key, Buffer.from(data)); } };
+  const input = await sharp({ create: { width: 3000, height: 2, channels: 3, background: 'blue' } }).png().toBuffer();
+  const result = await createImageRenditions(input, undefined, storage, 'events/e/poster');
+  expect(result.high.width).toBe(3000);
+  expect(result.display.width).toBe(1280);
+  expect(result.original.key).toMatch(/^events\/e\/poster\/originals\//);
+  expect(writes.get(result.original.key)).toEqual(input);
+  expect(put).not.toHaveBeenCalled();
 });
