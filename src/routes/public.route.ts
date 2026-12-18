@@ -1,3 +1,4 @@
+import { admitMultipartImages, finishMultipartImages } from '@middleware/media.middleware';
 import { GrowthReferralController } from '@controllers/growthReferral.controller';
 import { OrganizerViewerSessionController as ViewerSession } from '@controllers/organizerViewerSession.controller';
 import { getWhatsHotRanking } from '@controllers/whatsHotRankings.controller';
@@ -317,7 +318,7 @@ router.get('/events/:eventId/reviews', ReviewController.listForEvent);
 // Community self-listing: a signed-in buyer lists an event (poster + media).
 // Reuses the dashboard creation path, but publishes immediately — no admin
 // review, because a community listing sells no tickets (see the controller).
-router.post('/events/submit', authenticateBuyer, communityEventUpload, handleMulterError, CommunityEventSubmitController.submit);
+router.post('/events/submit', authenticateBuyer, admitMultipartImages, communityEventUpload, handleMulterError, finishMultipartImages(CommunityEventSubmitController.submit));
 
 router.post('/events/:eventId/reviews', authenticateBuyer, requireProfilePhoto, ReviewController.submit);
 
@@ -495,10 +496,11 @@ router.get('/profile', authenticateBuyer, BuyerProfileController.getProfile);
 router.post(
   '/profile/avatar',
   authenticateBuyer,
+  admitMultipartImages,
   avatarUpload.single('avatar'),
   handleMulterError,
   validateFileUpload,
-  BuyerProfileController.uploadAvatar,
+  finishMultipartImages(BuyerProfileController.uploadAvatar),
 );
 router.delete('/profile/avatar', authenticateBuyer, BuyerProfileController.deleteAvatar);
 

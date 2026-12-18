@@ -17,20 +17,26 @@ const videoSchema = new Schema({
   durationSec: { type: Number, required: true },
 }, { _id: false });
 
+const cropSchema = new Schema({ left: { type: Number, required: true }, top: { type: Number, required: true }, width: { type: Number, required: true }, height: { type: Number, required: true } }, { _id: false });
+const assetSchema = new Schema({ key: String, url: String, width: Number, height: Number, contentType: String, bytes: Number }, { _id: false });
 const imageSchema = new Schema({
   url: { type: String, required: true },
   width: { type: Number, required: true },
   height: { type: Number, required: true },
+  original: assetSchema, high: assetSchema, display: assetSchema, thumbnail: assetSchema,
 }, { _id: false });
 
 export const mediaSchema = new Schema({
   rawKey: { type: String, required: true },
+  crop: cropSchema,
   status: { type: String, enum: ['processing', 'stalled', 'ready', 'failed'], required: true, default: 'processing', index: true },
   video: { type: videoSchema },
   image: { type: imageSchema },
   error: { type: String, maxlength: 500 },
   processingStep: { type: Number, min: 0, max: 7 },
   processingStartedAt: { type: Date },
+  imageClaimToken: { type: String },
+  imageClaimExpiresAt: { type: Date },
   transcodeClaimedAt: { type: Date },
   transcodeOwner: { type: String },
   transcodeClaims: { type: Number },

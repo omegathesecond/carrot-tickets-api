@@ -1,3 +1,8 @@
+import { uploadMultipartImage } from '@services/multipartImage.service';
+jest.mock('@services/multipartImage.service', () => ({
+  ...jest.requireActual('@services/multipartImage.service'),
+  uploadMultipartImage: jest.fn(async (_file: unknown, folder: string) => ({ high: { key: `${folder}/high.webp`, url: `https://cdn.test/${folder}/high.webp` } })),
+}));
 import { seedVendorSessionToken } from '@/__tests__/helpers/auth';
 import request from 'supertest';
 import app from '@/app';
@@ -46,7 +51,7 @@ describe('POST /api/tickets/organizer/profile/logo', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.data.logoUrl).toContain(`/vendors/${String(vendor._id)}/logo/`);
-    expect(R2Service.uploadBufferToR2).toHaveBeenCalledTimes(1);
+    expect(uploadMultipartImage).toHaveBeenCalledWith(expect.anything(), `vendors/${String(vendor._id)}/logo`, undefined);
   });
 
   it('400s when no file is attached', async () => {

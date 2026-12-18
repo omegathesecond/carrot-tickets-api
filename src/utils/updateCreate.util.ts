@@ -1,8 +1,9 @@
+import { validateImageCrop, type ImageCrop } from '@services/imageRenditions.service';
 export const VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/webm'];
 export const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 export const MAX_PHOTOS = 5;
 
-type Item = { ext: string; contentType: string };
+type Item = { ext: string; contentType: string; crop?: ImageCrop };
 type Result =
   | { ok: true; kind: 'video' | 'image'; items: Item[] }
   | { ok: false; message: string };
@@ -24,7 +25,9 @@ export function validateCreateItems(kind: unknown, items: unknown): Result {
   for (const it of items) {
     const ct = (it as any)?.contentType;
     if (typeof ct !== 'string' || !allow.includes(ct)) return { ok: false, message: `Invalid contentType for ${kind}` };
-    norm.push({ ext: String((it as any)?.ext || 'bin'), contentType: ct });
+    const crop = (it as any)?.crop;
+    if (crop !== undefined && (kind !== 'image' || !validateImageCrop(crop))) return { ok: false, message: 'Invalid image crop' };
+    norm.push({ ext: String((it as any)?.ext || 'bin'), contentType: ct, ...(crop === undefined ? {} : { crop }) });
   }
   return { ok: true, kind, items: norm };
 }

@@ -1,3 +1,4 @@
+import type { ImageRenditions } from '@services/imageRenditions.service';
 import { createHash } from 'crypto';
 import { ClientSession, Types } from 'mongoose';
 import { Update } from '@models/update.model';
@@ -15,7 +16,7 @@ export function profilePictureUploadedAt(url: string): Date | undefined {
  * no new index rollout. Removed posts stay removed; we never overwrite a post.
  * Width/height 0 follows the existing ready-image update convention. */
 export async function publishProfilePicture(
-  buyerId: Types.ObjectId, url: string, session?: ClientSession,
+  buyerId: Types.ObjectId, url: string, session?: ClientSession, asset?: ImageRenditions,
 ): Promise<boolean> {
   const existing = await Update.exists({
     authorType: 'buyer', authorId: buyerId, 'media.image.url': url,
@@ -26,8 +27,8 @@ export async function publishProfilePicture(
   const createdAt = profilePictureUploadedAt(url) ?? new Date();
   const result = await Update.updateOne({ _id: id }, { $setOnInsert: {
     authorType: 'buyer', authorId: buyerId, kind: 'image', caption: '',
-    media: [{ rawKey: decodeURIComponent(new URL(url).pathname.slice(1)), status: 'ready',
-      image: { url, width: 0, height: 0 } }],
+    media: [{ rawKey: asset?.original.key ?? decodeURIComponent(new URL(url).pathname.slice(1)), crop: asset?.crop, status: 'ready',
+      image: asset ? { url, width: asset.high.width, height: asset.high.height, ...asset } : { url, width: 0, height: 0 } }],
     createdAt, updatedAt: createdAt,
   } }, { upsert: true, session, timestamps: false, runValidators: true });
   return result.upsertedCount === 1;

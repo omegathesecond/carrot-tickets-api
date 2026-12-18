@@ -1,3 +1,4 @@
+import { validateImageCrop, type ImageCrop } from '@services/imageRenditions.service';
 import { Types } from 'mongoose';
 import { Story, IStory, IF_I_GO_BACKGROUND_PRESETS, IfIGoBackgroundPreset } from '@models/story.model';
 import { StorySeen } from '@models/storySeen.model';
@@ -209,7 +210,7 @@ export interface CreateIfIGoInput {
   audience?: IfIGoAudience;
   caption?: string;
   background?: { preset: string };
-  media?: { kind: 'image' | 'video'; ext: string; contentType: string };
+  media?: { kind: 'image' | 'video'; ext: string; contentType: string; crop?: ImageCrop };
 }
 
 const VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/webm'];
@@ -254,9 +255,10 @@ export async function createIfIGoStory(buyer: IBuyer, input: CreateIfIGoInput): 
   if (input.media) {
     const allow = input.media.kind === 'video' ? VIDEO_TYPES : IMAGE_TYPES;
     if (!allow.includes(input.media.contentType)) throw new HttpError(400, `Invalid contentType for ${input.media.kind}`);
+    if (input.media.crop !== undefined && (input.media.kind !== 'image' || !validateImageCrop(input.media.crop))) throw new HttpError(400, 'Invalid image crop');
     const rawKey = updatesR2.rawKey(input.media.ext || 'bin');
     uploadUrl = await updatesR2.presignPut(rawKey, input.media.contentType);
-    mediaField = { rawKey, status: 'processing' } as IStory['media'];
+    mediaField = { rawKey, status: 'processing', crop: input.media.crop } as IStory['media'];
   }
 
   const expiresAt = new Date(Date.now() + STORY_TTL_MS);
