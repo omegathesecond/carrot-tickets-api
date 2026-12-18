@@ -453,9 +453,9 @@ export class GrowthWalletQueryService {
       const awardConditions: FilterQuery<GrowthJournalRecord>[] = [];
       for (const award of awards) if (statusBySale.get(String(award.saleId)) === input.status)
         awardConditions.push({ saleId: award.saleId, sourceKey: { $exists: false } });
-      for (const [key, status] of statusBySource) if (status === input.status) {
-        const separator = key.lastIndexOf(":");
-        awardConditions.push({ sourceKey: key.slice(0, separator), asset: key.slice(separator + 1) as GrowthAsset });
+      for (const source of sources) for (const grant of source.grants) {
+        if (String(grant.vendorId) === vendorId && statusBySource.get(`${source.sourceKey}:${grant.asset}`) === input.status)
+          awardConditions.push({ sourceKey: source.sourceKey, asset: grant.asset });
       }
       if (input.status === "cleared") awardConditions.push({ sourceKey: /^exchange:/ });
       conditions.push({ $or: [{ kind }, ...(awardConditions.length ? [{ kind: "award", $or: awardConditions }] : [])] });
