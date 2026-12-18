@@ -1,3 +1,4 @@
+import { admitMultipartImages, finishMultipartImages } from '@middleware/media.middleware';
 import { Router } from 'express';
 import { MediaController } from '@controllers/media.controller';
 import { authenticateTickets, requireTicketsPermission, requireSuperAdminOrPermission } from '@middleware/ticketsAuth.middleware';
@@ -46,10 +47,11 @@ router.use((req, res, next) => {
 router.post(
   '/events/:eventId/poster',
   validateEventAccess,
+  admitMultipartImages,
   posterUpload.single('poster'),
   handleMulterError,
   validateFileUpload,
-  MediaController.uploadPoster
+  finishMultipartImages(MediaController.uploadPoster)
 );
 
 /**
@@ -62,10 +64,11 @@ router.post(
 router.post(
   '/events/:eventId/thumbnail',
   validateEventAccess,
+  admitMultipartImages,
   thumbnailUpload.single('thumbnail'),
   handleMulterError,
   validateFileUpload,
-  MediaController.uploadThumbnail
+  finishMultipartImages(MediaController.uploadThumbnail)
 );
 
 /**
@@ -78,10 +81,11 @@ router.post(
 router.post(
   '/events/:eventId/gallery',
   validateEventAccess,
+  admitMultipartImages,
   galleryUpload.array('gallery', 10),
   handleMulterError,
   validateMultipleFileUpload,
-  MediaController.uploadGalleryImages
+  finishMultipartImages(MediaController.uploadGalleryImages)
 );
 
 /**
@@ -94,10 +98,11 @@ router.post(
 router.post(
   '/events/:eventId/qrcode',
   validateEventAccess,
+  admitMultipartImages,
   qrcodeUpload.single('qrcode'),
   handleMulterError,
   validateFileUpload,
-  MediaController.uploadQRCode
+  finishMultipartImages(MediaController.uploadQRCode)
 );
 
 /**
@@ -109,10 +114,11 @@ router.post(
  */
 router.post(
   '/events/:eventId/wristband',
+  admitMultipartImages,
   wristbandUpload.single('artwork'),
   handleMulterError,
   validateFileUpload,
-  MediaController.uploadWristbandAsset
+  finishMultipartImages(MediaController.uploadWristbandAsset)
 );
 
 /**
@@ -125,10 +131,11 @@ router.post(
 router.post(
   '/events/:eventId/menu-item',
   validateEventAccess,
+  admitMultipartImages,
   itemImageUpload.single('image'),
   handleMulterError,
   validateFileUpload,
-  MediaController.uploadMenuItemImage,
+  finishMultipartImages(MediaController.uploadMenuItemImage),
 );
 
 /**
@@ -141,10 +148,11 @@ router.post(
 router.post(
   '/events/:eventId/product',
   validateEventAccess,
+  admitMultipartImages,
   itemImageUpload.single('image'),
   handleMulterError,
   validateFileUpload,
-  MediaController.uploadProductImage,
+  finishMultipartImages(MediaController.uploadProductImage),
 );
 
 /**
@@ -157,10 +165,11 @@ router.post(
   authenticateTickets,
   requireTicketsPermission(TicketsPermission.MANAGE_STOCK),
   venueScope,
+  admitMultipartImages,
   itemImageUpload.single('image'),
   handleMulterError,
   validateFileUpload,
-  MediaController.uploadVenueProductImage,
+  finishMultipartImages(MediaController.uploadVenueProductImage),
 );
 
 /**

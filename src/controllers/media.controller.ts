@@ -1,3 +1,7 @@
+import { randomUUID } from 'crypto';
+import sharp from 'sharp';
+import { failWithHttpError } from '@utils/controllerHelpers.util';
+import { multipartCrops, uploadMultipartImage } from '@services/multipartImage.service';
 import { requireRouteParam } from '@utils/controllerHelpers.util';
 import { Request, Response } from 'express';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
@@ -46,23 +50,8 @@ export class MediaController {
         return ApiResponseUtil.notFound(res, 'Event not found');
       }
 
-      // Delete old poster if exists
-      if (event.posterUrl) {
-        try {
-          await R2Service.deleteEventMediaByUrl(event.posterUrl);
-        } catch (err) {
-          console.warn('Failed to delete old poster:', err);
-        }
-      }
-
-      // Upload new poster
-      const { key, url } = await R2Service.uploadEventMedia(
-        eventId,
-        'poster',
-        file.originalname || 'poster',
-        file.buffer,
-        file.mimetype
-      );
+      const asset = await uploadMultipartImage(file, R2Service.getEventMediaFolder(eventId, 'poster'), multipartCrops(req.body, 'poster', 1)[0]);
+      const { key, url } = asset.high;
 
       // Update event with new poster URL
       event.posterUrl = url;
@@ -74,7 +63,7 @@ export class MediaController {
       }, 'Poster uploaded successfully');
     } catch (error: any) {
       console.error('Upload poster error:', error);
-      ApiResponseUtil.error(res, error.message || 'Failed to upload poster');
+      failWithHttpError(res, error, 'Failed to upload poster');
     }
   }
 
@@ -106,23 +95,8 @@ export class MediaController {
         return ApiResponseUtil.notFound(res, 'Event not found');
       }
 
-      // Delete old thumbnail if exists
-      if (event.thumbnailUrl) {
-        try {
-          await R2Service.deleteEventMediaByUrl(event.thumbnailUrl);
-        } catch (err) {
-          console.warn('Failed to delete old thumbnail:', err);
-        }
-      }
-
-      // Upload new thumbnail
-      const { key, url } = await R2Service.uploadEventMedia(
-        eventId,
-        'thumbnail',
-        file.originalname || 'thumbnail',
-        file.buffer,
-        file.mimetype
-      );
+      const asset = await uploadMultipartImage(file, R2Service.getEventMediaFolder(eventId, 'thumbnail'), multipartCrops(req.body, 'thumbnail', 1)[0]);
+      const { key, url } = asset.high;
 
       // Update event with new thumbnail URL
       event.thumbnailUrl = url;
@@ -134,7 +108,7 @@ export class MediaController {
       }, 'Thumbnail uploaded successfully');
     } catch (error: any) {
       console.error('Upload thumbnail error:', error);
-      ApiResponseUtil.error(res, error.message || 'Failed to upload thumbnail');
+      failWithHttpError(res, error, 'Failed to upload thumbnail');
     }
   }
 
@@ -171,16 +145,11 @@ export class MediaController {
       const uploadedUrls: string[] = [];
       const uploadResults: Array<{ key: string; url: string }> = [];
 
-      for (const file of files) {
-        const { key, url } = await R2Service.uploadEventMedia(
-          eventId,
-          'gallery',
-          file.originalname || 'gallery-image',
-          file.buffer,
-          file.mimetype
-        );
-        uploadedUrls.push(url);
-        uploadResults.push({ key, url });
+      const crops = multipartCrops(req.body, 'gallery', files.length);
+      for (const [index, file] of files.entries()) {
+        const asset = await uploadMultipartImage(file, R2Service.getEventMediaFolder(eventId, 'gallery'), crops[index]);
+        uploadedUrls.push(asset.high.url);
+        uploadResults.push({ key: asset.high.key, url: asset.high.url });
       }
 
       // Add URLs to gallery images array
@@ -193,7 +162,7 @@ export class MediaController {
       }, `${files.length} image(s) uploaded successfully`);
     } catch (error: any) {
       console.error('Upload gallery images error:', error);
-      ApiResponseUtil.error(res, error.message || 'Failed to upload gallery images');
+      failWithHttpError(res, error, 'Failed to upload gallery images');
     }
   }
 
@@ -225,23 +194,21 @@ export class MediaController {
         return ApiResponseUtil.notFound(res, 'Event not found');
       }
 
-      // Delete old QR code if exists
-      if (event.qrCodeUrl) {
-        try {
-          await R2Service.deleteEventMediaByUrl(event.qrCodeUrl);
-        } catch (err) {
-          console.warn('Failed to delete old QR code:', err);
-        }
+      // Validate SVG without rasterizing the uploaded vector.
+      if (file.mimetype === 'image/svg+xml') {
+        const meta = await sharp(file.buffer, { limitInputPixels: 40_000_000, failOn: 'warning' }).metadata();
+        if (meta.format !== 'svg' || !meta.width || !meta.height) throw new Error('Invalid QR artwork');
       }
-
-      // Upload new QR code
-      const { key, url } = await R2Service.uploadEventMedia(
-        eventId,
-        'qrcode',
-        file.originalname || 'qrcode',
-        file.buffer,
-        file.mimetype
-      );
+      // Preserve the previous asset; references may still exist elsewhere.
+      let stored: { key: string; url: string };
+      if (file.mimetype === 'image/svg+xml') {
+        const key = `${R2Service.getEventMediaFolder(eventId, 'qrcode')}/${randomUUID()}.svg`;
+        await R2Service.putImmutableBuffer(key, file.buffer, file.mimetype);
+        stored = { key, url: R2Service.getPublicUrl(key) };
+      } else {
+        stored = (await uploadMultipartImage(file, R2Service.getEventMediaFolder(eventId, 'qrcode'), multipartCrops(req.body, 'qrcode', 1)[0])).high;
+      }
+      const { key, url } = stored;
 
       // Update event with new QR code URL
       event.qrCodeUrl = url;
@@ -253,7 +220,7 @@ export class MediaController {
       }, 'QR code uploaded successfully');
     } catch (error: any) {
       console.error('Upload QR code error:', error);
-      ApiResponseUtil.error(res, error.message || 'Failed to upload QR code');
+      failWithHttpError(res, error, 'Failed to upload QR code');
     }
   }
 
@@ -397,14 +364,11 @@ export class MediaController {
         return ApiResponseUtil.notFound(res, 'Event not found');
       }
 
-      const key = R2Service.generateMediaKey(`events/${eventId}/wristbands`, file.originalname);
-      await R2Service.uploadBufferToR2(key, file.buffer, file.mimetype);
-      const url = R2Service.getPublicUrl(key);
-
-      ApiResponseUtil.created(res, { url });
+      const asset = await uploadMultipartImage(file, `events/${eventId}/wristbands`, multipartCrops(req.body, 'artwork', 1)[0], true);
+      ApiResponseUtil.created(res, { url: asset.print!.url });
     } catch (error: any) {
       console.error('Upload wristband asset error:', error);
-      ApiResponseUtil.serverError(res, error.message || 'Failed to upload wristband artwork');
+      failWithHttpError(res, error, 'Failed to upload wristband artwork');
     }
   }
 
@@ -428,7 +392,8 @@ export class MediaController {
       if (!ticketsUser.isSuperAdmin) query.vendorId = ticketsUser.vendorId;
       const event = await Event.findOne(query);
       if (!event) { ApiResponseUtil.notFound(res, 'Event not found'); return null; }
-      return R2Service.uploadEventMedia(eventId, mediaType, file.originalname || mediaType, file.buffer, file.mimetype);
+      const asset = await uploadMultipartImage(file, R2Service.getEventMediaFolder(eventId, mediaType), multipartCrops(req.body, 'image', 1)[0]);
+      return asset.high;
     });
   }
 
@@ -454,7 +419,7 @@ export class MediaController {
       ApiResponseUtil.success(res, { media: { key, url, type: mediaType } }, 'Image uploaded successfully');
     } catch (error: any) {
       console.error(`Upload ${logLabel} image error:`, error);
-      ApiResponseUtil.error(res, error.message || 'Failed to upload image');
+      failWithHttpError(res, error, 'Failed to upload image');
     }
   }
 
@@ -476,7 +441,8 @@ export class MediaController {
     return MediaController.storeItemImage(req, res, 'product', 'venue product', async (file) => {
       const scope = getScope(req);
       if (scope.kind !== 'venue') throw new Error('uploadVenueProductImage needs a venue scope');
-      return R2Service.uploadFile(`venues/${scope.venueId}/product`, file.originalname || 'product', file.buffer, file.mimetype);
+      const asset = await uploadMultipartImage(file, `venues/${scope.venueId}/product`, multipartCrops(req.body, 'image', 1)[0]);
+      return asset.high;
     });
   }
 }

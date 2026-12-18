@@ -35,6 +35,7 @@ export interface IWeekendStatusMedia {
   url: string;
   width: number;
   height: number;
+  image?: any;
 }
 
 export type WeekendPlanMediaType = 'image' | 'video';
@@ -55,6 +56,7 @@ export interface IWeekendPlanMediaItem {
   width: number;
   height: number;
   type: WeekendPlanMediaType;
+  image?: any;
 }
 
 export type WeekendStatusSource = 'profile_widget' | 'plan_post';
@@ -103,6 +105,7 @@ const weekendStatusMediaSchema = new Schema<IWeekendStatusMedia>(
     url: { type: String, required: true },
     width: { type: Number, default: 0 },
     height: { type: Number, default: 0 },
+    image: Schema.Types.Mixed,
   },
   { _id: false }
 );
@@ -112,6 +115,7 @@ const weekendPlanMediaItemSchema = new Schema<IWeekendPlanMediaItem>({
   width: { type: Number, default: 0 },
   height: { type: Number, default: 0 },
   type: { type: String, enum: ['image', 'video'], required: true },
+  image: Schema.Types.Mixed,
 });
 
 const weekendStatusSchema = new Schema<IWeekendStatus>(

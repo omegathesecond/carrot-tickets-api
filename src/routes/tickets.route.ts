@@ -1,3 +1,4 @@
+import { admitMultipartImages, finishMultipartImages } from '@middleware/media.middleware';
 import { GrowthWalletController } from '@controllers/growthWallet.controller';
 import { OrganizerViewerGrantController } from '@controllers/organizerViewerGrant.controller';
 import { AttendeeExportController } from '@controllers/attendeeExport.controller';
@@ -317,10 +318,11 @@ router.patch(
 router.post(
   '/organizer/profile/logo',
   requireTicketsPermission(TicketsPermission.EDIT_BRAND),
+  admitMultipartImages,
   avatarUpload.single('logo'),
   handleMulterError,
   validateFileUpload,
-  OrganizerProfileController.uploadLogo,
+  finishMultipartImages(OrganizerProfileController.uploadLogo),
 );
 
 /**

@@ -1,9 +1,10 @@
+import { failWithHttpError } from '@utils/controllerHelpers.util';
+import { multipartCrops, uploadMultipartImage } from '@services/multipartImage.service';
 import { Request, Response } from 'express';
 import mongoose from 'mongoose';
 import { publishProfilePicture } from '@services/profilePicturePost.service';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
 import { Buyer } from '@models/buyer.model';
-import { R2Service } from '@utils/r2.service';
 import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
 
 /**
@@ -75,17 +76,14 @@ export class BuyerProfileController {
         return ApiResponseUtil.validationError(res, 'No image uploaded');
       }
 
-      const ext = (file.originalname.split('.').pop() || 'jpg').toLowerCase();
-      const folder = `buyers/${buyer._id}/avatar`;
-      const key = R2Service.generateMediaKey(folder, `avatar.${ext}`);
-      await R2Service.uploadBufferToR2(key, file.buffer, file.mimetype);
-      const url = R2Service.getPublicUrl(key);
+      const asset = await uploadMultipartImage(file, `buyers/${buyer._id}/avatar`, multipartCrops(req.body, 'avatar', 1)[0]);
+      const url = asset.high.url;
 
       const session = await mongoose.startSession();
       try {
         await session.withTransaction(async () => {
           await Buyer.updateOne({ _id: buyer._id }, { $set: { avatarUrl: url } }, { session });
-          await publishProfilePicture(buyer._id, url, session);
+          await publishProfilePicture(buyer._id, url, session, asset);
         });
       } finally {
         await session.endSession();
@@ -94,7 +92,7 @@ export class BuyerProfileController {
       return ApiResponseUtil.success(res, { avatarUrl: url }, 'Profile picture updated');
     } catch (error: any) {
       console.error('Upload buyer avatar error:', error);
-      return ApiResponseUtil.error(res, error.message || 'Failed to update profile picture');
+      return failWithHttpError(res, error, 'Failed to update profile picture');
     }
   }
 

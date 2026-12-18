@@ -1,4 +1,5 @@
 import { Schema, model, Document, Types } from 'mongoose';
+import { mediaSchema } from './shared/media.schema';
 
 export type PlanVisibility = 'public' | 'private';
 /** Only meaningful when visibility='public' — a private plan is always invite-only. */
@@ -56,6 +57,8 @@ export interface IEventPlan extends Document {
    *  support a cover photo"). Set via presignCoverUpload/finalizeCoverUpload
    *  (admin-only) — never required, a card/header falls back to a placeholder. */
   coverImage?: string;
+  coverMedia?: any;
+  pendingCover?: any;
   meetingPoint?: string;
   meetingTime?: Date;
   /** Distinguishes an admin-confirmed arrangement from a member's suggestion (spec §10). */
@@ -106,6 +109,8 @@ const eventPlanSchema = new Schema<IEventPlan>(
     joinPolicy: { type: String, enum: ['open', 'request'], required: true, default: 'open' },
     status: { type: String, enum: ['active', 'cancelled'], required: true, default: 'active' },
     coverImage: { type: String, trim: true, maxlength: 500 },
+    coverMedia: { type: mediaSchema },
+    pendingCover: { type: mediaSchema },
     meetingPoint: { type: String, trim: true, maxlength: 200 },
     meetingTime: { type: Date },
     meetingConfirmed: { type: Boolean, default: false },

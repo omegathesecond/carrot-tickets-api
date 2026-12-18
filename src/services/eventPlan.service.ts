@@ -1,3 +1,6 @@
+import { finalizeImage } from '@services/imageFinalize.service';
+import { validateImageCrop, type ImageCrop } from '@services/imageRenditions.service';
+import { publicImage } from '@utils/publicMedia.util';
 import { Types } from 'mongoose';
 import { EventPlanComment } from '@models/eventPlanComment.model';
 import { EventPlanCommentReaction } from '@models/eventPlanCommentReaction.model';
@@ -265,6 +268,7 @@ export class EventPlanService {
         joinPolicy: p.joinPolicy,
         status: p.status,
         coverImage: p.coverImage ?? null,
+        coverMedia: publicImage(p.coverMedia?.image) ?? null,
         admin: buyerSummary(adminById.get(String(p.adminId)) ?? { _id: p.adminId }),
         memberCount: countByPlan.get(String(p._id)) ?? (EventPlanService.isAdmin(p, viewerId) ? 1 : 0),
         meetingPoint: p.meetingPoint ?? null,
@@ -343,6 +347,7 @@ export class EventPlanService {
       joinPolicy: plan.joinPolicy,
       status: plan.status,
       coverImage: plan.coverImage ?? null,
+      coverMedia: publicImage(plan.coverMedia?.image) ?? null,
       admin: buyerSummary(admin ?? { _id: plan.adminId }),
       memberCount,
       meetingPoint: plan.meetingPoint ?? null,
@@ -492,6 +497,7 @@ export class EventPlanService {
           name: p.name,
           description: p.description ?? null,
           coverImage: p.coverImage ?? null,
+        coverMedia: publicImage(p.coverMedia?.image) ?? null,
           admin: buyerSummary(adminById.get(String(p.adminId)) ?? { _id: p.adminId }),
           memberCount: countByPlan.get(String(p._id)) ?? 0,
           memberAvatars: (sampleBuyerIdsByPlan.get(String(p._id)) ?? []).map((id) => avatarByBuyer.get(id) ?? null),
@@ -631,7 +637,8 @@ export class EventPlanService {
     admin: IBuyer,
     planId: string,
     ext: string,
-    contentType: string
+    contentType: string,
+    crop?: ImageCrop
   ): Promise<{ rawKey: string; uploadUrl: string }> {
     const plan = await EventPlanService.loadPlan(planId);
     await EventPlanService.assertAdmin(plan, admin);
@@ -639,8 +646,10 @@ export class EventPlanService {
     if (!COVER_EXTS.has(cleanExt) || !COVER_CONTENT_TYPES.has(contentType)) {
       throw new HttpError(400, 'Cover photo must be a JPEG, PNG or WEBP image');
     }
+    if (crop !== undefined && !validateImageCrop(crop)) throw new HttpError(400, 'Invalid image crop');
     const rawKey = updatesR2.rawKey(cleanExt);
     const uploadUrl = await updatesR2.presignPut(rawKey, contentType);
+    await EventPlan.updateOne({ _id: plan._id }, { $set: { pendingCover: { rawKey, crop, status: 'processing' } } });
     return { rawKey, uploadUrl };
   }
 
@@ -649,17 +658,25 @@ export class EventPlanService {
   static async finalizeCoverUpload(admin: IBuyer, planId: string, rawKey: string): Promise<IEventPlan> {
     const plan = await EventPlanService.loadPlan(planId);
     await EventPlanService.assertAdmin(plan, admin);
-    if (!/^updates\/raw\/[a-z0-9._-]+$/i.test(rawKey)) throw new HttpError(400, 'Invalid upload reference');
-    plan.coverImage = updatesR2.publicUrl(rawKey);
-    await plan.save();
-    return plan;
+    if (!plan.pendingCover || plan.pendingCover.rawKey !== rawKey) throw new HttpError(400, 'Invalid upload reference');
+    await finalizeImage(EventPlan, plan._id, 'pendingCover', rawKey, plan.pendingCover.crop);
+    const processed = await EventPlan.findById(plan._id);
+    const pending = processed?.pendingCover;
+    if (!pending || pending.rawKey !== rawKey || pending.status !== 'ready' || !pending.image) {
+      throw new HttpError(503, 'Cover upload changed. Please retry.');
+    }
+    const published = await EventPlan.findOneAndUpdate(
+      { _id: plan._id, 'pendingCover.rawKey': rawKey, 'pendingCover.status': 'ready' },
+      { $set: { coverImage: pending.image.url, coverMedia: pending.toObject() } }, { new: true }
+    );
+    if (!published) throw new HttpError(503, 'Cover upload changed. Please retry.');
+    return published;
   }
 
   static async removeCover(admin: IBuyer, planId: string): Promise<IEventPlan> {
     const plan = await EventPlanService.loadPlan(planId);
     await EventPlanService.assertAdmin(plan, admin);
-    plan.coverImage = undefined;
-    await plan.save();
+    await EventPlan.updateOne({ _id: plan._id }, { $unset: { coverImage: 1, coverMedia: 1, pendingCover: 1 } });
     return plan;
   }
 

@@ -1,3 +1,4 @@
+import { publicMedia } from '@utils/publicMedia.util';
 import { Request, Response } from 'express';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
 import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
@@ -93,7 +94,7 @@ export class UpdateController {
       const out = await finalizeUpdate(update.id);
       return ApiResponseUtil.success(res, UpdateController.dto(out));
     } catch (err: any) {
-      return ApiResponseUtil.error(res, err?.message || 'Failed to finalize', 500);
+      return ApiResponseUtil.error(res, err?.message || 'Failed to finalize', err?.statusCode || 500);
     }
   }
 
@@ -140,7 +141,7 @@ export class UpdateController {
       const out = await finalizeUpdate(update.id);
       return ApiResponseUtil.success(res, UpdateController.dto(out));
     } catch (err: any) {
-      return ApiResponseUtil.error(res, err?.message || 'Failed to finalize', 500);
+      return ApiResponseUtil.error(res, err?.message || 'Failed to finalize', err?.statusCode || 500);
     }
   }
 
@@ -409,7 +410,7 @@ export class UpdateController {
       location: update.location ?? null,
       editedAt: update.editedAt ? update.editedAt.toISOString() : null,
       eventId: update.eventId ? String(update.eventId) : null,
-      media: update.media,
+      media: update.media.map(publicMedia),
       likeCount: update.likeCount,
       saveCount: update.saveCount,
       shareCount: update.shareCount,
