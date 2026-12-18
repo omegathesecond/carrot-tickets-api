@@ -1,5 +1,6 @@
 import sharp from 'sharp';
 import { createImageRenditions, MAX_IMAGE_BYTES } from '../imageRenditions.service';
+import { hasUploadedProfilePhoto } from '@utils/profilePhoto.util';
 
 const objects = new Map<string, Buffer>();
 const put = jest.fn(async (key: string, data: Buffer, _contentType: string) => { objects.set(key, Buffer.from(data)); });
@@ -9,6 +10,25 @@ jest.mock('@utils/updatesR2', () => ({ updatesR2: {
 } }));
 
 beforeEach(() => { objects.clear(); put.mockClear(); });
+
+it.each(['buyer', 'vendor'] as const)('recognizes the actual %s upload output as an account-owned profile photo', async (type) => {
+  const previous = process.env.R2_PUBLIC_URL;
+  process.env.R2_PUBLIC_URL = 'https://tickets.test';
+  try {
+    const id = 'aaaaaaaaaaaaaaaaaaaaaaaa';
+    const folder = type === 'buyer' ? `buyers/${id}/avatar` : `vendors/${id}/logo`;
+    const storage = { publicUrl: (key: string) => `https://tickets.test/${key}`,
+      putImmutableBuffer: async () => {} };
+    const input = await sharp({ create: { width: 20, height: 20, channels: 3, background: 'blue' } }).jpeg().toBuffer();
+    const result = await createImageRenditions(input, undefined, storage, folder);
+    expect(hasUploadedProfilePhoto(type, id, result.high.url)).toBe(true);
+    expect(hasUploadedProfilePhoto(type, 'bbbbbbbbbbbbbbbbbbbbbbbb', result.high.url)).toBe(false);
+    expect(hasUploadedProfilePhoto(type, id, result.original.url)).toBe(false);
+  } finally {
+    if (previous === undefined) delete process.env.R2_PUBLIC_URL;
+    else process.env.R2_PUBLIC_URL = previous;
+  }
+});
 
 it('preserves exact original and crops derivatives without enlarging', async () => {
   const input = await sharp({ create: { width: 120, height: 80, channels: 3, background: '#fe2010' } }).jpeg().toBuffer();
