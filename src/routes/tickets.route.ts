@@ -99,6 +99,7 @@ router.post('/growth-wallet/links', GrowthWalletController.handle('link'));
 router.patch('/growth-wallet/links/:id', GrowthWalletController.handle('link-status'));
 router.post('/growth-wallet/partnerships', GrowthWalletController.handle('partnership'));
 router.get('/growth-wallet/admin', requireSuperAdmin, GrowthWalletController.admin('dashboard'));
+router.get('/growth-wallet/admin/events', requireSuperAdmin, GrowthWalletController.searchEvents);
 router.post('/growth-wallet/admin/settlements', requireSuperAdmin, GrowthWalletController.admin('settle'));
 router.post('/growth-wallet/admin/settlements/:id/refund', requireSuperAdmin, GrowthWalletController.admin('refund'));
 router.post('/growth-wallet/admin/activation', requireSuperAdmin, GrowthWalletController.admin('activation'));
