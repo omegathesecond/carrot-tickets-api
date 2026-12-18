@@ -1,3 +1,4 @@
+import { createImageRenditions, MAX_IMAGE_BYTES, type ImageCrop } from '@services/imageRenditions.service';
 import { hasUploadedProfilePhoto } from '@utils/profilePhoto.util';
 import { ensureUsername } from '@utils/username.util';
 import { BuyerPresence } from '@models/buyerPresence.model';
@@ -54,6 +55,7 @@ interface CreateStoryInput {
   kind: StoryKind;
   ext: string;
   contentType: string;
+  crop?: ImageCrop;
 }
 
 export async function createStory(input: CreateStoryInput): Promise<{ story: IStory; uploadUrl: string }> {
@@ -63,7 +65,7 @@ export async function createStory(input: CreateStoryInput): Promise<{ story: ISt
     authorType: input.actor.type,
     authorId: input.actor.id,
     kind: input.kind,
-    media: { rawKey, status: 'processing' },
+    media: { rawKey, status: 'processing', crop: input.crop },
     expiresAt: new Date(Date.now() + STORY_TTL_MS),
   });
   return { story, uploadUrl };
@@ -86,9 +88,18 @@ export async function createStory(input: CreateStoryInput): Promise<{ story: ISt
 export async function finalizeMediaOnStory(story: IStory, mediaKind: 'image' | 'video'): Promise<void> {
   if (!story.media) throw new HttpError(400, 'No media to finalize on this story');
   if (mediaKind === 'image') {
-    story.media.image = { url: updatesR2.publicUrl(story.media.rawKey), width: 0, height: 0 };
-    story.media.status = 'ready';
-    await story.save();
+    if (story.media.status === 'ready') return;
+    try {
+      const source = await updatesR2.getObjectBuffer(story.media.rawKey, MAX_IMAGE_BYTES);
+      const result = await createImageRenditions(source, story.media.crop);
+      story.media.image = { url: result.high.url, width: result.high.width, height: result.high.height, ...result };
+      story.media.status = 'ready'; story.media.error = undefined;
+      await story.save();
+    } catch (error) {
+      story.media.status = 'failed'; story.media.error = 'Image processing failed. Please retry.';
+      await story.save();
+      throw error;
+    }
     return;
   }
   story.media.processingStep = 0;
@@ -392,6 +403,7 @@ export async function listLikers(storyId: string, actor: SocialActor): Promise<S
 export interface StoryItemDto {
   id: string;
   mediaUrl: string;
+  image?: import('@interfaces/update.interface').UpdateImageMedia;
   kind: StoryKind;
   /** For 'if_i_go' only, and only when `mediaUrl` is non-empty: whether that
    *  attached media is a photo or a video — `kind` itself stays 'if_i_go'
@@ -558,6 +570,7 @@ export async function listForViewer(actor: SocialActor | null): Promise<StoryGro
     group.items.push({
       id: s.id,
       mediaUrl,
+      ...(s.media?.image ? { image: s.media.image } : {}),
       kind: s.kind,
       ...(s.kind === 'if_i_go' && visualKind ? { mediaKind: visualKind } : {}),
       durationSec: playbackDurationSec(s),

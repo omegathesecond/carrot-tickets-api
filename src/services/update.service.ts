@@ -1,3 +1,4 @@
+import { createImageRenditions, MAX_IMAGE_BYTES, type ImageCrop } from '@services/imageRenditions.service';
 import { publishLikeActivity, removeActivity } from '@services/activityPost.service';
 import { Update, IUpdate } from '@models/update.model';
 import { UpdateReaction } from '@models/updateReaction.model';
@@ -20,7 +21,7 @@ interface CreateInput {
   caption: string;
   location?: string;
   eventId?: string;
-  items: { ext: string; contentType: string }[];
+  items: { ext: string; contentType: string; crop?: ImageCrop }[];
   feature?: UpdateFeature;
   hotCategory?: WhatsHotCategory;
   venue?: string;
@@ -46,7 +47,7 @@ export async function createUpdate(input: CreateInput): Promise<{ update: IUpdat
     location: input.location || null,
     hashtags: extractHashtags(input.caption),
     eventId: input.eventId,
-    media: prepared.map((p) => ({ rawKey: p.rawKey, status: 'processing' })),
+    media: prepared.map((p) => ({ rawKey: p.rawKey, status: 'processing', crop: input.items[p.index]?.crop })),
     feature: input.feature ?? null,
     hotCategory: input.hotCategory ?? null,
     venue: input.venue ?? null,
@@ -55,7 +56,7 @@ export async function createUpdate(input: CreateInput): Promise<{ update: IUpdat
   } catch (error: any) {
     if (!input.draftId || error?.code !== 11000) throw error;
     const existing = await Update.findById(input.draftId);
-    if (!existing || existing.status !== 'active' || existing.authorType !== input.authorType || String(existing.authorId) !== input.authorId || existing.kind !== input.kind || existing.caption !== input.caption || existing.media.length !== input.items.length || existing.media.some((m) => m.status !== 'processing' || m.processingStartedAt)) {
+    if (!existing || existing.status !== 'active' || existing.authorType !== input.authorType || String(existing.authorId) !== input.authorId || existing.kind !== input.kind || existing.caption !== input.caption || existing.media.length !== input.items.length || existing.media.some((m, index) => m.status !== 'processing' || m.processingStartedAt || JSON.stringify(m.crop ? { left: m.crop.left, top: m.crop.top, width: m.crop.width, height: m.crop.height } : null) !== JSON.stringify(input.items[index]?.crop ?? null))) {
       throw new Error('Draft cannot be reused');
     }
     // Revalidate ownership and the unpublished state before renewing a URL.
@@ -107,8 +108,18 @@ export async function finalizeUpdate(id: string): Promise<IUpdate> {
   if (!update) throw new Error('Update not found');
   if (update.kind === 'image') {
     for (const item of update.media) {
-      item.image = { url: updatesR2.publicUrl(item.rawKey), width: 0, height: 0 };
-      item.status = 'ready';
+      if (item.status === 'ready') continue;
+      try {
+        const source = await updatesR2.getObjectBuffer(item.rawKey, MAX_IMAGE_BYTES);
+        const result = await createImageRenditions(source, item.crop);
+        item.image = { url: result.high.url, width: result.high.width, height: result.high.height, ...result };
+        item.status = 'ready'; item.error = undefined;
+        await update.save();
+      } catch (error) {
+        item.status = 'failed'; item.error = 'Image processing failed. Please retry.';
+        await update.save();
+        throw error;
+      }
     }
     await update.save();
     return update;

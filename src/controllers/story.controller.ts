@@ -1,3 +1,4 @@
+import { validateImageCrop } from '@services/imageRenditions.service';
 import { Request, Response } from 'express';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
 import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
@@ -62,15 +63,17 @@ export class StoryController {
 
   private static async createFor(actor: SocialActor, req: Request, res: Response): Promise<any> {
     try {
-      const { kind, ext, contentType } = req.body || {};
+      const { kind, ext, contentType, crop } = req.body || {};
       if (kind !== 'video' && kind !== 'image') return ApiResponseUtil.validationError(res, 'kind must be video or image');
       const allow = kind === 'video' ? VIDEO_TYPES : IMAGE_TYPES;
       if (!allow.includes(contentType)) return ApiResponseUtil.validationError(res, `Invalid contentType for ${kind}`);
+      if (crop !== undefined && (kind !== 'image' || !validateImageCrop(crop))) return ApiResponseUtil.validationError(res, 'Invalid image crop');
       const { story, uploadUrl } = await createStory({
         actor,
         kind: kind as StoryKind,
         ext: String(ext || 'bin'),
         contentType,
+        crop,
       });
       return ApiResponseUtil.created(res, { storyId: story.id, uploadUrl });
     } catch (error: any) {

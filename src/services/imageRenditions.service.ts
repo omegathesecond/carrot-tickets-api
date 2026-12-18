@@ -15,6 +15,12 @@ export interface ImageRenditions {
   thumbnail: ImageAsset;
 }
 
+export function validateImageCrop(crop: unknown): crop is ImageCrop {
+  if (!crop || typeof crop !== 'object') return false;
+  const c = crop as ImageCrop;
+  return [c.left, c.top, c.width, c.height].every(Number.isSafeInteger) && c.left >= 0 && c.top >= 0 && c.width > 0 && c.height > 0;
+}
+
 /** Crop coordinates are integer pixels in the auto-oriented original. */
 export async function createImageRenditions(input: Buffer, crop?: ImageCrop): Promise<ImageRenditions> {
   if (!Buffer.isBuffer(input) || !input.length || input.length > MAX_IMAGE_BYTES) {
