@@ -35,6 +35,7 @@ import { growthIssuesFor } from "./issues.service";
 import { growthLevel } from "./levels.service";
 import { EARNINGS_SOURCES, SOURCE_CATEGORIES, STATUS_KINDS, reportingTimeZone, localMonth, localDayBoundary } from "./reporting.util";
 export interface GrowthActivityFilter {
+  eventId?: string;
   timeZone?: string;
   source?: typeof EARNINGS_SOURCES[number];
   status?: string;
@@ -450,6 +451,7 @@ export class GrowthWalletQueryService {
     const filter: FilterQuery<GrowthJournalRecord> = {
       vendorId: new Types.ObjectId(vendorId),
     };
+    if (input.eventId) filter.eventId = new Types.ObjectId(input.eventId);
     if (input.kind) filter.kind = input.kind;
     if (input.asset) filter.asset = input.asset;
     const conditions: FilterQuery<GrowthJournalRecord>[] = [];
