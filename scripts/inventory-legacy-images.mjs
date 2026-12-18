@@ -68,14 +68,16 @@ async function main() {
       // Explicit projections omit customer contact, authentication and payment data.
       const projection = name === 'buyers' ? {avatarUrl: 1} : name === 'vendors' ? {logoUrl: 1, 'apps.tickets.logoUrl': 1} : name === 'events' ? {posterUrl: 1, thumbnailUrl: 1, galleryImages: 1, wristbandArtworkUrl: 1} : name === 'imageassetrecords' ? {publicUrl: 1, asset: 1} : {media: 1, coverImage: 1, coverMedia: 1, planMedia: 1, image: 1, rawKey: 1};
       let count = 0;
+      const pending = new Set();
       for await (const doc of collection.find({}, {projection}).limit(limit)) {
         count++;
         let refs = references(doc);
         if (name === 'imageassetrecords' && doc.asset) refs = [{path: 'asset', currentUrl: doc.publicUrl, sourceKey: doc.asset.original?.key ?? null, sourceUrl: doc.asset.original?.url ?? null, crop: doc.asset.crop ?? null}];
         for (const ref of refs) {
+          const operation = (async () => {
           const record = {type: 'image', collection: name, id: String(doc._id), ...ref};
           const prior = previous.get(JSON.stringify([name, record.id, ref.path, ref.currentUrl, ref.sourceKey]));
-          if (prior) {console.log(JSON.stringify({...prior, reusedReadAt: 'previous-inventory'})); continue;}
+          if (prior) {console.log(JSON.stringify({...prior, reusedReadAt: 'previous-inventory'})); return;}
           try {
             const currentLocation = location(ref.currentUrl);
             const sourceLocation = ref.sourceKey ? location(ref.sourceUrl) ?? (/^updates\//.test(ref.sourceKey) ? {store: 'updates', key: ref.sourceKey} : /^(buyers|vendors|events)\//.test(ref.sourceKey) ? {store: 'legacy', key: ref.sourceKey} : null) : null;
@@ -87,8 +89,14 @@ async function main() {
             errors++;
             console.log(JSON.stringify({...record, eligibility: 'unverified-read-failed', error: {name: error.name, status: error.$metadata?.httpStatusCode ?? null}}));
           }
+          })();
+          pending.add(operation);
+          operation.finally(() => pending.delete(operation));
+          // Four bounded metadata reads; buffers are released after each record.
+          if (pending.size >= 4) await Promise.race(pending);
         }
       }
+      await Promise.all(pending);
       console.log(JSON.stringify({type: 'collection', collection: name, scanned: count, truncated: count === limit && await collection.countDocuments({}) > limit}));
     }
     console.log(JSON.stringify({type: 'complete', readOnly: true, errors, finishedAt: new Date().toISOString()}));
