@@ -14,10 +14,10 @@ export function multipartCrops(body: any, field: string, count: number): (ImageC
   return parsed.map(c => c ?? undefined);
 }
 
-export async function uploadMultipartImage(file: Express.Multer.File, folder: string, crop?: ImageCrop) {
+export async function uploadMultipartImage(file: Express.Multer.File, folder: string, crop?: ImageCrop, includePrint = false) {
   return withImageAdmission(async () => {
-    const asset = await createImageRenditions(file.buffer, crop, R2Service, folder);
-    await ImageAssetRecord.create({ publicUrl: asset.high.url, asset });
+    const asset = await createImageRenditions(file.buffer, crop, R2Service, folder, includePrint);
+    await ImageAssetRecord.create({ publicUrl: (asset.print || asset.high).url, asset });
     return asset;
   });
 }

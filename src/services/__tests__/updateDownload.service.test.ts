@@ -36,3 +36,10 @@ test('resolves an author-owned avatar and rejects another buyer’s key', async 
   setPost({ ...post(), authorType: 'buyer', media: [{ status: 'ready', rawKey: key.replace('bbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccc'), image: { url: 'https://example.test/avatar' } }] });
   await expect(resolveDownloadMedia(id, 0, 'home', actor)).rejects.toMatchObject({ statusCode: 404 });
 });
+
+
+test('downloads the selected high-resolution crop for a new profile post', async () => {
+  const key = 'buyers/bbbbbbbbbbbbbbbbbbbbbbbb/avatar/12345678-1234-1234-1234-123456789abc/high.webp';
+  setPost({ ...post(), authorType: 'buyer', media: [{ status: 'ready', rawKey: 'buyers/bbbbbbbbbbbbbbbbbbbbbbbb/avatar/originals/private.jpg', image: { url: 'https://example.test/avatar', high: { key } } }] });
+  await expect(resolveDownloadMedia(id, 0, 'home', actor)).resolves.toEqual({ kind: 'image', key, source: 'avatar' });
+});

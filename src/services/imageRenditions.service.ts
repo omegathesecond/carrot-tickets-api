@@ -23,6 +23,7 @@ export interface ImageRenditions {
   high: ImageAsset;
   display: ImageAsset;
   thumbnail: ImageAsset;
+  print?: ImageAsset;
 }
 
 export function validateImageCrop(crop: unknown): crop is ImageCrop {
@@ -32,7 +33,7 @@ export function validateImageCrop(crop: unknown): crop is ImageCrop {
 }
 
 /** Crop coordinates are integer pixels in the auto-oriented original. */
-export async function createImageRenditions(input: Buffer, crop?: ImageCrop, storage: ImageStorage = updatesR2, folder = 'updates/images'): Promise<ImageRenditions> {
+export async function createImageRenditions(input: Buffer, crop?: ImageCrop, storage: ImageStorage = updatesR2, folder = 'updates/images', includePrint = false): Promise<ImageRenditions> {
   if (!Buffer.isBuffer(input) || !input.length || input.length > MAX_IMAGE_BYTES) {
     throw new Error('Image must be between 1 byte and 40 MiB');
   }
@@ -81,5 +82,14 @@ export async function createImageRenditions(input: Buffer, crop?: ImageCrop, sto
     await storage.putImmutableBuffer(rendition.asset.key, rendition.data, rendition.asset.contentType);
     assets.push(rendition.asset);
   }
-  return { original, ...(crop ? { crop } : {}), high: assets[0]!, display: assets[1]!, thumbnail: assets[2]! };
+  let print: ImageAsset | undefined;
+  if (includePrint) {
+    let pipeline = sharp(input, { limitInputPixels: MAX_IMAGE_PIXELS, failOn: 'warning' }).rotate().toColourspace('srgb');
+    if (crop) pipeline = pipeline.extract(crop);
+    const { data, info } = await pipeline.resize({ width: 4096, height: 4096, fit: 'inside', withoutEnlargement: true }).png().toBuffer({ resolveWithObject: true });
+    const key = `${prefix}/print.png`;
+    print = { key, url: storage.publicUrl(key), width: info.width, height: info.height, contentType: 'image/png', bytes: data.length };
+    await storage.putImmutableBuffer(key, data, print.contentType);
+  }
+  return { original, ...(crop ? { crop } : {}), high: assets[0]!, display: assets[1]!, thumbnail: assets[2]!, ...(print ? { print } : {}) };
 }

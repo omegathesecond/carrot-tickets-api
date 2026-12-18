@@ -11,7 +11,7 @@ const FILE_SIZE_LIMITS = {
   thumbnail: MAX_IMAGE_BYTES,   // 2MB for thumbnails
   gallery: MAX_IMAGE_BYTES,    // 10MB for gallery images
   qrcode: 2 * 1024 * 1024,      // 2MB for QR codes
-  wristband: 10 * 1024 * 1024,  // 10MB for wristband artwork (photo-quality backgrounds)
+  wristband: MAX_IMAGE_BYTES,
   avatar: MAX_IMAGE_BYTES,      // 5MB for buyer profile pictures (client already downscales)
   itemImage: MAX_IMAGE_BYTES,   // 5MB for menu item and product photos
 };

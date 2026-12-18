@@ -74,3 +74,11 @@ it('uses the supplied storage namespace and retains a high-resolution rendition'
   expect(writes.get(result.original.key)).toEqual(input);
   expect(put).not.toHaveBeenCalled();
 });
+
+ it('retains the original and produces a cropped, non-upscaled PNG for printing', async () => {
+  const input = await sharp({ create: { width: 50, height: 30, channels: 3, background: 'blue' } }).png().toBuffer();
+  const result = await createImageRenditions(input, { left: 2, top: 3, width: 20, height: 10 }, undefined, 'wristbands', true);
+  expect(objects.get(result.original.key)).toEqual(input);
+  expect([result.print!.width, result.print!.height]).toEqual([20, 10]);
+  expect((await sharp(objects.get(result.print!.key)!).metadata()).format).toBe('png');
+});
