@@ -275,6 +275,7 @@ export class GrowthWalletQueryService {
               c.grants.some(
                 (g) =>
                   String(g.vendorId) === vendorId &&
+                  g.asset === "points" &&
                   !g.cleared &&
                   g.current > 0,
               ),

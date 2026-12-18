@@ -453,3 +453,20 @@ it("filters current credit reward status without splitting colon-delimited sourc
   expect(csv).toContain(result.entries[0]!.id);
   expect(csv).toContain("cleared");
 });
+
+it("uses only pending point grants for the points card clearing date", async () => {
+  const policy = await growthPolicyAt();
+  const now = new Date();
+  const creditDate = new Date(now.getTime() + 86400000);
+  const pointDate = new Date(now.getTime() + 3 * 86400000);
+  for (const [asset, clearAt] of [["marketing:SZL", creditDate], ["points", pointDate]] as const) {
+    const sourceKey = `settlement:${new mongoose.Types.ObjectId()}`;
+    await GrowthContribution.create({sourceKey, triggerKey: sourceKey, category: "accommodation", eventId, eventName: "Accommodation", policyKey: policy.key, earnedAt: now, clearAt, currency: "SZL", grossSpendCents: 1000, netSpendCents: 1000, grossPoolCents: 20, netPoolCents: 20, roles: [{role: "originator", vendorId, bps: 10000}], grants: [{vendorId, asset, roles: ["originator"], gross: 20, current: 20, cleared: false}], sourceUpdatedAt: now, processedAt: now, cancelled: false});
+    await withGrowthAccount(vendorId, asset, async (account, session) => {
+      await postGrowthJournal(account, session, {operationKey: `award:${sourceKey}`, sourceKey, roles: ["originator"], kind: "award", amount: 20, policyKey: policy.key, eventId: new mongoose.Types.ObjectId(eventId), eventName: "Accommodation", note: "Verified accommodation reward", postings: [{account: "programme", delta: -20}, {account: "pending", delta: 20}]});
+    });
+  }
+  const data = await GrowthWalletQueryService.dashboard(vendorId, "Africa/Mbabane");
+  expect(data.balance.pending).toBe(20);
+  expect(data.nextClearAt).toEqual(pointDate);
+});
