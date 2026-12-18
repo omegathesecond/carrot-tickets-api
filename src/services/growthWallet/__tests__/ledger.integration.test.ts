@@ -469,4 +469,5 @@ it("uses only pending point grants for the points card clearing date", async () 
   const data = await GrowthWalletQueryService.dashboard(vendorId, "Africa/Mbabane");
   expect(data.balance.pending).toBe(20);
   expect(data.nextClearAt).toEqual(pointDate);
+  expect(data.contributionSources.find(source => source.asset === "points")).toMatchObject({net: 20, introducedNet: 20});
 });

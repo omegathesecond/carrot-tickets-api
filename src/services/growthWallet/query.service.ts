@@ -92,6 +92,7 @@ export class GrowthWalletQueryService {
         asset: GrowthAsset;
         gross: number;
         net: number;
+        introducedNet: number;
       }>;
       audience: {
         usersInfluenced: number;
@@ -232,7 +233,7 @@ export class GrowthWalletQueryService {
         }
         const sources = new Map<
           string,
-          { category: string; asset: GrowthAsset; gross: number; net: number }
+          { category: string; asset: GrowthAsset; gross: number; net: number; introducedNet: number }
         >();
         for (const c of contributions)
           for (const g of c.grants.filter(
@@ -244,9 +245,11 @@ export class GrowthWalletQueryService {
               asset: g.asset,
               gross: 0,
               net: 0,
+              introducedNet: 0,
             };
             row.gross += g.gross;
             row.net += g.current;
+            if (c.roles.some(r => String(r.vendorId) === vendorId && r.role === "originator")) row.introducedNet += g.current;
             sources.set(key, row);
           }
         const roleStats = new Map<string, number>();
