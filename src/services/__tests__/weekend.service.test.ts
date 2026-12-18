@@ -10,6 +10,7 @@ import { BlockService } from '@services/block.service';
 import { WeekendService } from '@services/weekend.service';
 import * as transcode from '@services/transcode.client';
 
+const presignBuyer = { _id: new mongoose.Types.ObjectId() } as IBuyer;
 const PLAN_MEDIA = [{ url: 'https://cdn.carrottickets.com/plan.jpg', type: 'image' as const }];
 const DAY_MS = 24 * 60 * 60 * 1000;
 let phoneCounter = 0;
@@ -187,12 +188,12 @@ describe('WeekendService', () => {
     afterEach(() => { process.env = OLD_ENV; });
 
     it('rejects an unsupported content type', async () => {
-      await expect(WeekendService.presignMediaUpload('video/mp4')).rejects.toMatchObject({ statusCode: 400 });
-      await expect(WeekendService.presignMediaUpload('application/pdf')).rejects.toMatchObject({ statusCode: 400 });
+      await expect(WeekendService.presignMediaUpload('video/mp4', presignBuyer)).rejects.toMatchObject({ statusCode: 400 });
+      await expect(WeekendService.presignMediaUpload('application/pdf', presignBuyer)).rejects.toMatchObject({ statusCode: 400 });
     });
 
     it('returns a presigned upload url and a matching public url for an allowed image type', async () => {
-      const { uploadUrl, publicUrl } = await WeekendService.presignMediaUpload('image/jpeg');
+      const { uploadUrl, publicUrl } = await WeekendService.presignMediaUpload('image/jpeg', presignBuyer);
       expect(uploadUrl).toContain('r2.cloudflarestorage.com/updates/raw/');
       expect(publicUrl).toContain('https://cdn.carrottickets.com/updates/raw/');
     });
@@ -830,15 +831,15 @@ describe('WeekendService', () => {
     afterEach(() => { process.env = OLD_ENV; });
 
     it('accepts image AND video content types (unlike the profile-widget presignMediaUpload)', async () => {
-      const image = await WeekendService.presignPlanMediaUpload('image/jpeg');
+      const image = await WeekendService.presignPlanMediaUpload('image/jpeg', presignBuyer);
       expect(image.type).toBe('image');
-      const video = await WeekendService.presignPlanMediaUpload('video/mp4');
+      const video = await WeekendService.presignPlanMediaUpload('video/mp4', presignBuyer);
       expect(video.type).toBe('video');
       expect(video.uploadUrl).toContain('r2.cloudflarestorage.com/updates/raw/');
     });
 
     it('rejects an unsupported content type', async () => {
-      await expect(WeekendService.presignPlanMediaUpload('application/pdf')).rejects.toMatchObject({ statusCode: 400 });
+      await expect(WeekendService.presignPlanMediaUpload('application/pdf', presignBuyer)).rejects.toMatchObject({ statusCode: 400 });
     });
   });
 
