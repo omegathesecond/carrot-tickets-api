@@ -14,9 +14,15 @@ jest.mock('@utils/updatesR2', () => ({
   updatesR2: {
     rawKey: (ext: string) => `updates/raw/1-abc.${ext}`,
     presignPut: jest.fn().mockResolvedValue('https://r2.example/put?sig=1'),
+    getObjectBuffer: jest.fn().mockResolvedValue(Buffer.from('original')),
     publicUrl: (k: string) => `https://cdn.carrottickets.com/${k}`,
   },
 }));
+jest.mock('@services/imageRenditions.service', () => {
+  const real = jest.requireActual('@services/imageRenditions.service');
+  const asset = { key: 'private-key', url: 'https://cdn.carrottickets.com/high.webp', width: 800, height: 600, contentType: 'image/webp', bytes: 42 };
+  return { ...real, createImageRenditions: jest.fn().mockResolvedValue({ original: asset, high: asset, display: asset, thumbnail: asset }) };
+});
 jest.mock('@services/transcode.client', () => ({ triggerTranscode: jest.fn().mockResolvedValue(undefined) }));
 
 const auth = async (phone: string) => ({ Authorization: `Bearer ${await signBuyerSessionToken(phone)}` });
@@ -140,6 +146,26 @@ describe('Trip Plan — Posts (photo/video)', () => {
     expect(post.body).toBe('trip pic');
   });
 
+  it('keeps failed PlanPost images hidden, checks the author and retries without recompression', async () => {
+    const planId = await makeActivePlan();
+    const crop = { left: 1, top: 2, width: 30, height: 40 };
+    const created = await request(app).post(`/api/social/plans/${planId}/posts`).set(await auth(ADMIN))
+      .send({ kind: 'image', items: [{ ext: 'jpg', contentType: 'image/jpeg', crop }] }).expect(201);
+    const id = created.body.data.message.id;
+    await request(app).post(`/api/social/plans/${planId}/posts/${id}/finalize`).set(await auth(FRIEND)).expect(403);
+    const { createImageRenditions } = require('@services/imageRenditions.service');
+    createImageRenditions.mockRejectedValueOnce(new Error('decode failed'));
+    await request(app).post(`/api/social/plans/${planId}/posts/${id}/finalize`).set(await auth(ADMIN)).expect(500);
+    const hidden = await request(app).get(`/api/social/plans/${planId}/messages`).expect(200);
+    expect(hidden.body.data.messages.some((m: any) => m.id === id)).toBe(false);
+    const before = createImageRenditions.mock.calls.length;
+    const ready = await request(app).post(`/api/social/plans/${planId}/posts/${id}/finalize`).set(await auth(ADMIN)).expect(200);
+    expect(ready.body.data.message.media[0].image).not.toHaveProperty('original');
+    expect(createImageRenditions).toHaveBeenLastCalledWith(expect.any(Buffer), expect.objectContaining(crop));
+    await request(app).post(`/api/social/plans/${planId}/posts/${id}/finalize`).set(await auth(ADMIN)).expect(200);
+    expect(createImageRenditions.mock.calls.length).toBe(before + 1);
+  });
+
   it('rejects more than one file for a video post', async () => {
     const planId = await makeActivePlan();
     await request(app)
@@ -250,13 +276,39 @@ describe('Trip Plan — cover photo', () => {
       .set(await auth(ADMIN))
       .send({ rawKey: presigned.body.data.rawKey })
       .expect(200);
-    expect(finalized.body.data.plan.coverImage).toBe(`https://cdn.carrottickets.com/${presigned.body.data.rawKey}`);
+    expect(finalized.body.data.plan.coverImage).toBe('https://cdn.carrottickets.com/high.webp');
+    expect(finalized.body.data.plan.coverMedia).not.toHaveProperty('original');
+    expect(finalized.body.data.plan.coverMedia.high).not.toHaveProperty('key');
 
     const detail = await request(app).get(`/api/social/plans/${planId}`).expect(200);
     expect(detail.body.data.plan.coverImage).toBe(finalized.body.data.plan.coverImage);
 
     const mine = await request(app).get('/api/social/plans/mine?section=upcoming').set(await auth(ADMIN)).expect(200);
     expect(mine.body.data.plans.find((p: any) => p.id === planId).coverImage).toBe(finalized.body.data.plan.coverImage);
+  });
+
+  it('binds the source and crop to the plan, preserves the old cover on failure, and reuses a ready image', async () => {
+    const planId = await makePlan();
+    await EventPlan.updateOne({ _id: planId }, { $set: { coverImage: 'https://example.test/old.jpg' } });
+    const crop = { left: 1, top: 2, width: 30, height: 40 };
+    await request(app).post(`/api/social/plans/${planId}/cover/presign`).set(await auth(ADMIN))
+      .send({ ext: 'jpg', contentType: 'image/jpeg', crop: { ...crop, width: -1 } }).expect(400);
+    const prepared = await request(app).post(`/api/social/plans/${planId}/cover/presign`).set(await auth(ADMIN))
+      .send({ ext: 'jpg', contentType: 'image/jpeg', crop }).expect(200);
+    await request(app).post(`/api/social/plans/${planId}/cover/finalize`).set(await auth(ADMIN))
+      .send({ rawKey: 'updates/raw/other.jpg' }).expect(400);
+    const { createImageRenditions } = require('@services/imageRenditions.service');
+    createImageRenditions.mockRejectedValueOnce(new Error('storage failed'));
+    await request(app).post(`/api/social/plans/${planId}/cover/finalize`).set(await auth(ADMIN))
+      .send({ rawKey: prepared.body.data.rawKey }).expect(500);
+    expect((await EventPlan.findById(planId))?.coverImage).toBe('https://example.test/old.jpg');
+    const before = createImageRenditions.mock.calls.length;
+    await request(app).post(`/api/social/plans/${planId}/cover/finalize`).set(await auth(ADMIN))
+      .send({ rawKey: prepared.body.data.rawKey }).expect(200);
+    expect(createImageRenditions).toHaveBeenLastCalledWith(expect.any(Buffer), expect.objectContaining(crop));
+    await request(app).post(`/api/social/plans/${planId}/cover/finalize`).set(await auth(ADMIN))
+      .send({ rawKey: prepared.body.data.rawKey }).expect(200);
+    expect(createImageRenditions.mock.calls.length).toBe(before + 1);
   });
 
   it('rejects a non-admin from setting the cover photo', async () => {

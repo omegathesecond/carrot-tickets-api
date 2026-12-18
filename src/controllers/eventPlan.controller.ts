@@ -103,7 +103,8 @@ export class EventPlanController {
         buyer,
         String(req.params['id'] || ''),
         String(req.body?.ext || ''),
-        String(req.body?.contentType || '')
+        String(req.body?.contentType || ''),
+        req.body?.crop
       );
       return ApiResponseUtil.success(res, result);
     } catch (error: any) {
