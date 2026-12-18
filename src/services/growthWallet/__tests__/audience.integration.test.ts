@@ -1,0 +1,51 @@
+import mongoose from "mongoose";
+import { connectTestDb, clearTestDb, disconnectTestDb } from "@/__tests__/helpers/mongo";
+import { GrowthAudienceService } from "../audience.service";
+import { GrowthOrigin, GrowthSettlement } from "@models/growthContribution.model";
+import { TicketSale } from "@models/ticketSale.model";
+import { Event } from "@models/event.model";
+import { PaymentMethod, PaymentStatus } from "@interfaces/ticket.interface";
+
+const now = new Date("2026-12-18T12:00:00Z");
+const oid = () => new mongoose.Types.ObjectId();
+let vendor: mongoose.Types.ObjectId, event: mongoose.Types.ObjectId, buyer: mongoose.Types.ObjectId;
+beforeAll(connectTestDb, 60000);
+afterEach(clearTestDb);
+afterAll(disconnectTestDb);
+beforeEach(async () => {
+  vendor = oid(); buyer = oid();
+  const saved = await Event.create({vendorId: oid(), name: "Other organiser", venue: "Test venue", eventDate: now, startTime: now, endTime: new Date(now.getTime()+86400000), status: "published"});
+  event = saved._id;
+});
+async function introduce(count = 5) {
+  await GrowthOrigin.create(Array.from({length: count}, (_, i) => ({buyerId: i === 0 ? buyer : oid(), vendorId: vendor, linkId: oid(), introducedAt: new Date("2026-12-01T10:00:00Z"), expiresAt: new Date("2027-03-01T00:00:00Z")})));
+}
+async function sale(extra: Record<string, unknown> = {}) {
+  return TicketSale.create({soldBy: oid(), soldByType: "Vendor", vendorId: oid(), eventId: event, buyerId: buyer, ticketIds: [oid(), oid()], quantity: 2, totalAmount: 100, refundedAmount: 25, refundedQuantity: 1, currency: "SZL", paymentMethod: PaymentMethod.CASH, paymentStatus: PaymentStatus.COMPLETED, createdAt: new Date("2026-12-05T10:00:00Z"), ...extra});
+}
+it("reports the introduced cohort's cross-organiser net activity without mixing currencies or counting unpaid/older purchases", async () => {
+  await introduce();
+  await sale();
+  await sale({currency: "ZAR", totalAmount: 200, refundedAmount: 0, refundedQuantity: 0});
+  await sale({paymentStatus: PaymentStatus.PENDING});
+  await sale({isAllocation: true});
+  await sale({createdAt: new Date("2026-11-30T10:00:00Z")});
+  await GrowthSettlement.create({reference: "test-settlement", eventId: event, buyerId: buyer, category: "accommodation", currency: "SZL", spendCents: 20000, marginCents: 2000, refundedCents: 5000, purchasedAt: new Date("2026-12-06T10:00:00Z"), status: "settled", evidence: "isolated test fixture", actorId: oid()});
+  const result = await GrowthAudienceService.report(String(vendor), "Africa/Mbabane", now);
+  expect(result).toMatchObject({introducedUsers: 5, newThisMonth: 5, activeAudience: 1, spendDetailVisible: true});
+  expect(result.spending).toEqual(expect.arrayContaining([
+    {month: "2026-12", currency: "SZL", category: "ticketing", cents: 7500, count: 1},
+    {month: "2026-12", currency: "ZAR", category: "ticketing", cents: 20000, count: 2},
+    {month: "2026-12", currency: "SZL", category: "accommodation", cents: 15000, count: 1},
+  ]));
+  expect(result.spending).toHaveLength(3);
+  const other = await GrowthAudienceService.report(String(oid()), "Africa/Mbabane", now);
+  expect(other).toMatchObject({introducedUsers: 0, activeAudience: 0, spending: null});
+});
+it("preserves small-cohort privacy and fails loudly on invalid source refunds", async () => {
+  await introduce(1); await sale();
+  const result = await GrowthAudienceService.report(String(vendor), "Africa/Mbabane", now);
+  expect(result).toMatchObject({introducedUsers: 1, activeAudience: 1, spendDetailVisible: false, spending: null});
+  await sale({refundedAmount: 200});
+  await expect(GrowthAudienceService.report(String(vendor), "Africa/Mbabane", now)).rejects.toThrow(/invalid refund/);
+});

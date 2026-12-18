@@ -31,7 +31,7 @@ beforeEach(async () => {
     businessName: "Route Growth",
     email: "route-growth@example.invalid",
     password: "secret123",
-    apps: { tickets: { enabled: true } },
+    apps: { tickets: { enabled: true, reportingPreferences: {currency: "SZL", timeZone: "Africa/Mbabane"} } },
   });
   vendorId = String(vendor._id);
   token = await signVendorSessionToken(vendorId);
@@ -288,4 +288,27 @@ it("reserves rate and activation changes for actual super admins", async () => {
   expect(admin.body.data.active).toBe(false);
   expect(admin.body.data.controls[0].actorId).toBe(vendorId);
   await request(app).post("/api/tickets/growth-wallet/admin/activation").set(auth()).send({active: true, reason: "short"}).expect(400);
+});
+
+it("requires explicit saved reporting preferences and ignores device timezone hints", async () => {
+  await Vendor.updateOne({_id: vendorId}, {$unset: {"apps.tickets.reportingPreferences": ""}});
+  const missing = await request(app).get("/api/tickets/growth-wallet/reporting-preferences").set(auth()).expect(200);
+  expect(missing.body.data.preferences).toBeNull();
+  await request(app).get("/api/tickets/growth-wallet/audience?timeZone=UTC").set(auth()).expect(409);
+  const wallet = await request(app).get("/api/tickets/growth-wallet").set(auth()).expect(200);
+  expect(wallet.body.data.reportingPreferences).toBeNull();
+  expect(wallet.body.data.balance.available).toBe(0);
+  const saved = await request(app).patch("/api/tickets/growth-wallet/reporting-preferences").set(auth()).send({currency: "ZAR", timeZone: "America/New_York"}).expect(200);
+  expect(saved.body.data.preferences).toEqual({currency: "ZAR", timeZone: "America/New_York"});
+  const audience = await request(app).get("/api/tickets/growth-wallet/audience?timeZone=UTC").set(auth()).expect(200);
+  expect(audience.body.data).toMatchObject({currency: "ZAR", timeZone: "America/New_York"});
+  const localWallet = await request(app).get("/api/tickets/growth-wallet?timeZone=UTC").set(auth()).expect(200);
+  expect(localWallet.body.data.reportingTimeZone).toBe("America/New_York");
+  const history = await request(app).get("/api/tickets/growth-wallet/activity?timeZone=UTC").set(auth()).expect(200);
+  expect(history.body.data.timeZone).toBe("America/New_York");
+  const csv = await request(app).get("/api/tickets/growth-wallet/activity/export?timeZone=UTC").set(auth()).expect(200);
+  expect(csv.text).toContain("Date (America/New_York)");
+  await request(app).patch("/api/tickets/growth-wallet/reporting-preferences").set(auth()).send({currency: "USD", timeZone: "UTC"}).expect(400);
+  await request(app).patch("/api/tickets/growth-wallet/reporting-preferences").set(auth()).send({currency: "SZL", timeZone: "Broken/Zone"}).expect(400);
+  await request(app).patch("/api/tickets/growth-wallet/reporting-preferences").set(auth()).send({currency: "SZL", timeZone: "UTC", vendorId: "64c000000000000000000a01"}).expect(400);
 });

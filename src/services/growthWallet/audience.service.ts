@@ -1,0 +1,72 @@
+import { Types, PipelineStage } from "mongoose";
+import { GrowthContribution, GrowthOrigin, GrowthSettlement } from "@models/growthContribution.model";
+import { TicketSale } from "@models/ticketSale.model";
+import { Event } from "@models/event.model";
+import { PaymentStatus } from "@interfaces/ticket.interface";
+import { NET_SALE_AMOUNT, NET_SALE_QUANTITY } from "@utils/saleReporting.util";
+import { localDayBoundary, localMonth, reportingTimeZone } from "./reporting.util";
+
+const COHORT_MINIMUM = 5;
+export const AUDIENCE_CATEGORIES = ["ticketing", "accommodation", "transport", "experiences", "restaurants", "services", "other"] as const;
+export class GrowthAudienceService {
+  static async report(vendorId: string, requestedTimeZone?: string, now = new Date()) {
+    const vendor = new Types.ObjectId(vendorId);
+    const timeZone = reportingTimeZone(requestedTimeZone);
+    const thisMonth = localMonth(now, timeZone);
+    const [year, month] = thisMonth.split("-").map(Number) as [number, number];
+    const previousMonth = new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 7);
+    const monthStart = localDayBoundary(thisMonth + "-01", timeZone);
+    const previousStart = localDayBoundary(previousMonth + "-01", timeZone);
+    const activeSince = new Date(now.getTime() - 30 * 86400000);
+    const cohortLookup = (at: string): PipelineStage[] => [
+      {$lookup: {from: GrowthOrigin.collection.name, localField: "buyerId", foreignField: "buyerId", as: "origin"}},
+      {$unwind: "$origin"},
+      {$match: {"origin.vendorId": vendor, $expr: {$and: [{$gte: [at, "$origin.introducedAt"]}, {$lte: [at, now]}]}}},
+    ];
+    const [cohort, activity, rewardAssets] = await Promise.all([
+      GrowthOrigin.aggregate([
+        {$match: {vendorId: vendor, introducedAt: {$lte: now}}},
+        {$group: {_id: null, introduced: {$sum: 1}, newThisMonth: {$sum: {$cond: [{$gte: ["$introducedAt", monthStart]}, 1, 0]}}, newLastMonth: {$sum: {$cond: [{$and: [{$gte: ["$introducedAt", previousStart]}, {$lt: ["$introducedAt", monthStart]}]}, 1, 0]}}}},
+      ]).option({maxTimeMS: 30000}),
+      TicketSale.aggregate([
+        {$match: {buyerId: {$exists: true}, paymentStatus: PaymentStatus.COMPLETED, isAllocation: {$ne: true}}},
+        ...cohortLookup("$createdAt"),
+        {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}},
+        {$unwind: {path: "$event", preserveNullAndEmptyArrays: true}},
+        {$match: {"event.status": {$ne: "cancelled"}}},
+        {$project: {buyerId: 1, at: "$createdAt", currency: 1, category: {$literal: "ticketing"}, count: NET_SALE_QUANTITY, cents: {$round: [{$multiply: [NET_SALE_AMOUNT, 100]}, 0]}, invalid: {$or: [{$lt: [NET_SALE_AMOUNT, 0]}, {$lt: [NET_SALE_QUANTITY, 0]}, {$eq: [{$type: "$event._id"}, "missing"]}]}}},
+        {$unionWith: {coll: GrowthSettlement.collection.name, pipeline: [
+          {$match: {status: "settled"}},
+          ...cohortLookup("$purchasedAt"),
+          {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}},
+          {$unwind: {path: "$event", preserveNullAndEmptyArrays: true}},
+          {$match: {"event.status": {$ne: "cancelled"}}},
+          {$project: {buyerId: 1, at: "$purchasedAt", currency: 1, category: {$switch: {branches: [{case: {$eq: ["$category", "experience"]}, then: "experiences"}, {case: {$eq: ["$category", "restaurant"]}, then: "restaurants"}, {case: {$eq: ["$category", "supplier"]}, then: "services"}], default: "$category"}}, count: {$literal: 1}, cents: {$subtract: ["$spendCents", "$refundedCents"]}, invalid: {$or: [{$gt: ["$refundedCents", "$spendCents"]}, {$eq: [{$type: "$event._id"}, "missing"]}]}}},
+        ]}},
+        {$facet: {
+          invalid: [{$match: {invalid: true}}, {$count: "count"}],
+          totals: [{$match: {cents: {$gt: 0}, count: {$gt: 0}}}, {$group: {_id: {month: {$dateToString: {date: "$at", format: "%Y-%m", timezone: timeZone}}, currency: "$currency", category: "$category"}, cents: {$sum: "$cents"}, count: {$sum: "$count"}}}],
+          active: [{$match: {at: {$gte: activeSince}, cents: {$gt: 0}, count: {$gt: 0}}}, {$group: {_id: "$buyerId"}}, {$count: "count"}],
+        }},
+      ] as PipelineStage[]).option({maxTimeMS: 30000}),
+      GrowthContribution.aggregate([
+        {$match: {"grants.vendorId": vendor, buyerId: {$exists: true}}},
+        ...cohortLookup("$earnedAt"),
+        {$unwind: "$grants"}, {$match: {"grants.vendorId": vendor}},
+        {$group: {_id: "$grants.asset", amount: {$sum: "$grants.current"}}},
+      ] as PipelineStage[]).option({maxTimeMS: 30000}),
+    ]);
+    if (activity[0]?.invalid.length) throw new Error("Audience source has invalid refund counters or missing event; reporting is unavailable until repaired");
+    const counts = cohort[0] ?? {introduced: 0, newThisMonth: 0, newLastMonth: 0};
+    const spendDetailVisible = counts.introduced >= COHORT_MINIMUM;
+    const totals: Array<{_id: {month: string; currency: string; category: string}; cents: number; count: number}> = activity[0]?.totals ?? [];
+    for (const row of totals) if (!["SZL", "ZAR"].includes(row._id.currency) || !AUDIENCE_CATEGORIES.includes(row._id.category as typeof AUDIENCE_CATEGORIES[number]) || !Number.isSafeInteger(row.cents)) throw new Error("Audience source has unsupported currency, category or amount; reporting is unavailable until repaired");
+    return {
+      timeZone, asOf: now.toISOString(), activeSince: activeSince.toISOString(), activeAudience: activity[0]?.active[0]?.count ?? 0,
+      introducedUsers: counts.introduced, newThisMonth: counts.newThisMonth, newLastMonth: counts.newLastMonth,
+      cohortMinimum: COHORT_MINIMUM, spendDetailVisible,
+      rewardAssets: rewardAssets.map(row => ({asset: String(row._id), amount: row.amount as number})),
+      spending: spendDetailVisible ? totals.map(row => ({month: row._id.month, currency: row._id.currency, category: row._id.category, cents: row.cents, count: row.count})) : null,
+    };
+  }
+}
