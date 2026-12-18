@@ -4,6 +4,7 @@
 import { MongoClient } from 'mongodb';
 import sharp from 'sharp';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 const require = createRequire(import.meta.url);
@@ -58,6 +59,8 @@ async function main() {
     return null;
   };
   try {
+    const resumeArg = process.argv.find(arg => arg.startsWith('--resume='));
+    const previous = new Map(resumeArg ? fs.readFileSync(resumeArg.slice(9), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)).filter(row => row.type === 'image' && !row.error).map(row => [JSON.stringify([row.collection,row.id,row.path,row.currentUrl,row.sourceKey]), row]) : []);
     const collections = ['updates','stories','eventplanmessages','eventplans','weekendstatuses','buyers','vendors','events','imageassetrecords'];
     console.log(JSON.stringify({type: 'inventory', readOnly: true, limitPerCollection: limit, startedAt: new Date().toISOString()}));
     for (const name of collections) {
@@ -71,9 +74,12 @@ async function main() {
         if (name === 'imageassetrecords' && doc.asset) refs = [{path: 'asset', currentUrl: doc.publicUrl, sourceKey: doc.asset.original?.key ?? null, sourceUrl: doc.asset.original?.url ?? null, crop: doc.asset.crop ?? null}];
         for (const ref of refs) {
           const record = {type: 'image', collection: name, id: String(doc._id), ...ref};
+          const prior = previous.get(JSON.stringify([name, record.id, ref.path, ref.currentUrl, ref.sourceKey]));
+          if (prior) {console.log(JSON.stringify({...prior, reusedReadAt: 'previous-inventory'})); continue;}
           try {
             const currentLocation = location(ref.currentUrl);
-            const sourceLocation = ref.sourceKey ? location(ref.sourceUrl) ?? {store: 'updates', key: ref.sourceKey} : null;
+            const sourceLocation = ref.sourceKey ? location(ref.sourceUrl) ?? (/^updates\//.test(ref.sourceKey) ? {store: 'updates', key: ref.sourceKey} : /^(buyers|vendors|events)\//.test(ref.sourceKey) ? {store: 'legacy', key: ref.sourceKey} : null) : null;
+            if (ref.sourceKey && !sourceLocation) throw new Error('Unknown retained source storage');
             const current = currentLocation ? await metadata(currentLocation.key, currentLocation.store) : null;
             const source = sourceLocation ? await metadata(sourceLocation.key, sourceLocation.store) : null;
             console.log(JSON.stringify({...record, current, source, eligibility: eligibility(source, current, ref.crop), ...(!currentLocation && {limitation: 'external-or-unrecognized-storage-url'})}));
