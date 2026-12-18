@@ -3,7 +3,7 @@ import request from 'supertest';
 import mongoose from 'mongoose';
 import router from '../routes';
 import { Event } from '@models/event.model';
-import { R2Service } from '@utils/r2.service';
+import * as multipart from '@services/multipartImage.service';
 import {
   MarketApplication,
   MarketCertificate,
@@ -746,56 +746,45 @@ it('persists a real Carrot event link and poster, and rejects missing or private
     expect(result.status).toBe(400);
   }
 });
-it('uploads organiser posters through existing storage and surfaces storage failure', async () => {
-  const previous = process.env['R2_PUBLIC_URL'];
-  process.env['R2_PUBLIC_URL'] = 'https://cdn.example.com';
-  try {
-    const storage = jest
-      .spyOn(R2Service, 'uploadBufferToR2')
-      .mockResolvedValue({});
-    const post = (who = organiser) =>
-      auth(request(app).post(endpoint + '/manage/poster'), who).attach(
-        'poster',
-        Buffer.from('image'),
-        { filename: 'poster.png', contentType: 'image/png' },
-      );
-    const uploaded = await post();
-    expect(uploaded.status).toBe(200);
-    expect(uploaded.body.data.posterUrl).toMatch(
-      /^https:\/\/cdn.example.com\/marketplace\//,
-    );
-    expect(storage).toHaveBeenCalledTimes(1);
-    expect((await post(provider)).status).toBe(403);
-    storage.mockRejectedValueOnce(new Error('Storage unavailable'));
-    expect((await post()).status).toBe(500);
-  } finally {
-    if (previous === undefined) delete process.env['R2_PUBLIC_URL'];
-    else process.env['R2_PUBLIC_URL'] = previous;
+it('processes marketplace photos with crops, enforces roles and releases admission after failure', async () => {
+  let sequence = 0;
+  const processor = jest.spyOn(multipart, 'uploadMultipartImage').mockImplementation(async () => ({ high: { url: `https://cdn.example.com/high/${++sequence}` } } as any));
+  const crop = { left: 1, top: 2, width: 10, height: 12 };
+  const bytes = Buffer.from('original photo bytes');
+  const post = (path: string, who = provider) => auth(request(app).post(endpoint + path), who)
+    .field('posterCrops', JSON.stringify([crop]))
+    .attach('poster', bytes, { filename: 'photo.png', contentType: 'image/png' });
+
+  for (const [path, owner] of [['/service-photos', provider], ['/experience-photos', provider], ['/manage/poster', organiser]] as const) {
+    const result = await post(path, owner);
+    expect(result.status).toBe(200);
+    expect(result.body.data.posterUrl).toMatch(/^https:\/\/cdn.example.com\/high\//);
+    expect(processor).toHaveBeenLastCalledWith(expect.objectContaining({ buffer: bytes }), expect.stringContaining(`marketplace/${owner}/`), crop);
   }
+  const calls = processor.mock.calls.length;
+  expect((await post('/service-photos', organiser)).status).toBe(403);
+  expect((await post('/manage/poster', provider)).status).toBe(403);
+  expect(processor).toHaveBeenCalledTimes(calls);
+  processor.mockRejectedValueOnce(new Error('Storage unavailable'));
+  expect((await post('/experience-photos')).status).toBe(500);
+  expect(await MarketExperiencePhoto.countDocuments({ ownerId: provider })).toBe(1);
+  expect((await post('/experience-photos')).status).toBe(200);
 });
-it('accepts only six successfully stored experience photos belonging to the provider', async () => {
-  const previous = process.env['R2_PUBLIC_URL'];
-  process.env['R2_PUBLIC_URL'] = 'https://cdn.example.com';
-  try {
-    const storage = jest.spyOn(R2Service, 'uploadBufferToR2').mockResolvedValue({});
-    const uploadPhoto = () => auth(request(app).post(endpoint + '/experience-photos')).attach('poster', Buffer.from('image'), { filename: 'stall.png', contentType: 'image/png' });
-    const urls: string[] = [];
-    for (let i = 0; i < 6; i++) {
-      const result = await uploadPhoto();
-      expect(result.status).toBe(200);
-      urls.push(result.body.data.posterUrl);
-    }
-    expect((await auth(request(app).post(endpoint + '/profiles')).send({ ...profile, experiencePhotos: urls.slice(0, 5) })).status).toBe(400);
-    expect((await auth(request(app).post(endpoint + '/profiles')).send({ ...profile, experiencePhotos: [...urls.slice(0, 5), 'https://example.com/forged.jpg'] })).status).toBe(400);
-    expect((await auth(request(app).post(endpoint + '/profiles'), organiser).send({ ...profile, experiencePhotos: urls })).status).toBe(400);
-    expect((await auth(request(app).post(endpoint + '/profiles')).send({ ...profile, experiencePhotos: urls })).status).toBe(200);
-    storage.mockRejectedValueOnce(new Error('Storage unavailable'));
-    expect((await uploadPhoto()).status).toBe(500);
-    expect(await MarketExperiencePhoto.countDocuments({ ownerId: provider })).toBe(6);
-  } finally {
-    if (previous === undefined) delete process.env['R2_PUBLIC_URL'];
-    else process.env['R2_PUBLIC_URL'] = previous;
+
+it('accepts only successfully stored experience photos belonging to the provider', async () => {
+  let sequence = 0;
+  jest.spyOn(multipart, 'uploadMultipartImage').mockImplementation(async () => ({ high: { url: `https://cdn.example.com/high/${++sequence}` } } as any));
+  const uploadPhoto = () => auth(request(app).post(endpoint + '/experience-photos')).attach('poster', Buffer.from('image'), { filename: 'stall.png', contentType: 'image/png' });
+  const urls: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    const result = await uploadPhoto();
+    expect(result.status).toBe(200);
+    urls.push(result.body.data.posterUrl);
   }
+  expect((await auth(request(app).post(endpoint + '/profiles')).send({ ...profile, experiencePhotos: urls.slice(0, 5) })).status).toBe(400);
+  expect((await auth(request(app).post(endpoint + '/profiles')).send({ ...profile, experiencePhotos: [...urls.slice(0, 5), 'https://example.com/forged.jpg'] })).status).toBe(400);
+  expect((await auth(request(app).post(endpoint + '/profiles'), organiser).send({ ...profile, experiencePhotos: urls })).status).toBe(400);
+  expect((await auth(request(app).post(endpoint + '/profiles')).send({ ...profile, experiencePhotos: urls })).status).toBe(200);
 });
 it('returns the active predefined service catalogue for Marketplace selectors', async () => {
   await ServiceCategory.create([
