@@ -12,8 +12,8 @@ import { resolveBuyerFromRequest } from '@utils/buyerRequest.util';
 import { Buyer } from '@models/buyer.model';
 import { Vendor } from '@models/vendor.model';
 import { Event } from '@models/event.model';
-import { R2Service } from '@utils/r2.service';
-import { posterUpload, handleMulterError } from '@middleware/media.middleware';
+import { posterUpload, handleMulterError, admitMultipartImages, finishMultipartImages } from '@middleware/media.middleware';
+import { multipartCrops, uploadMultipartImage } from '@services/multipartImage.service';
 import { ServiceCategoryService } from '@services/serviceCategory.service';
 import { ServiceCategory } from '@models/serviceCategory.model';
 import { NotificationService } from '@services/notification.service';
@@ -458,19 +458,20 @@ router.post('/service-listings', saveServiceListing);
 router.put('/service-listings/:listingId', saveServiceListing);
 router.post(
   '/service-photos',
+  admitMultipartImages,
   posterUpload.single('poster'),
   handleMulterError,
-  wrap(async (req, res) => {
+  finishMultipartImages(wrap(async (req, res) => {
     await requireProvider(req);
     return uploadMarketplacePhoto(req, res);
-  }),
+  })),
 );
 
-router.post('/experience-photos', posterUpload.single('poster'), handleMulterError, wrap(async (req, res) => {
+router.post('/experience-photos', admitMultipartImages, posterUpload.single('poster'), handleMulterError, finishMultipartImages(wrap(async (req, res) => {
   const posterUrl = await storeMarketplacePhoto(req);
   await MarketExperiencePhoto.create({ ownerId: actor(req), url: posterUrl });
   return ok(res, { posterUrl });
-}));
+})));
 
 async function requireStoredExperiencePhotos(req: Request, photos: string[]) {
   const count = await MarketExperiencePhoto.countDocuments({ ownerId: actor(req), url: { $in: photos } });
@@ -796,23 +797,22 @@ async function validateLinkedEvent(value: { eventId?: string | null }) {
 }
 async function storeMarketplacePhoto(req: Request): Promise<string> {
   if (!req.file) throw new HttpError(400, 'Choose a photo');
-  if (!process.env['R2_PUBLIC_URL'])
-    throw new HttpError(503, 'Photo storage is not configured');
-  const key = R2Service.generateMediaKey(
+  const asset = await uploadMultipartImage(
+    req.file,
     `marketplace/${actor(req)}/${new mongoose.Types.ObjectId()}`,
-    req.file.originalname,
+    multipartCrops(req.body, 'poster', 1)[0],
   );
-  await R2Service.uploadBufferToR2(key, req.file.buffer, req.file.mimetype);
-  return R2Service.getPublicUrl(key);
+  return asset.high.url;
 }
 async function uploadMarketplacePhoto(req: Request, res: Response) {
   return ok(res, { posterUrl: await storeMarketplacePhoto(req) });
 }
 router.post(
   '/manage/poster',
+  admitMultipartImages,
   posterUpload.single('poster'),
   handleMulterError,
-  wrap(uploadMarketplacePhoto),
+  finishMultipartImages(wrap(uploadMarketplacePhoto)),
 );
 router.get(
   '/manage/opportunities',
