@@ -17,8 +17,7 @@ const SOLD_TICKET_STATUSES = [TicketStatus.SOLD, TicketStatus.CHECKED_IN];
 // figure below reads the net. $ifNull: sales written before the counters
 // existed carry no field and count as unrefunded (backfill:sale-refunds
 // fills them in from the refunded Ticket docs).
-const NET_SALE_AMOUNT = { $subtract: ['$totalAmount', { $ifNull: ['$refundedAmount', 0] }] };
-const NET_SALE_QUANTITY = { $subtract: ['$quantity', { $ifNull: ['$refundedQuantity', 0] }] };
+import { NET_SALE_AMOUNT, NET_SALE_QUANTITY } from '@utils/saleReporting.util';
 const TICKETS_SOLD_SUM = { $sum: NET_SALE_QUANTITY };
 
 // Revenue that belongs to the ORGANIZER. A reseller allocation-block sale

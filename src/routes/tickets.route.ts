@@ -88,6 +88,7 @@ router.post('/auth/handoff/exchange', TicketsController.socialHandoffExchange);
  */
 router.use(dualAuth);
 router.get('/growth-wallet', GrowthWalletController.handle('dashboard'));
+router.get('/growth-wallet/audience', GrowthWalletController.handle('audience'));
 router.get('/growth-wallet/activity', GrowthWalletController.handle('activity'));
 router.get('/growth-wallet/activity/export', GrowthWalletController.handle('export'));
 router.post('/growth-wallet/sync', GrowthWalletController.handle('sync'));

@@ -8,6 +8,7 @@ import {
 } from "@utils/controllerHelpers.util";
 import { ApiResponseUtil } from "@utils/apiResponse.util";
 import { HttpError } from "@utils/httpError.util";
+import { GrowthAudienceService } from "@services/growthWallet/audience.service";
 import { GrowthWalletQueryService } from "@services/growthWallet/query.service";
 import { GrowthRedemptionService } from "@services/growthWallet/redemption.service";
 import { TicketRewardsService } from "@services/growthWallet/ticketRewards.service";
@@ -98,6 +99,7 @@ export class GrowthWalletController {
   static handle(
     action:
       | "dashboard"
+      | "audience"
       | "activity"
       | "export"
       | "sync"
@@ -163,6 +165,7 @@ export class GrowthWalletController {
             ),
           );
         }
+        if (action === "audience") return ApiResponseUtil.success(res, await GrowthAudienceService.report(vendorId, validate<{ timeZone?: string }>(Joi.object({ timeZone }), req.query).timeZone));
         if (action === "dashboard")
           return ApiResponseUtil.success(
             res,
