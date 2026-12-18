@@ -1,4 +1,5 @@
-import { createImageRenditions, MAX_IMAGE_BYTES, type ImageCrop } from '@services/imageRenditions.service';
+import { type ImageCrop } from '@services/imageRenditions.service';
+import { finalizeImage } from '@services/imageFinalize.service';
 import { publishLikeActivity, removeActivity } from '@services/activityPost.service';
 import { Update, IUpdate } from '@models/update.model';
 import { UpdateReaction } from '@models/updateReaction.model';
@@ -107,22 +108,13 @@ export async function finalizeUpdate(id: string): Promise<IUpdate> {
   const update = await Update.findById(id);
   if (!update) throw new Error('Update not found');
   if (update.kind === 'image') {
-    for (const item of update.media) {
-      if (item.status === 'ready') continue;
-      try {
-        const source = await updatesR2.getObjectBuffer(item.rawKey, MAX_IMAGE_BYTES);
-        const result = await createImageRenditions(source, item.crop);
-        item.image = { url: result.high.url, width: result.high.width, height: result.high.height, ...result };
-        item.status = 'ready'; item.error = undefined;
-        await update.save();
-      } catch (error) {
-        item.status = 'failed'; item.error = 'Image processing failed. Please retry.';
-        await update.save();
-        throw error;
-      }
+    for (let index = 0; index < update.media.length; index++) {
+      const item = update.media[index]!;
+      if (item.status !== 'ready') await finalizeImage(Update, id, `media.${index}`, item.rawKey, item.crop);
     }
-    await update.save();
-    return update;
+    const refreshed = await Update.findById(id);
+    if (!refreshed) throw new Error('Update not found');
+    return refreshed;
   }
   // Claim the initial dispatch atomically. An uncertain HTTP response can be
   // retried without dispatching the same post twice.

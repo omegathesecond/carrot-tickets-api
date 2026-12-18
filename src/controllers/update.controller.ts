@@ -93,7 +93,7 @@ export class UpdateController {
       const out = await finalizeUpdate(update.id);
       return ApiResponseUtil.success(res, UpdateController.dto(out));
     } catch (err: any) {
-      return ApiResponseUtil.error(res, err?.message || 'Failed to finalize', 500);
+      return ApiResponseUtil.error(res, err?.message || 'Failed to finalize', err?.statusCode || 500);
     }
   }
 
@@ -140,7 +140,7 @@ export class UpdateController {
       const out = await finalizeUpdate(update.id);
       return ApiResponseUtil.success(res, UpdateController.dto(out));
     } catch (err: any) {
-      return ApiResponseUtil.error(res, err?.message || 'Failed to finalize', 500);
+      return ApiResponseUtil.error(res, err?.message || 'Failed to finalize', err?.statusCode || 500);
     }
   }
 

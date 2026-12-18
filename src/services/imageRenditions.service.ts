@@ -1,6 +1,14 @@
 import crypto from 'crypto';
 import sharp from 'sharp';
 import { updatesR2 } from '@utils/updatesR2';
+import { HttpError } from '@utils/httpError.util';
+
+let busy = false;
+export async function withImageAdmission<T>(work: () => Promise<T>): Promise<T> {
+  if (busy) throw new HttpError(503, 'Image processing is busy. Please retry.');
+  busy = true;
+  try { return await work(); } finally { busy = false; }
+}
 
 export const MAX_IMAGE_BYTES = 40 * 1024 * 1024;
 export const MAX_IMAGE_PIXELS = 40_000_000;
@@ -46,15 +54,16 @@ export async function createImageRenditions(input: Buffer, crop?: ImageCrop): Pr
     throw new Error('Invalid image crop');
   }
   // Decode before writing anything, including to reject truncated/corrupt data.
-  const oriented = await sharp(input, { limitInputPixels: MAX_IMAGE_PIXELS, failOn: 'warning' })
-    .rotate().toColourspace('srgb').png().toBuffer();
+  // A bounded small output forces a full decode without retaining full-size pixels.
+  await sharp(input, { limitInputPixels: MAX_IMAGE_PIXELS, failOn: 'warning' })
+    .rotate().resize(1, 1, { fit: 'inside' }).raw().toBuffer();
   const id = crypto.randomUUID();
   const prefix = `updates/images/${id}`;
   const originalKey = `${prefix}/original.${format.ext}`;
   const original: ImageAsset = { key: originalKey, url: updatesR2.publicUrl(originalKey), width, height,
     contentType: format.contentType, bytes: input.length };
   const make = async (name: string, bound: number): Promise<{ asset: ImageAsset; data: Buffer }> => {
-    let pipeline = sharp(oriented);
+    let pipeline = sharp(input, { limitInputPixels: MAX_IMAGE_PIXELS, failOn: 'warning' }).rotate().toColourspace('srgb');
     if (crop) pipeline = pipeline.extract(crop);
     const { data, info } = await pipeline.resize({ width: bound, height: bound, fit: 'inside', withoutEnlargement: true })
       .webp({ quality: 90 }).toBuffer({ resolveWithObject: true });
@@ -62,12 +71,12 @@ export async function createImageRenditions(input: Buffer, crop?: ImageCrop): Pr
     return { data, asset: { key, url: updatesR2.publicUrl(key), width: info.width, height: info.height,
       contentType: 'image/webp', bytes: data.length } };
   };
-  const high = await make('high', 2560);
-  const display = await make('display', 1280);
-  const thumbnail = await make('thumbnail', 320);
   await updatesR2.putImmutableBuffer(originalKey, input, format.contentType);
-  for (const rendition of [high, display, thumbnail]) {
+  const assets: ImageAsset[] = [];
+  for (const [name, bound] of [['high', 2560], ['display', 1280], ['thumbnail', 320]] as const) {
+    const rendition = await make(name, bound);
     await updatesR2.putImmutableBuffer(rendition.asset.key, rendition.data, rendition.asset.contentType);
+    assets.push(rendition.asset);
   }
-  return { original, ...(crop ? { crop } : {}), high: high.asset, display: display.asset, thumbnail: thumbnail.asset };
+  return { original, ...(crop ? { crop } : {}), high: assets[0]!, display: assets[1]!, thumbnail: assets[2]! };
 }

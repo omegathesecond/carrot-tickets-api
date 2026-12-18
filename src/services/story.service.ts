@@ -1,4 +1,5 @@
-import { createImageRenditions, MAX_IMAGE_BYTES, type ImageCrop } from '@services/imageRenditions.service';
+import { type ImageCrop } from '@services/imageRenditions.service';
+import { finalizeImage } from '@services/imageFinalize.service';
 import { hasUploadedProfilePhoto } from '@utils/profilePhoto.util';
 import { ensureUsername } from '@utils/username.util';
 import { BuyerPresence } from '@models/buyerPresence.model';
@@ -89,17 +90,10 @@ export async function finalizeMediaOnStory(story: IStory, mediaKind: 'image' | '
   if (!story.media) throw new HttpError(400, 'No media to finalize on this story');
   if (mediaKind === 'image') {
     if (story.media.status === 'ready') return;
-    try {
-      const source = await updatesR2.getObjectBuffer(story.media.rawKey, MAX_IMAGE_BYTES);
-      const result = await createImageRenditions(source, story.media.crop);
-      story.media.image = { url: result.high.url, width: result.high.width, height: result.high.height, ...result };
-      story.media.status = 'ready'; story.media.error = undefined;
-      await story.save();
-    } catch (error) {
-      story.media.status = 'failed'; story.media.error = 'Image processing failed. Please retry.';
-      await story.save();
-      throw error;
-    }
+    await finalizeImage(Story, story._id, 'media', story.media.rawKey, story.media.crop);
+    const refreshed = await Story.findById(story._id);
+    if (!refreshed?.media) throw new HttpError(404, 'Story not found');
+    story.media = refreshed.media;
     return;
   }
   story.media.processingStep = 0;

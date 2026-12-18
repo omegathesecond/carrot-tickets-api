@@ -35,6 +35,8 @@ export const mediaSchema = new Schema({
   error: { type: String, maxlength: 500 },
   processingStep: { type: Number, min: 0, max: 7 },
   processingStartedAt: { type: Date },
+  imageClaimToken: { type: String },
+  imageClaimExpiresAt: { type: Date },
   transcodeClaimedAt: { type: Date },
   transcodeOwner: { type: String },
   transcodeClaims: { type: Number },

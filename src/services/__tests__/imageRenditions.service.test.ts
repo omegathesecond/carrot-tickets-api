@@ -45,3 +45,18 @@ it('propagates storage errors', async () => {
   put.mockRejectedValueOnce(new Error('storage unavailable'));
   await expect(createImageRenditions(input)).rejects.toThrow('storage unavailable');
 });
+
+
+it('applies crop coordinates after EXIF orientation', async () => {
+  const pixels = Buffer.alloc(40 * 20 * 3);
+  for (let y = 0; y < 20; y++) for (let x = 0; x < 40; x++) {
+    const offset = (y * 40 + x) * 3;
+    pixels[offset] = y < 10 ? 255 : 0;
+    pixels[offset + 2] = y < 10 ? 0 : 255;
+  }
+  const input = await sharp(pixels, { raw: { width: 40, height: 20, channels: 3 } }).jpeg({ quality: 100 }).withMetadata({ orientation: 6 }).toBuffer();
+  const result = await createImageRenditions(input, { left: 0, top: 0, width: 10, height: 40 });
+  const { data } = await sharp(objects.get(result.high.key)!).raw().toBuffer({ resolveWithObject: true });
+  expect([result.high.width, result.high.height]).toEqual([10, 40]);
+  expect(data[2]!).toBeGreaterThan(data[0]!);
+});
