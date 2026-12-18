@@ -471,3 +471,21 @@ it("uses only pending point grants for the points card clearing date", async () 
   expect(data.nextClearAt).toEqual(pointDate);
   expect(data.contributionSources.find(source => source.asset === "points")).toMatchObject({net: 20, introducedNet: 20});
 });
+
+it("isolates introduced-spending subtotals by organiser and uses current net rewards", async () => {
+  const policy = await growthPolicyAt();
+  const now = new Date();
+  const other = new mongoose.Types.ObjectId();
+  for (const [originVendor, current, gross] of [[vendorId, 12, 20], [String(other), 7, 7]] as const) {
+    const sourceKey = `settlement:${new mongoose.Types.ObjectId()}`;
+    const roles = [{role: "originator", vendorId: originVendor, bps: 4000}, {role: "event", vendorId, bps: 6000}];
+    await GrowthContribution.create({sourceKey, triggerKey: sourceKey, category: "accommodation", eventId, eventName: "Accommodation", policyKey: policy.key, earnedAt: now, clearAt: now, currency: "SZL", grossSpendCents: 1000, netSpendCents: 600, grossPoolCents: gross, netPoolCents: current, roles, grants: [{vendorId, asset: "points", roles: originVendor === vendorId ? ["originator", "event"] : ["event"], gross, current, cleared: false}], sourceUpdatedAt: now, processedAt: now, cancelled: false});
+    await withGrowthAccount(vendorId, "points", async (account, session) => {
+      await postGrowthJournal(account, session, {operationKey: `award:${sourceKey}`, sourceKey, roles: ["event"], kind: "award", amount: current, policyKey: policy.key, eventId: new mongoose.Types.ObjectId(eventId), eventName: "Accommodation", note: "Current net accommodation reward", postings: [{account: "programme", delta: -current}, {account: "pending", delta: current}]});
+    });
+  }
+  const data = await GrowthWalletQueryService.dashboard(vendorId, "Africa/Mbabane");
+  expect(data.stats.netPoints).toBe(19);
+  expect(data.contributionSources).toContainEqual({category: "accommodation", asset: "points", gross: 27, net: 19, introducedNet: 12});
+  expect((await GrowthWalletQueryService.dashboard(String(other), "Africa/Mbabane")).contributionSources).toEqual([]);
+});
