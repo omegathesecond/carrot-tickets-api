@@ -394,3 +394,41 @@ it("never awards real ticket sales made while the programme is deactivated", asy
   await clearSale(String(onSale.sale._id));
   expect((await GrowthAward.findOne({saleId:onSale.sale._id}).lean())?.grossPoints).toBe(20);
 });
+
+it("keeps source/status filters, deterministic sorting and CSV on the same earnings set", async () => {
+  const first = await sell(2);
+  const second = await sell(5);
+  await TicketRewardsService.processSale(String(first.sale._id));
+  await TicketRewardsService.processSale(String(second.sale._id));
+  const filters = { page: 1, limit: 1, source: "tickets" as const, asset: "points" as const, status: "pending", sort: "highest" as const, timeZone: "Africa/Mbabane" };
+  const result = await GrowthWalletQueryService.activity(vendorId, filters);
+  expect(result.total).toBe(2);
+  expect(result.entries).toHaveLength(1);
+  expect(result.entries[0]).toMatchObject({ kind: "award", source: "ticket", amount: 50 });
+  const next = await GrowthWalletQueryService.activity(vendorId, {...filters, page: 2});
+  expect(next.entries[0]).toMatchObject({ amount: 20 });
+  const csv = await GrowthWalletQueryService.exportActivity(vendorId, filters);
+  expect(csv).toContain("Date (Africa/Mbabane)");
+  expect(csv).toContain(result.entries[0]!.id);
+  expect(csv).toContain(next.entries[0]!.id);
+  expect(csv).not.toContain("clearing hold completed");
+  expect((await GrowthWalletQueryService.activity(vendorId, {...filters, source: "accommodation"})).total).toBe(0);
+  expect((await GrowthWalletQueryService.activity(String(new mongoose.Types.ObjectId()), filters)).total).toBe(0);
+});
+
+
+it("reports current award status consistently in history, filters and CSV", async () => {
+  const { sale } = await sell();
+  await TicketRewardsService.processSale(String(sale._id));
+  const input = { page: 1, limit: 20, timeZone: "Africa/Mbabane" };
+  let pending = await GrowthWalletQueryService.activity(vendorId, { ...input, status: "pending" });
+  expect(pending.entries.some(e => e.kind === "award" && e.status === "pending")).toBe(true);
+  await clearSale(String(sale._id));
+  pending = await GrowthWalletQueryService.activity(vendorId, { ...input, status: "pending" });
+  expect(pending.entries.some(e => e.kind === "award")).toBe(false);
+  const cleared = await GrowthWalletQueryService.activity(vendorId, { ...input, status: "cleared" });
+  expect(cleared.entries.some(e => e.kind === "award" && e.status === "cleared")).toBe(true);
+  const csv = await GrowthWalletQueryService.exportActivity(vendorId, { ...input, status: "cleared" });
+  expect(csv).toContain("cleared");
+  expect(csv).toContain(",award,cleared,ticket,");
+});

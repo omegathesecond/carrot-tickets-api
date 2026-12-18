@@ -33,7 +33,12 @@ import { GrowthAttributionService } from "./attribution.service";
 import { ContributionRewardsService } from "./contribution.service";
 import { growthIssuesFor } from "./issues.service";
 import { growthLevel } from "./levels.service";
+import { EARNINGS_SOURCES, SOURCE_CATEGORIES, STATUS_KINDS, reportingTimeZone, localMonth, localDayBoundary } from "./reporting.util";
 export interface GrowthActivityFilter {
+  timeZone?: string;
+  source?: typeof EARNINGS_SOURCES[number];
+  status?: string;
+  sort?: "newest" | "oldest" | "highest" | "lowest";
   page: number;
   limit: number;
   kind?: string;
@@ -43,7 +48,8 @@ export interface GrowthActivityFilter {
   to?: string;
 }
 export class GrowthWalletQueryService {
-  static async dashboard(vendorId: string) {
+  static async dashboard(vendorId: string, requestedTimeZone?: string) {
+    const timeZone = reportingTimeZone(requestedTimeZone);
     const [policy, terms] = await Promise.all([
       ticketPolicy(),
       contributionPolicy(),
@@ -208,14 +214,14 @@ export class GrowthWalletQueryService {
           { month: string; points: number; tickets: number }
         >();
         for (const a of awards) {
-          const month = a.earnedAt.toISOString().slice(0, 7);
+          const month = localMonth(a.earnedAt, timeZone);
           const m = months.get(month) ?? { month, points: 0, tickets: 0 };
           m.points += a.currentPoints;
           m.tickets += a.currentTicketCount;
           months.set(month, m);
         }
         for (const c of contributions) {
-          const month = c.earnedAt.toISOString().slice(0, 7);
+          const month = localMonth(c.earnedAt, timeZone);
           const m = months.get(month) ?? { month, points: 0, tickets: 0 };
           m.points += c.grants
             .filter(
@@ -364,6 +370,7 @@ export class GrowthWalletQueryService {
     ]);
     return {
       ...snapshot,
+      reportingTimeZone: timeZone,
       policy: {
         key: version.key,
         startsAt: terms.startsAt,
@@ -416,21 +423,61 @@ export class GrowthWalletQueryService {
       },
     };
   }
-  private static filter(
+  private static async filter(
     vendorId: string,
     input: GrowthActivityFilter,
-  ): FilterQuery<GrowthJournalRecord> {
+  ) {
+    const timeZone = reportingTimeZone(input.timeZone);
+    if ((input.sort === "highest" || input.sort === "lowest") && !input.asset) throw new HttpError(400, "Choose one reward asset before sorting amounts");
+    const vendor = new Types.ObjectId(vendorId);
+    const [sources, awards] = await Promise.all([
+      GrowthContribution.find({ "grants.vendorId": vendor }).select("sourceKey category grants").lean(),
+      GrowthAward.find({ vendorId: vendor }).select("saleId cleared currentPoints").lean(),
+    ]);
+    const awardStatus = (cleared: boolean, current: number) => current <= 0 ? "reversed" : cleared ? "cleared" : "pending";
+    const statusBySale = new Map(awards.map(a => [String(a.saleId), awardStatus(a.cleared, a.currentPoints)]));
+    const statusBySource = new Map<string, string>();
+    for (const source of sources) for (const grant of source.grants) {
+      if (String(grant.vendorId) === vendorId) statusBySource.set(`${source.sourceKey}:${grant.asset}`, awardStatus(grant.cleared, grant.current));
+    }
+    const sourceByKey = new Map(sources.map(row => [row.sourceKey, row.category]));
     const filter: FilterQuery<GrowthJournalRecord> = {
       vendorId: new Types.ObjectId(vendorId),
     };
     if (input.kind) filter.kind = input.kind;
     if (input.asset) filter.asset = input.asset;
+    const conditions: FilterQuery<GrowthJournalRecord>[] = [];
+    if (input.status) {
+      const kind = STATUS_KINDS[input.status];
+      if (!kind) throw new HttpError(400, "Unknown earnings status filter");
+      const awardConditions: FilterQuery<GrowthJournalRecord>[] = [];
+      for (const award of awards) if (statusBySale.get(String(award.saleId)) === input.status)
+        awardConditions.push({ saleId: award.saleId, sourceKey: { $exists: false } });
+      for (const [key, status] of statusBySource) if (status === input.status) {
+        const separator = key.lastIndexOf(":");
+        awardConditions.push({ sourceKey: key.slice(0, separator), asset: key.slice(separator + 1) as GrowthAsset });
+      }
+      if (input.status === "cleared") awardConditions.push({ sourceKey: /^exchange:/ });
+      conditions.push({ $or: [{ kind }, ...(awardConditions.length ? [{ kind: "award", $or: awardConditions }] : [])] });
+      if (input.status === "pending") conditions[conditions.length - 1] = { kind: "award", $or: awardConditions.length ? awardConditions : [{ _id: { $exists: false } }] };
+    }
+    if (input.source === "reversals") conditions.push({ kind: "reversal" });
+    else if (input.source === "redeemed") conditions.push({ kind: "fulfil" });
+    else if (input.source) {
+      const categories = SOURCE_CATEGORIES[input.source];
+      if (!categories) throw new HttpError(400, "Unknown earnings source filter");
+      const keys = sources.filter(row => categories.includes(row.category)).map(row => row.sourceKey);
+      conditions.push(input.source === "tickets"
+        ? { $or: [{ sourceKey: { $in: keys } }, { saleId: { $exists: true }, sourceKey: { $exists: false } }] }
+        : { sourceKey: { $in: keys } });
+    }
+    if (conditions.length) filter.$and = conditions;
     if (input.from || input.to)
       filter.createdAt = {
         ...(input.from
-          ? { $gte: new Date(input.from + "T00:00:00.000Z") }
+          ? { $gte: localDayBoundary(input.from, timeZone) }
           : {}),
-        ...(input.to ? { $lte: new Date(input.to + "T23:59:59.999Z") } : {}),
+        ...(input.to ? { $lt: localDayBoundary(input.to, timeZone, true) } : {}),
       };
     if (input.search) {
       const escaped = input.search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -440,28 +487,46 @@ export class GrowthWalletQueryService {
         { note: { $regex: escaped, $options: "i" } },
       ];
     }
-    return filter;
+    return { filter, sourceByKey, statusBySale, statusBySource, timeZone };
   }
   static async activity(vendorId: string, input: GrowthActivityFilter) {
     await ticketPolicy();
-    const filter = this.filter(vendorId, input);
+    const { filter, sourceByKey, statusBySale, statusBySource, timeZone } = await this.filter(vendorId, input);
+    const sort: Record<string, 1 | -1> = input.sort === "oldest" ? { createdAt: 1, _id: 1 }
+      : input.sort === "highest" ? { amount: -1, createdAt: -1, _id: -1 }
+      : input.sort === "lowest" ? { amount: 1, createdAt: -1, _id: -1 }
+      : { createdAt: -1, _id: -1 };
     const [rows, total] = await Promise.all([
       GrowthJournal.find(filter)
-        .sort({ createdAt: -1, _id: -1 })
+        .sort(sort)
         .skip((input.page - 1) * input.limit)
         .limit(input.limit)
         .lean(),
       GrowthJournal.countDocuments(filter),
     ]);
     return {
+      timeZone,
       entries: rows.map((r) => ({
         id: String(r._id),
         kind: r.kind,
+        status: (() => {
+          if (r.kind !== "award") return ({ clear: "cleared", reversal: "reversed", reserve: "reserved", fulfil: "redeemed", release: "released" } as Record<string, string>)[r.kind];
+          const status = r.sourceKey?.startsWith("exchange:") ? "cleared" : r.sourceKey ? statusBySource.get(`${r.sourceKey}:${r.asset}`) : statusBySale.get(String(r.saleId));
+          if (!status) throw new Error("Reward status metadata is missing; history is unavailable until repaired");
+          return status;
+        })(),
         asset: r.asset,
         amount: r.amount,
         postings: r.postings,
         roles: r.roles,
         sourceKey: r.sourceKey,
+        source: (() => {
+          if (!r.sourceKey) return r.saleId ? "ticket" : "redemption";
+          if (r.sourceKey.startsWith("exchange:")) return "credit exchange";
+          const category = sourceByKey.get(r.sourceKey);
+          if (!category) throw new Error("Reward source metadata is missing; history is unavailable until repaired");
+          return category;
+        })(),
         saleRef: r.saleRef,
         eventName: r.eventName,
         note: r.note,
@@ -488,8 +553,10 @@ export class GrowthWalletQueryService {
       ExportService.arrayToCSV([
         [
           "Journal reference",
-          "Date UTC",
+          `Date (${result.timeZone})`,
           "Kind",
+          "Status",
+          "Source",
           "Event",
           "Sale",
           "Amount (integer units)",
@@ -500,8 +567,10 @@ export class GrowthWalletQueryService {
         ],
         ...result.entries.map((e) => [
           e.id,
-          new Date(e.createdAt).toISOString(),
+          new Date(e.createdAt).toLocaleString("en-GB", { timeZone: result.timeZone }),
           e.kind,
+          e.status,
+          e.source,
           e.eventName,
           e.saleRef ?? "",
           e.amount,

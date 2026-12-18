@@ -25,7 +25,15 @@ const dates = Joi.string()
       ? helpers.error("any.invalid")
       : value,
   );
+import { EARNINGS_SOURCES, STATUS_KINDS, reportingTimeZone } from "@services/growthWallet/reporting.util";
+const timeZone = Joi.string().max(100).custom((value, helpers) => {
+  try { return reportingTimeZone(value); } catch { return helpers.error("any.invalid"); }
+});
 const activitySchema = Joi.object({
+  timeZone,
+  source: Joi.string().valid(...EARNINGS_SOURCES),
+  status: Joi.string().valid(...Object.keys(STATUS_KINDS)),
+  sort: Joi.string().valid("newest", "oldest", "highest", "lowest"),
   page: Joi.number().integer().min(1).max(100000).default(1),
   limit: Joi.number().integer().min(1).max(100).default(10),
   asset: Joi.string().valid(...GROWTH_ASSETS),
@@ -158,7 +166,7 @@ export class GrowthWalletController {
         if (action === "dashboard")
           return ApiResponseUtil.success(
             res,
-            await GrowthWalletQueryService.dashboard(vendorId),
+            await GrowthWalletQueryService.dashboard(vendorId, validate<{ timeZone?: string }>(Joi.object({ timeZone }), req.query).timeZone),
           );
         if (action === "sync")
           return ApiResponseUtil.success(
