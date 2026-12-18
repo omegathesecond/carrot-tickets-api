@@ -34,7 +34,7 @@ export function eligibility(source, current, crop) {
 async function main() {
   if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI is required');
   const limitArg = process.argv.find(arg => arg.startsWith('--limit='));
-  const limit = limitArg ? Number(limitArg.split('=')[1]) : 10000;
+  const limit = limitArg ? Number(limitArg.split('=')[1]) : 50000;
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid inventory limit');
   const client = new MongoClient(process.env.MONGODB_URI, {serverSelectionTimeoutMS: 20000, appName: 'carrot-read-only-image-inventory'});
   await client.connect();
@@ -82,6 +82,14 @@ async function main() {
             const currentLocation = location(ref.currentUrl);
             const sourceLocation = ref.sourceKey ? location(ref.sourceUrl) ?? (/^updates\//.test(ref.sourceKey) ? {store: 'updates', key: ref.sourceKey} : /^(buyers|vendors|events)\//.test(ref.sourceKey) ? {store: 'legacy', key: ref.sourceKey} : null) : null;
             if (ref.sourceKey && !sourceLocation) throw new Error('Unknown retained source storage');
+            // No distinct retained source can improve this reference. State the
+            // storage comparison explicitly, without inventing dimensions/hashes
+            // or claiming that bytes were read. Only potential recoveries need
+            // full source/current reads and a dimension/hash comparison.
+            if (!sourceLocation || (currentLocation && sourceLocation.store === currentLocation.store && sourceLocation.key === currentLocation.key)) {
+              console.log(JSON.stringify({...record, eligibility: sourceLocation ? 'same-stored-object-no-separate-original' : 'no-retained-original', readState: 'not-read-no-distinct-source'}));
+              return;
+            }
             const current = currentLocation ? await metadata(currentLocation.key, currentLocation.store) : null;
             const source = sourceLocation ? await metadata(sourceLocation.key, sourceLocation.store) : null;
             console.log(JSON.stringify({...record, current, source, eligibility: eligibility(source, current, ref.crop), ...(!currentLocation && {limitation: 'external-or-unrecognized-storage-url'})}));
