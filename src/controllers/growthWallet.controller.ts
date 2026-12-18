@@ -100,10 +100,34 @@ function owner(req: Request): string {
   return vendorId;
 }
 export class GrowthWalletController {
+  static eventActivity(exportCsv: boolean) {
+    return async (req: Request, res: Response) => {
+      try {
+        assertGrowthEnabled();
+        const eventId = hexId(requireRouteParam(req, "eventId"));
+        if (!eventId) throw new HttpError(400, "Invalid event reference");
+        const event = await Event.findById(eventId).select("vendorId").lean();
+        if (!event?.vendorId) throw new HttpError(404, "Organiser event not found");
+        const vendorId = String(event.vendorId);
+        const preferences = await ReportingPreferencesService.require(vendorId);
+        const { timeZone: _ignoredTimeZone, ...reportQuery } = req.query;
+        const filter = validate<Parameters<typeof GrowthWalletQueryService.activity>[1]>(activitySchema, reportQuery);
+        filter.timeZone = preferences.timeZone;
+        filter.eventId = eventId;
+        if (exportCsv) {
+          const csv = await GrowthWalletQueryService.exportActivity(vendorId, filter);
+          return res.type("text/csv").setHeader("Content-Disposition", 'attachment; filename="carrot-event-rewards-ledger.csv"').send(csv);
+        }
+        return ApiResponseUtil.success(res, await GrowthWalletQueryService.activity(vendorId, filter));
+      } catch (error) {
+        return failWithHttpError(res, error, "Event reward history failed");
+      }
+    };
+  }
   static async searchEvents(req: Request, res: Response) {
     try {
-      const { search } = validate<{ search: string }>(
-        Joi.object({ search: Joi.string().trim().max(100).allow("").default("") }).unknown(false),
+      const { search, page } = validate<{ search: string; page: number }>(
+        Joi.object({ search: Joi.string().trim().max(100).allow("").default(""), page: Joi.number().integer().min(1).max(10000).default(1) }).unknown(false),
         req.query,
       );
       const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -117,8 +141,8 @@ export class GrowthWalletController {
       const events = await Event.find({ vendorId: { $exists: true, $ne: null }, ...(search ? { $or: conditions } : {}) })
         .select("name eventId vendorId posterUrl eventDate venue status currency")
         .populate("vendorId", "businessName")
-        .sort({ eventDate: -1, _id: -1 }).limit(50).lean();
-      return ApiResponseUtil.success(res, { events });
+        .sort({ eventDate: -1, _id: -1 }).skip((page - 1) * 50).limit(51).lean();
+      return ApiResponseUtil.success(res, { events: events.slice(0, 50), page, hasMore: events.length > 50 });
     } catch (error) {
       return failWithHttpError(res, error, "Event search failed");
     }

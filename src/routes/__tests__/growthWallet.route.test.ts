@@ -84,6 +84,20 @@ async function earn() {
     new Date(Date.now() + 120000),
   );
 }
+it("limits super-admin event history and CSV to the selected event", async () => {
+  await earn();
+  const other = await Event.create({ vendorId, name: "Other event", venue: "Test", status: EventStatus.COMPLETED, eventDate: new Date(), startTime: new Date(), endTime: new Date() });
+  const admin = await signAdminSessionToken();
+  const base = "/api/tickets/growth-wallet/admin/events";
+  await request(app).get(`${base}/${eventId}/activity`).set(auth()).expect(403);
+  const selected = await request(app).get(`${base}/${eventId}/activity`).set("Authorization", `Bearer ${admin}`).expect(200);
+  expect(selected.body.data.total).toBeGreaterThan(0);
+  const empty = await request(app).get(`${base}/${other._id}/activity`).set("Authorization", `Bearer ${admin}`).expect(200);
+  expect(empty.body.data.total).toBe(0);
+  const csv = await request(app).get(`${base}/${eventId}/activity/export`).set("Authorization", `Bearer ${admin}`).expect(200);
+  expect(csv.text).toContain("Dev Route Concert");
+  expect(csv.text).not.toContain("Other event");
+});
 it("requires a current owner session and refuses staff despite sales permissions", async () => {
   await request(app).get("/api/tickets/growth-wallet").expect(401);
   const staff = await signStaffSessionToken(vendorId, [
