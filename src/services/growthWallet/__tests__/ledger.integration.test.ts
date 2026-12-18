@@ -400,7 +400,7 @@ it("keeps source/status filters, deterministic sorting and CSV on the same earni
   const second = await sell(5);
   await clearSale(String(first.sale._id));
   await clearSale(String(second.sale._id));
-  const filters = { page: 1, limit: 1, source: "tickets" as const, status: "pending", sort: "highest" as const, timeZone: "Africa/Mbabane" };
+  const filters = { page: 1, limit: 1, source: "tickets" as const, asset: "points" as const, status: "pending", sort: "highest" as const, timeZone: "Africa/Mbabane" };
   const result = await GrowthWalletQueryService.activity(vendorId, filters);
   expect(result.total).toBe(2);
   expect(result.entries).toHaveLength(1);

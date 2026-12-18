@@ -428,6 +428,7 @@ export class GrowthWalletQueryService {
     input: GrowthActivityFilter,
   ) {
     const timeZone = reportingTimeZone(input.timeZone);
+    if ((input.sort === "highest" || input.sort === "lowest") && !input.asset) throw new HttpError(400, "Choose one reward asset before sorting amounts");
     const sources = await GrowthContribution.find({ "grants.vendorId": new Types.ObjectId(vendorId) }).select("sourceKey category").lean();
     const sourceByKey = new Map(sources.map(row => [row.sourceKey, row.category]));
     const filter: FilterQuery<GrowthJournalRecord> = {
