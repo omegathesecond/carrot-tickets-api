@@ -1,0 +1,47 @@
+import sharp from 'sharp';
+import { createImageRenditions, MAX_IMAGE_BYTES } from '../imageRenditions.service';
+
+const objects = new Map<string, Buffer>();
+const put = jest.fn(async (key: string, data: Buffer, _contentType: string) => { objects.set(key, Buffer.from(data)); });
+jest.mock('@utils/updatesR2', () => ({ updatesR2: {
+  publicUrl: (key: string) => `https://cdn.example/${key}`,
+  putImmutableBuffer: (...args: [string, Buffer, string]) => put(...args),
+} }));
+
+beforeEach(() => { objects.clear(); put.mockClear(); });
+
+it('preserves exact original and crops derivatives without enlarging', async () => {
+  const input = await sharp({ create: { width: 120, height: 80, channels: 3, background: '#fe2010' } }).jpeg().toBuffer();
+  const result = await createImageRenditions(input, { left: 10, top: 5, width: 60, height: 40 });
+  expect(objects.get(result.original.key)).toEqual(input);
+  expect(result.crop).toEqual({ left: 10, top: 5, width: 60, height: 40 });
+  for (const asset of [result.high, result.display, result.thumbnail]) {
+    expect([asset.width, asset.height]).toEqual([60, 40]);
+    expect((await sharp(objects.get(asset.key)!).metadata()).format).toBe('webp');
+  }
+  expect(new Set([...objects.keys()]).size).toBe(4);
+  const second = await createImageRenditions(input);
+  expect(second.original.key).not.toBe(result.original.key);
+});
+
+it('auto-orients pixels while retaining original bytes', async () => {
+  const input = await sharp({ create: { width: 40, height: 20, channels: 3, background: 'red' } }).jpeg().withMetadata({ orientation: 6 }).toBuffer();
+  const result = await createImageRenditions(input);
+  expect([result.original.width, result.original.height]).toEqual([20, 40]);
+  expect([result.high.width, result.high.height]).toEqual([20, 40]);
+  expect(objects.get(result.original.key)).toEqual(input);
+});
+
+it('rejects invalid data, oversized input and invalid crops before storage', async () => {
+  await expect(createImageRenditions(Buffer.from('not an image'))).rejects.toThrow();
+  await expect(createImageRenditions(Buffer.alloc(MAX_IMAGE_BYTES + 1))).rejects.toThrow();
+  const input = await sharp({ create: { width: 10, height: 10, channels: 3, background: 'red' } }).png().toBuffer();
+  await expect(createImageRenditions(input, { left: 5, top: 0, width: 6, height: 1 })).rejects.toThrow('Invalid image crop');
+  expect(put).not.toHaveBeenCalled();
+});
+
+it('propagates storage errors', async () => {
+  const input = await sharp({ create: { width: 10, height: 10, channels: 3, background: 'red' } }).png().toBuffer();
+  put.mockRejectedValueOnce(new Error('storage unavailable'));
+  await expect(createImageRenditions(input)).rejects.toThrow('storage unavailable');
+});

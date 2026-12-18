@@ -38,6 +38,9 @@ export const updatesR2 = {
   async putBuffer(key: string, buffer: Buffer, contentType: string): Promise<void> {
     await getClient().send(new PutObjectCommand({ Bucket: bucket(), Key: key, Body: buffer, ContentType: contentType }));
   },
+  async putImmutableBuffer(key: string, buffer: Buffer, contentType: string): Promise<void> {
+    await getClient().send(new PutObjectCommand({ Bucket: bucket(), Key: key, Body: buffer, ContentType: contentType, IfNoneMatch: '*' }));
+  },
   async getObjectBuffer(key: string): Promise<Buffer> {
     const res = await getClient().send(new GetObjectCommand({ Bucket: bucket(), Key: key }));
     const chunks: Buffer[] = [];
