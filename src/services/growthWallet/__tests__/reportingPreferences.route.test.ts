@@ -48,9 +48,9 @@ it("gates reports without settings and uses saved ZAR timezone rather than the d
   expect(required).toHaveBeenCalledTimes(4);
 });
 it("returns nullable setup state without attributing months to the device timezone", async () => {
-  jest.spyOn(ReportingPreferencesService, "get").mockResolvedValue(prefs);
+  jest.spyOn(ReportingPreferencesService, "get").mockResolvedValue(null);
   const dashboard = jest.spyOn(GrowthWalletQueryService, "dashboard").mockResolvedValue({balance: {available: 17}, months: null} as any);
   const res = await call("dashboard", {query: {timeZone: "UTC"}});
-  expect(dashboard).toHaveBeenCalledWith(vendorId, prefs.timeZone);
-  expect(res.json.mock.calls[0][0].data).toMatchObject({reportingPreferences: prefs, balance: {available: 17}, months: null});
+  expect(dashboard).toHaveBeenCalledWith(vendorId, null);
+  expect(res.json.mock.calls[0][0].data).toMatchObject({reportingPreferences: null, balance: {available: 17}, months: null});
 });
