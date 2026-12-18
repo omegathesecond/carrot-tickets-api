@@ -17,6 +17,9 @@ import { GROWTH_ASSETS } from "@interfaces/growthWallet.interface";
 import { GrowthAttributionService } from "@services/growthWallet/attribution.service";
 import { GrowthAdminService } from "@services/growthWallet/admin.service";
 import { assertGrowthEnabled } from "@services/growthWallet/policy.service";
+import { Event } from "@models/event.model";
+import { Vendor } from "@models/vendor.model";
+import { Types } from "mongoose";
 
 const id = Joi.string().hex().length(24).required();
 const dates = Joi.string()
@@ -97,6 +100,29 @@ function owner(req: Request): string {
   return vendorId;
 }
 export class GrowthWalletController {
+  static async searchEvents(req: Request, res: Response) {
+    try {
+      const { search } = validate<{ search: string }>(
+        Joi.object({ search: Joi.string().trim().max(100).allow("").default("") }).unknown(false),
+        req.query,
+      );
+      const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const expression = new RegExp(escaped, "i");
+      const vendors = search ? await Vendor.find({ businessName: expression }).select("_id").lean() : [];
+      const conditions: Record<string, unknown>[] = [
+        { name: expression }, { eventId: expression },
+        { vendorId: { $in: vendors.map(vendor => vendor._id) } },
+      ];
+      if (Types.ObjectId.isValid(search) && search.length === 24) conditions.push({ _id: new Types.ObjectId(search) });
+      const events = await Event.find({ vendorId: { $exists: true, $ne: null }, ...(search ? { $or: conditions } : {}) })
+        .select("name eventId vendorId posterUrl eventDate venue status currency")
+        .populate("vendorId", "businessName")
+        .sort({ eventDate: -1, _id: -1 }).limit(50).lean();
+      return ApiResponseUtil.success(res, { events });
+    } catch (error) {
+      return failWithHttpError(res, error, "Event search failed");
+    }
+  }
   static handle(
     action:
       | "preferences-get"

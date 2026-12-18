@@ -8,6 +8,7 @@ import {
 import {
   signVendorSessionToken,
   signStaffSessionToken,
+  signAdminSessionToken,
 } from "@/__tests__/helpers/auth";
 import { Vendor } from "@models/vendor.model";
 import { Event } from "@models/event.model";
@@ -56,6 +57,19 @@ afterAll(async () => {
   await disconnectTestDb();
 });
 const auth = () => ({ Authorization: `Bearer ${token}` });
+it("restricts cross-organizer event search to super admins and searches event and organizer identifiers literally", async () => {
+  const url = "/api/tickets/growth-wallet/admin/events";
+  await request(app).get(url).expect(401);
+  await request(app).get(url).set(auth()).expect(403);
+  const admin = await signAdminSessionToken();
+  for (const search of ["Dev Route", "Route Growth", eventId]) {
+    const response = await request(app).get(url).query({ search }).set("Authorization", `Bearer ${admin}`).expect(200);
+    expect(response.body.data.events.map((event: { _id: string }) => event._id)).toContain(eventId);
+  }
+  const literal = await request(app).get(url).query({ search: ".*" }).set("Authorization", `Bearer ${admin}`).expect(200);
+  expect(literal.body.data.events).toHaveLength(0);
+  await request(app).get(url).query({ search: ["one", "two"] }).set("Authorization", `Bearer ${admin}`).expect(400);
+});
 async function earn() {
   const { sale } = await TicketService.sellTickets({
     vendorId,
