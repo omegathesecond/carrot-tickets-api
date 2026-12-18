@@ -43,3 +43,11 @@ test('downloads the selected high-resolution crop for a new profile post', async
   setPost({ ...post(), authorType: 'buyer', media: [{ status: 'ready', rawKey: 'buyers/bbbbbbbbbbbbbbbbbbbbbbbb/avatar/originals/private.jpg', image: { url: 'https://example.test/avatar', high: { key } } }] });
   await expect(resolveDownloadMedia(id, 0, 'home', actor)).resolves.toEqual({ kind: 'image', key, source: 'avatar' });
 });
+
+test('downloads only the published high crop of a social image, never its private original', async () => {
+  const key = 'updates/images/12345678-1234-1234-1234-123456789abc/high.webp';
+  setPost({...post(), media: [{status: 'ready', rawKey: 'updates/raw/private.jpg', crop: {left: 10, top: 10, width: 20, height: 20}, image: {url: 'https://example.test/high.webp', high: {key}}}]});
+  await expect(resolveDownloadMedia(id, 0, 'home', actor)).resolves.toEqual({kind: 'image', key, source: 'updates'});
+  setPost({...post(), media: [{status: 'ready', rawKey: 'updates/raw/private.jpg', image: {url: 'https://example.test/high.webp', high: {key: 'updates/images/originals/private.jpg'}}}]});
+  await expect(resolveDownloadMedia(id, 0, 'home', actor)).rejects.toMatchObject({statusCode: 404});
+});
