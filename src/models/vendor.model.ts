@@ -181,7 +181,10 @@ const vendorSchema = new Schema<IVendor>({
       }
     },
     tickets: {
-      reportingPreferences: {type: new Schema({currency: {type: String, enum: ["SZL", "ZAR"], required: true}, timeZone: {type: String, required: true, maxlength: 100}}, {_id: false}), default: undefined},
+      reportingPreferences: {
+        type: new Schema({ currency: { type: String, enum: ["SZL", "ZAR"], required: true }, timeZone: { type: String, required: true } }, { _id: false }),
+        default: undefined
+      },
       enabled: {
         type: Boolean,
         default: true

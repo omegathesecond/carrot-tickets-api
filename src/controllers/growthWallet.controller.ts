@@ -1,4 +1,3 @@
-import { GrowthReportingPreferencesService, GrowthReportingPreferences } from "@services/growthWallet/reportingPreferences.service";
 import { growthPolicyInputSchema, publishGrowthPolicy } from "@services/growthWallet/policy.service";
 import { Request, Response } from "express";
 import Joi from "joi";
@@ -9,6 +8,7 @@ import {
 } from "@utils/controllerHelpers.util";
 import { ApiResponseUtil } from "@utils/apiResponse.util";
 import { HttpError } from "@utils/httpError.util";
+import { ReportingPreferencesService, ReportingPreferences } from "@services/growthWallet/reportingPreferences.service";
 import { GrowthAudienceService } from "@services/growthWallet/audience.service";
 import { GrowthWalletQueryService } from "@services/growthWallet/query.service";
 import { GrowthRedemptionService } from "@services/growthWallet/redemption.service";
@@ -99,10 +99,10 @@ function owner(req: Request): string {
 export class GrowthWalletController {
   static handle(
     action:
+      | "preferences-get"
+      | "preferences-save"
       | "dashboard"
       | "audience"
-      | "reporting-preferences"
-      | "save-reporting-preferences"
       | "activity"
       | "export"
       | "sync"
@@ -115,6 +115,11 @@ export class GrowthWalletController {
     return async (req: Request, res: Response) => {
       try {
         const vendorId = owner(req);
+        if (action === "preferences-get") return ApiResponseUtil.success(res, { preferences: await ReportingPreferencesService.get(vendorId) });
+        if (action === "preferences-save") {
+          const preferences = validate<ReportingPreferences>(Joi.object({ currency: Joi.string().valid("SZL", "ZAR").required(), timeZone: timeZone.required() }).unknown(false), req.body);
+          return ApiResponseUtil.success(res, { preferences: await ReportingPreferencesService.save(vendorId, preferences) });
+        }
         if (action === "link-status") {
           const target = hexId(requireRouteParam(req, "id"));
           if (!target) throw new HttpError(400, "Invalid invitation reference");
@@ -168,20 +173,13 @@ export class GrowthWalletController {
             ),
           );
         }
-        if (action === "reporting-preferences") return ApiResponseUtil.success(res, {preferences: await GrowthReportingPreferencesService.get(vendorId)});
-        if (action === "save-reporting-preferences") {
-          const input = validate<GrowthReportingPreferences>(Joi.object({currency: Joi.string().valid("SZL", "ZAR").required(), timeZone: timeZone.required()}), req.body);
-          return ApiResponseUtil.success(res, {preferences: await GrowthReportingPreferencesService.save(vendorId, input)});
-        }
         if (action === "audience") {
-          const preferences = await GrowthReportingPreferencesService.require(vendorId);
-          const report = await GrowthAudienceService.report(vendorId, preferences.timeZone);
-          return ApiResponseUtil.success(res, {...report, currency: preferences.currency});
+          const preferences = await ReportingPreferencesService.require(vendorId);
+          return ApiResponseUtil.success(res, { ...await GrowthAudienceService.report(vendorId, preferences.timeZone), currency: preferences.currency });
         }
         if (action === "dashboard") {
-          const preferences = await GrowthReportingPreferencesService.get(vendorId);
-          const dashboard = await GrowthWalletQueryService.dashboard(vendorId, preferences?.timeZone);
-          return ApiResponseUtil.success(res, {...dashboard, reportingPreferences: preferences});
+          const preferences = await ReportingPreferencesService.get(vendorId);
+          return ApiResponseUtil.success(res, { ...await GrowthWalletQueryService.dashboard(vendorId, preferences?.timeZone ?? null), reportingPreferences: preferences });
         }
         if (action === "sync")
           return ApiResponseUtil.success(
@@ -206,10 +204,12 @@ export class GrowthWalletController {
             await GrowthRedemptionService.cancel(vendorId, requestId),
           );
         }
+        const preferences = await ReportingPreferencesService.require(vendorId);
+        const { timeZone: _ignoredTimeZone, ...reportQuery } = req.query;
         const filter = validate<
           Parameters<typeof GrowthWalletQueryService.activity>[1]
-        >(activitySchema, req.query);
-        filter.timeZone = (await GrowthReportingPreferencesService.require(vendorId)).timeZone;
+        >(activitySchema, reportQuery);
+        filter.timeZone = preferences.timeZone;
         if (action === "export") {
           const csv = await GrowthWalletQueryService.exportActivity(
             vendorId,
