@@ -48,8 +48,8 @@ export interface GrowthActivityFilter {
   to?: string;
 }
 export class GrowthWalletQueryService {
-  static async dashboard(vendorId: string, requestedTimeZone?: string) {
-    const timeZone = reportingTimeZone(requestedTimeZone);
+  static async dashboard(vendorId: string, requestedTimeZone?: string | null) {
+    const timeZone = requestedTimeZone === null ? null : reportingTimeZone(requestedTimeZone);
     const [policy, terms] = await Promise.all([
       ticketPolicy(),
       contributionPolicy(),
@@ -213,15 +213,15 @@ export class GrowthWalletQueryService {
           string,
           { month: string; points: number; tickets: number }
         >();
-        for (const a of awards) {
-          const month = localMonth(a.earnedAt, timeZone);
+        for (const a of timeZone ? awards : []) {
+          const month = localMonth(a.earnedAt, timeZone!);
           const m = months.get(month) ?? { month, points: 0, tickets: 0 };
           m.points += a.currentPoints;
           m.tickets += a.currentTicketCount;
           months.set(month, m);
         }
-        for (const c of contributions) {
-          const month = localMonth(c.earnedAt, timeZone);
+        for (const c of timeZone ? contributions : []) {
+          const month = localMonth(c.earnedAt, timeZone!);
           const m = months.get(month) ?? { month, points: 0, tickets: 0 };
           m.points += c.grants
             .filter(
@@ -370,7 +370,9 @@ export class GrowthWalletQueryService {
     ]);
     return {
       ...snapshot,
+      months: timeZone ? snapshot.months : null,
       reportingTimeZone: timeZone,
+      monthlyReportingAvailable: timeZone !== null,
       policy: {
         key: version.key,
         startsAt: terms.startsAt,
