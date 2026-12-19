@@ -12,12 +12,12 @@ import { resellerSaleSchema } from '@validators/reseller.validator';
 const app = express(); app.use(express.json()); app.use('/reseller', router);
 const body = { eventId: '64b000000000000000000001', items: [{ ticketTypeId: '64b000000000000000000002', quantity: 1 }], paymentMethod: 'cash', couponCode: 'ct-test' };
 afterEach(() => jest.restoreAllMocks());
-it('quotes a coupon without requiring the sale total and normalizes its code', async () => {
+it.each(['ct-test', '9abcdef'])('quotes coupon %s without requiring the sale total and normalizes its code', async couponCode => {
   (operatorMayActOnEvent as jest.Mock).mockResolvedValue(true);
   const quote = jest.spyOn(ResellerSaleService, 'quote').mockResolvedValue({ amountCharged: 50 } as any);
-  const res = await request(app).post('/reseller/sales/quote').send(body);
+  const res = await request(app).post('/reseller/sales/quote').send({ ...body, couponCode });
   expect(res.status).toBe(200);
-  expect(quote).toHaveBeenCalledWith(expect.objectContaining({ couponCode: 'CT-TEST' }));
+  expect(quote).toHaveBeenCalledWith(expect.objectContaining({ couponCode: couponCode.toUpperCase() }));
 });
 it('refuses coupons for an unassigned event before lookup', async () => {
   (operatorMayActOnEvent as jest.Mock).mockResolvedValue(false);

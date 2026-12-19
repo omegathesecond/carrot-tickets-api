@@ -108,7 +108,17 @@ export class EventCouponService {
    * basket. Split that line so ticket prices, refunds, revenue and fees all
    * use the actual paid price rather than an average or the original price. */
   static async apply(eventId: string, code: string, lines: ResolvedLine[]): Promise<CouponSnapshot> {
-    const coupon = await EventCoupon.findOne({ eventId, code: code.trim().toUpperCase() });
+    const normalized = code.trim().toUpperCase();
+    let coupon: IEventCoupon | null;
+    if (/^[A-F0-9]{7}$/.test(normalized)) {
+      // Include used/disabled coupons when checking uniqueness: redemption must
+      // never make an ambiguous ending silently identify a different coupon.
+      const matches = await EventCoupon.find({ eventId, code: { $regex: `^CT-[A-F0-9]{9}${normalized}$` } }).limit(2);
+      if (matches.length > 1) throw new HttpError(400, 'More than one coupon has those last 7 characters. Enter the full coupon code.');
+      coupon = matches[0] ?? null;
+    } else {
+      coupon = await EventCoupon.findOne({ eventId, code: normalized });
+    }
     this.assertEnabled(coupon);
     if (coupon.saleId) {
       const sale = await TicketSale.findById(coupon.saleId).select('paymentStatus');
