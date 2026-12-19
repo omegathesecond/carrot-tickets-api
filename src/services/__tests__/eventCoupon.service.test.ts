@@ -82,10 +82,10 @@ describe('printed coupon endings', () => {
     return { ...f, couponCode };
   }
 
-  it('accepts the last seven characters, normalizes input and returns the full code', async () => {
+  it.each([5, 6, 7])('accepts the last %i characters, normalizes input and returns the full code', async length => {
     const f = await suffixFixture();
     const full = await resolveCart({ ...f, method: PaymentMethod.MTN_MOMO });
-    const short = await resolveCart({ ...f, couponCode: ' 9abcdef ', method: PaymentMethod.MTN_MOMO });
+    const short = await resolveCart({ ...f, couponCode: ` ${f.couponCode.slice(-length).toLowerCase()} `, method: PaymentMethod.MTN_MOMO });
     expect(short.coupon).toEqual(full.coupon);
     expect(short.amountCharged).toBe(full.amountCharged);
     expect(short.coupon!.code).toBe(f.couponCode);
@@ -103,16 +103,16 @@ describe('printed coupon endings', () => {
     expect(String((await resolveCart(input)).coupon!.couponId)).toBe(String(otherCoupon._id));
   });
 
-  it.each(['available', 'disabled', 'used'] as const)('rejects ambiguous endings even when the second coupon is %s; full codes still work', async state => {
+  it.each([5, 6, 7])('rejects ambiguous %i-character endings, counting used and disabled coupons; full codes still work', async length => {
     const f = await suffixFixture();
     await EventCoupon.create({ eventId: f.eventId, vendorId: f.vendorId, code: 'CT-FFFFFFFFF9ABCDEF', discountType: 'fixed', discountValue: 10,
-      disabled: state === 'disabled', saleId: state === 'used' ? new mongoose.Types.ObjectId() : null });
-    await expect(resolveCart({ ...f, couponCode: '9ABCDEF', method: PaymentMethod.MTN_MOMO })).rejects.toThrow(/Enter the full coupon code/);
+      disabled: true, saleId: new mongoose.Types.ObjectId() });
+    await expect(resolveCart({ ...f, couponCode: f.couponCode.slice(-length), method: PaymentMethod.MTN_MOMO })).rejects.toThrow(/Enter the last 7 characters or the full coupon code/);
     await expect(resolveCart({ ...f, method: PaymentMethod.MTN_MOMO })).resolves.toMatchObject({ coupon: { code: f.couponCode } });
     expect(await TicketSale.countDocuments()).toBe(0);
   });
 
-  it.each(['ABCDEF', '89ABCDEF', '.......', '9ABCDE.', '9ABCDEF$'])('rejects unsupported or regex-like input %s', async couponCode => {
+  it.each(['CDEF', '89ABCDEF', '.......', '9ABCDE.', '9ABCDEF$'])('rejects unsupported or regex-like input %s', async couponCode => {
     const f = await suffixFixture();
     await expect(resolveCart({ ...f, couponCode, method: PaymentMethod.MTN_MOMO })).rejects.toThrow(/not valid for this event/);
   });
