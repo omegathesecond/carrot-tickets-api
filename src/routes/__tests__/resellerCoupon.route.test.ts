@@ -12,7 +12,7 @@ import { resellerSaleSchema } from '@validators/reseller.validator';
 const app = express(); app.use(express.json()); app.use('/reseller', router);
 const body = { eventId: '64b000000000000000000001', items: [{ ticketTypeId: '64b000000000000000000002', quantity: 1 }], paymentMethod: 'cash', couponCode: 'ct-test' };
 afterEach(() => jest.restoreAllMocks());
-it.each(['ct-test', '9abcdef', 'abcdef', 'bcdef'])('quotes coupon %s without requiring the sale total and normalizes its code', async couponCode => {
+it.each(['ct-test', '9abcdef', 'abcdef', 'bcdef', 'cdef'])('quotes coupon %s without requiring the sale total and normalizes its code', async couponCode => {
   (operatorMayActOnEvent as jest.Mock).mockResolvedValue(true);
   const quote = jest.spyOn(ResellerSaleService, 'quote').mockResolvedValue({ amountCharged: 50 } as any);
   const res = await request(app).post('/reseller/sales/quote').send({ ...body, couponCode });

@@ -110,11 +110,11 @@ export class EventCouponService {
   static async apply(eventId: string, code: string, lines: ResolvedLine[]): Promise<CouponSnapshot> {
     const normalized = code.trim().toUpperCase();
     let coupon: IEventCoupon | null;
-    if (/^[A-F0-9]{5,7}$/.test(normalized)) {
+    if (/^[A-F0-9]{4,7}$/.test(normalized)) {
       // Include used/disabled coupons when checking uniqueness: redemption must
       // never make an ambiguous ending silently identify a different coupon.
       const matches = await EventCoupon.find({ eventId, code: { $regex: `^CT-[A-F0-9]{${16 - normalized.length}}${normalized}$` } }).limit(2);
-      if (matches.length > 1) throw new HttpError(400, 'More than one coupon has that ending. Enter the last 7 characters or the full coupon code.');
+      if (matches.length > 1) throw new HttpError(400, 'More than one coupon has that ending. Enter the last 6 or 7 characters, or the full coupon code.');
       coupon = matches[0] ?? null;
     } else {
       coupon = await EventCoupon.findOne({ eventId, code: normalized });
