@@ -1,4 +1,4 @@
-import mongoose, { FilterQuery, Types } from "mongoose";
+import mongoose, { ClientSession, FilterQuery, Types } from "mongoose";
 import {
   GrowthAccount,
   GrowthAward,
@@ -48,6 +48,43 @@ export interface GrowthActivityFilter {
   from?: string;
   to?: string;
 }
+type AccountBuckets = {pending: number; available: number; reserved: number; redeemed: number};
+function reconcileAsset(asset: GrowthAsset, account: AccountBuckets | undefined, ledger: Array<{bucket: string; total: number}>, entitlement: number) {
+  if (ledger.some(row => !Number.isSafeInteger(row.total) || (row.bucket !== "programme" && !GROWTH_BUCKETS.includes(row.bucket as typeof GROWTH_BUCKETS[number]))) || ledger.reduce((sum, row) => sum + row.total, 0) !== 0) throw new Error("Growth journal is unbalanced");
+  const balance: AccountBuckets = {pending: 0, available: 0, reserved: 0, redeemed: 0};
+  for (const bucket of GROWTH_BUCKETS) {
+    balance[bucket] = account?.[bucket] ?? 0;
+    if (!Number.isSafeInteger(balance[bucket]) || balance[bucket] !== (ledger.find(row => row.bucket === bucket)?.total ?? 0)) throw new Error("Growth ledger reconciliation failed; balance is unavailable until repaired");
+  }
+  if (!Number.isSafeInteger(entitlement) || entitlement !== balance.pending + balance.available + balance.reserved + balance.redeemed) throw new Error("Growth entitlement reconciliation failed; balance is unavailable until repaired");
+  return {asset, ...balance, available: Math.max(0, balance.available), debt: Math.max(0, -balance.available)};
+}
+async function allBalances(session: ClientSession) {
+  const accounts = await GrowthAccount.find({}).session(session).lean();
+  const ledger = await GrowthJournal.aggregate<{_id: {vendorId: Types.ObjectId; asset: GrowthAsset; bucket: string}; total: number}>([{$unwind: "$postings"}, {$group: {_id: {vendorId: "$vendorId", asset: "$asset", bucket: "$postings.account"}, total: {$sum: "$postings.delta"}}}]).session(session).option({maxTimeMS: 30000});
+  const awards = await GrowthAward.aggregate<{_id: Types.ObjectId; total: number}>([{$group: {_id: "$vendorId", total: {$sum: "$currentPoints"}}}]).session(session).option({maxTimeMS: 30000});
+  const grants = await GrowthContribution.aggregate<{_id: {vendorId: Types.ObjectId; asset: GrowthAsset}; total: number}>([{$unwind: "$grants"}, {$group: {_id: {vendorId: "$grants.vendorId", asset: "$grants.asset"}, total: {$sum: "$grants.current"}}}]).session(session).option({maxTimeMS: 30000});
+  const exchanges = await GrowthDelivery.aggregate<{_id: {vendorId: Types.ObjectId; asset: GrowthAsset}; total: number}>([{$match: {kind: "credit-exchange"}}, {$group: {_id: {vendorId: "$vendorId", asset: "$asset"}, total: {$sum: "$amount"}}}]).session(session).option({maxTimeMS: 30000});
+  const perAccount = new Map<string, {asset: GrowthAsset; account?: AccountBuckets; ledger: Array<{bucket: string; total: number}>; entitlement: number}>();
+  function entry(vendorId: Types.ObjectId, asset: GrowthAsset) {
+    if (!Types.ObjectId.isValid(vendorId) || !GROWTH_ASSETS.includes(asset)) throw new Error("Invalid growth account identity or asset");
+    const key = `${vendorId}:${asset}`;
+    if (!perAccount.has(key)) perAccount.set(key, {asset, ledger: [], entitlement: 0});
+    return perAccount.get(key)!;
+  }
+  for (const account of accounts) {const row = entry(account.vendorId, account.asset); if (row.account) throw new Error("Duplicate growth account"); row.account = account;}
+  for (const row of ledger) entry(row._id.vendorId, row._id.asset).ledger.push({bucket: row._id.bucket, total: row.total});
+  for (const row of awards) entry(row._id, "points").entitlement += row.total;
+  for (const row of [...grants, ...exchanges]) entry(row._id.vendorId, row._id.asset).entitlement += row.total;
+  const combined = new Map<GrowthAsset, ReturnType<typeof reconcileAsset>>();
+  for (const row of perAccount.values()) {
+    const balance = reconcileAsset(row.asset, row.account, row.ledger, row.entitlement);
+    const total = combined.get(row.asset) ?? {asset: row.asset, pending: 0, available: 0, reserved: 0, redeemed: 0, debt: 0};
+    for (const key of ["pending", "available", "reserved", "redeemed", "debt"] as const) {total[key] += balance[key]; if (!Number.isSafeInteger(total[key])) throw new Error("Growth balance total exceeds safe integer range");}
+    combined.set(row.asset, total);
+  }
+  return [...combined.values()];
+}
 export class GrowthWalletQueryService {
   static async earningsSummary(vendorId: string | undefined, eventId: string | undefined, timeZone: string, from?: string, to?: string) {
     await Promise.all([ticketPolicy(), contributionPolicy()]);
@@ -55,30 +92,39 @@ export class GrowthWalletQueryService {
     const event = eventId ? new Types.ObjectId(eventId) : undefined;
     const earnedAt = from || to ? {...(from ? {$gte: localDayBoundary(from, timeZone)} : {}), ...(to ? {$lt: localDayBoundary(to, timeZone, true)} : {})} : undefined;
     const session = await mongoose.startSession();
-    let summary: {timeZone: string; availableBalance: null; totals: Array<{asset: GrowthAsset; gross: number; net: number; pending: number; reversed: number; thisMonth: number}>; sources: Array<{category: string; asset: GrowthAsset; net: number}>; months: Array<{month: string; asset: GrowthAsset; net: number}>} | undefined;
+    let summary: {timeZone: string; balances: Awaited<ReturnType<typeof allBalances>> | null; totals: Array<{asset: GrowthAsset; gross: number; net: number; pending: number; reversed: number; thisMonth: number}>; sources: Array<{category: string; asset: GrowthAsset; net: number}>; months: Array<{month: string; asset: GrowthAsset; net: number}>} | undefined;
     try {
       await session.withTransaction(async () => {
-        const awards = await GrowthAward.find({...(!vendor ? {} : {vendorId: vendor}), ...(!event ? {} : {eventId: event}), ...(earnedAt ? {earnedAt} : {})}).session(session).lean();
-        const contributions = await GrowthContribution.find({...(!event ? {} : {eventId: event}), ...(!vendor ? {} : {"grants.vendorId": vendor}), ...(earnedAt ? {earnedAt} : {})}).session(session).lean();
+        type EarningsGroup = {_id: {asset: GrowthAsset; category: string; month: string}; gross: number; net: number; pending: number; invalid: number};
+        const group = {$group: {_id: {asset: "$asset", category: "$category", month: {$dateToString: {date: "$earnedAt", format: "%Y-%m", timezone: timeZone}}}, gross: {$sum: "$gross"}, net: {$sum: "$net"}, pending: {$sum: {$cond: ["$cleared", 0, "$net"]}}, invalid: {$sum: {$cond: [{$or: [{$not: [{$isNumber: "$gross"}]}, {$not: [{$isNumber: "$net"}]}, {$ne: [{$type: "$cleared"}, "bool"]}, {$lt: ["$gross", 0]}, {$lt: ["$net", 0]}, {$gt: ["$net", "$gross"]}]}, 1, 0]}}}};
+        const awards = await GrowthAward.aggregate<EarningsGroup>([
+          {$match: {...(vendor ? {vendorId: vendor} : {}), ...(event ? {eventId: event} : {}), ...(earnedAt ? {earnedAt} : {})}},
+          {$project: {asset: {$literal: "points"}, category: {$literal: "ticket"}, earnedAt: 1, gross: "$grossPoints", net: "$currentPoints", cleared: 1}}, group,
+        ]).session(session).option({maxTimeMS: 30000});
+        const contributions = await GrowthContribution.aggregate<EarningsGroup>([
+          {$match: {...(event ? {eventId: event} : {}), ...(vendor ? {"grants.vendorId": vendor} : {}), ...(earnedAt ? {earnedAt} : {})}},
+          {$unwind: "$grants"}, ...(vendor ? [{$match: {"grants.vendorId": vendor}}] : []),
+          {$project: {asset: "$grants.asset", category: 1, earnedAt: 1, gross: "$grants.gross", net: "$grants.current", cleared: "$grants.cleared"}}, group,
+        ]).session(session).option({maxTimeMS: 30000});
         const totals = new Map<string, {asset: GrowthAsset; gross: number; net: number; pending: number; reversed: number; thisMonth: number}>();
         const sources = new Map<string, {category: string; asset: GrowthAsset; net: number}>();
         const months = new Map<string, {month: string; asset: GrowthAsset; net: number}>();
         const currentMonth = localMonth(new Date(), timeZone);
-        function add(asset: GrowthAsset, category: string, gross: number, net: number, cleared: boolean, at: Date) {
-          const month = localMonth(at, timeZone);
+        for (const row of [...awards, ...contributions]) {
+          const {asset, category, month} = row._id;
+          if (!GROWTH_ASSETS.includes(asset) || row.invalid || ![row.gross, row.net, row.pending].every(Number.isSafeInteger)) throw new Error("Event earnings source data is invalid; reporting is unavailable until repaired");
           const total = totals.get(asset) ?? {asset, gross: 0, net: 0, pending: 0, reversed: 0, thisMonth: 0};
-          total.gross += gross; total.net += net; total.reversed += gross - net;
-          if (!cleared) total.pending += net;
-          if (month === currentMonth) total.thisMonth += net;
+          total.gross += row.gross; total.net += row.net; total.reversed += row.gross - row.net; total.pending += row.pending;
+          if (month === currentMonth) total.thisMonth += row.net;
+          if (![total.gross, total.net, total.pending, total.reversed, total.thisMonth].every(Number.isSafeInteger)) throw new Error("Event earnings exceed safe integer range");
           totals.set(asset, total);
           const key = `${category}:${asset}`;
-          const source = sources.get(key) ?? {category, asset, net: 0}; source.net += net; sources.set(key, source);
+          const source = sources.get(key) ?? {category, asset, net: 0}; source.net += row.net; sources.set(key, source);
           const monthKey = `${month}:${asset}`;
-          const period = months.get(monthKey) ?? {month, asset, net: 0}; period.net += net; months.set(monthKey, period);
+          const period = months.get(monthKey) ?? {month, asset, net: 0}; period.net += row.net; months.set(monthKey, period);
         }
-        for (const award of awards) add("points", "ticket", award.grossPoints, award.currentPoints, award.cleared, award.earnedAt);
-        for (const contribution of contributions) for (const grant of contribution.grants.filter(g => !vendorId || String(g.vendorId) === vendorId)) add(grant.asset, contribution.category, grant.gross, grant.current, grant.cleared, contribution.earnedAt);
-        summary = {timeZone, availableBalance: null, totals: [...totals.values()], sources: [...sources.values()], months: [...months.values()].sort((a, b) => a.month.localeCompare(b.month))};
+        const balances = event ? null : await allBalances(session);
+        summary = {timeZone, balances, totals: [...totals.values()], sources: [...sources.values()], months: [...months.values()].sort((a, b) => a.month.localeCompare(b.month))};
       });
       if (!summary) throw new Error("Event summary transaction completed without a result");
       return summary;
@@ -173,57 +219,10 @@ export class GrowthWalletQueryService {
         const assets = GROWTH_ASSETS.map((asset) => {
           const a = accounts.find((v) => v.asset === asset);
           const ledger = rows.filter((v) => v._id.asset === asset);
-          if (ledger.reduce((s, r) => s + r.total, 0) !== 0)
-            throw new Error("Growth journal is unbalanced");
-          const balance = {
-            pending: 0,
-            available: 0,
-            reserved: 0,
-            redeemed: 0,
-          };
-          for (const bucket of GROWTH_BUCKETS) {
-            balance[bucket] = a?.[bucket] ?? 0;
-            if (
-              balance[bucket] !==
-              (ledger.find((r) => r._id.bucket === bucket)?.total ?? 0)
-            )
-              throw new Error(
-                "Growth ledger reconciliation failed; balance is unavailable until repaired",
-              );
-          }
-          const ticketEntitlement =
-            asset === "points"
-              ? awards.reduce((s, a) => s + a.currentPoints, 0)
-              : 0;
-          const sharedEntitlement = contributions.reduce(
-            (s, c) =>
-              s +
-              c.grants
-                .filter(
-                  (g) => String(g.vendorId) === vendorId && g.asset === asset,
-                )
-                .reduce((n, g) => n + g.current, 0),
-            0,
-          );
-          const exchanged = exchanges
-            .filter((e) => e.asset === asset)
-            .reduce((s, e) => s + e.amount, 0);
-          if (
-            ticketEntitlement + sharedEntitlement + exchanged !==
-            balance.pending +
-              balance.available +
-              balance.reserved +
-              balance.redeemed
-          )
-            throw new Error(
-              "Growth entitlement reconciliation failed; balance is unavailable until repaired",
-            );
-          return {
-            asset,
-            ...balance,
-            available: Math.max(0, balance.available),
-            debt: Math.max(0, -balance.available),
-          };
+          const ticketEntitlement = asset === "points" ? awards.reduce((sum, award) => sum + award.currentPoints, 0) : 0;
+          const sharedEntitlement = contributions.reduce((sum, contribution) => sum + contribution.grants.filter(grant => String(grant.vendorId) === vendorId && grant.asset === asset).reduce((n, grant) => n + grant.current, 0), 0);
+          const exchanged = exchanges.filter(exchange => exchange.asset === asset).reduce((sum, exchange) => sum + exchange.amount, 0);
+          return reconcileAsset(asset, a, ledger.map(row => ({bucket: row._id.bucket, total: row.total})), ticketEntitlement + sharedEntitlement + exchanged);
         });
         const point = assets.find((a) => a.asset === "points")!;
         const credits = assets.filter((a) => a.asset !== "points");

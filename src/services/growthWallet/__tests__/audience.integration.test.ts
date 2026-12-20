@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { connectTestDb, clearTestDb, disconnectTestDb } from "@/__tests__/helpers/mongo";
+import { GrowthAward } from "@models/growthWallet.model";
 import { GrowthAudienceService } from "../audience.service";
 import { GrowthLink, GrowthOrigin, GrowthSettlement } from "@models/growthContribution.model";
 import { TicketSale } from "@models/ticketSale.model";
@@ -92,9 +93,11 @@ it("combines identified event buyers and introduced users once across all events
   await Buyer.collection.insertMany(people.map(_id => ({_id, createdAt: new Date("2026-12-02T00:00:00Z"), updatedAt: now})));
   await GrowthOrigin.create(people.slice(0, 3).map(buyerId => ({buyerId, vendorId: vendor, linkId: oid(), introducedAt: new Date("2026-12-01T10:00:00Z"), expiresAt: new Date("2027-03-01T00:00:00Z")})));
   await sale({buyerId: people[0]}); await sale({buyerId: people[0]}); await sale({buyerId: people[3]}); await sale({buyerId: people[4]});
+  await GrowthAward.collection.insertOne({vendorId: vendor, eventId: event, buyerId: people[3], earnedAt: new Date("2026-12-05T10:00:00Z"), currentPoints: 25});
   const result = await GrowthAudienceService.reportScope([String(vendor)], "Africa/Mbabane", now, undefined, true);
   expect(result).toMatchObject({uniqueAudience: 5, introducedUsers: 3, activeAudience: 3, newThisMonth: 5, spendDetailVisible: true});
   expect(result.spending).toEqual([{month: "2026-12", currency: "SZL", category: "ticketing", cents: 30000, count: 4}]);
+  expect(result.rewardAssets).toEqual([{asset: "points", amount: 25}]);
 });
 it("includes organic identified buyers even when there are no invitation origins", async () => {
   await Event.updateOne({_id: event}, {$set: {vendorId: vendor}});

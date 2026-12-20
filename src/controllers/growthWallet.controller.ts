@@ -22,7 +22,7 @@ import { Vendor } from "@models/vendor.model";
 import { Types } from "mongoose";
 import { GrowthAccount, GrowthAward, GrowthRedemption } from "@models/growthWallet.model";
 import { GrowthAdminAudit } from "@models/growthAdminAudit.model";
-import { GrowthContribution, GrowthLink, GrowthOrigin, GrowthTouch } from "@models/growthContribution.model";
+import { GrowthContribution, GrowthLink, GrowthOrigin, GrowthTouch, GrowthSettlement } from "@models/growthContribution.model";
 import { growthLevel } from "@services/growthWallet/levels.service";
 
 const id = Joi.string().hex().length(24).required();
@@ -157,6 +157,23 @@ export class GrowthWalletController {
       const preferences = event?.vendorId ? await ReportingPreferencesService.require(String(event.vendorId)) : null;
       return ApiResponseUtil.success(res, await GrowthWalletQueryService.earningsSummary(event?.vendorId ? String(event.vendorId) : undefined, query.eventId, preferences?.timeZone ?? query.timeZone, query.from, query.to));
     } catch (error) { return failWithHttpError(res, error, "Growth Wallet earnings summary failed"); }
+  }
+  static async adminSettlements(req: Request, res: Response) {
+    try {
+      assertGrowthEnabled();
+      const input = validate<{eventId?: string; from?: string; to?: string; timeZone: string; page: number}>(Joi.object({eventId: Joi.string().hex().length(24), from: dates, to: dates, timeZone: timeZone.default("UTC"), page: Joi.number().integer().min(1).max(100000).default(1)}).custom((value, helpers) => value.from && value.to && value.from > value.to ? helpers.error("any.invalid") : value).unknown(false), req.query);
+      const event = input.eventId ? await Event.findById(input.eventId).select("vendorId").lean() : null;
+      if (input.eventId && !event?.vendorId) throw new HttpError(404, "Organiser event not found");
+      const preferences = event?.vendorId ? await ReportingPreferencesService.require(String(event.vendorId)) : null;
+      const zone = preferences?.timeZone ?? input.timeZone;
+      const filter = {...(input.eventId ? {eventId: new Types.ObjectId(input.eventId)} : {}), ...(input.from || input.to ? {purchasedAt: {...(input.from ? {$gte: localDayBoundary(input.from, zone)} : {}), ...(input.to ? {$lt: localDayBoundary(input.to, zone, true)} : {})}} : {})};
+      const [rows, total] = await Promise.all([GrowthSettlement.find(filter).sort({purchasedAt: -1, _id: -1}).skip((input.page - 1) * 50).limit(50).lean(), GrowthSettlement.countDocuments(filter)]);
+      const events = await Event.find({_id: {$in: rows.map(row => row.eventId)}}).select("name vendorId").lean();
+      const names = new Map(events.filter(row => row.vendorId).map(row => [String(row._id), row.name]));
+      if (rows.some(row => !names.has(String(row.eventId)))) throw new Error("Settlement event metadata is missing; reporting is unavailable until repaired");
+      if (rows.some(row => !Number.isSafeInteger(row.spendCents) || !Number.isSafeInteger(row.refundedCents) || row.refundedCents < 0 || row.refundedCents > row.spendCents)) throw new Error("Settlement refund data is invalid; reporting is unavailable until repaired");
+      return ApiResponseUtil.success(res, {timeZone: zone, total, page: input.page, limit: 50, settlements: rows.map(row => ({id: String(row._id), eventId: String(row.eventId), eventName: names.get(String(row.eventId)), reference: row.reference, category: row.category, currency: row.currency, spendCents: row.spendCents, refundedCents: row.refundedCents, status: row.status, purchasedAt: row.purchasedAt, evidence: row.evidence}))});
+    } catch (error) { return failWithHttpError(res, error, "Growth Wallet settlements failed"); }
   }
   static async adminRedemptions(req: Request, res: Response) {
     try {

@@ -11,6 +11,8 @@ import {
   signAdminSessionToken,
 } from "@/__tests__/helpers/auth";
 import { Vendor } from "@models/vendor.model";
+import { GateOperator } from "@models/gateOperator.model";
+import { GateOperatorAuthService } from "@services/gateOperatorAuth.service";
 import { Event } from "@models/event.model";
 import { EventStatus } from "@interfaces/event.interface";
 import { TicketsPermission } from "@interfaces/ticketsPermission.interface";
@@ -20,7 +22,7 @@ import { TicketRewardsService } from "@services/growthWallet/ticketRewards.servi
 import { initializeGrowthRewards } from "@services/growthWallet/policy.service";
 import { GrowthAccount, GrowthJournal, GrowthRedemption } from "@models/growthWallet.model";
 import { GrowthAdminAudit } from "@models/growthAdminAudit.model";
-import { GrowthContribution, GrowthLink, GrowthOrigin, GrowthTouch } from "@models/growthContribution.model";
+import { GrowthContribution, GrowthLink, GrowthOrigin, GrowthTouch, GrowthSettlement } from "@models/growthContribution.model";
 import { Types } from "mongoose";
 import { randomUUID } from "crypto";
 
@@ -79,6 +81,13 @@ it("restricts organizer levels to super admins and filters by event or organizer
   expect(none.body.data.organizers).toHaveLength(0);
   await request(app).get(url).query({ eventId: "64c000000000000000000a01" }).set(headers).expect(404);
 });
+it("denies platform gate-operator sessions access to cross-organizer Growth Wallet reports", async () => {
+  const operator = await GateOperator.create({fullName: "Platform operator", scope: "platform", eventIds: [], loginCode: "4KZ821", pin: "792684", grants: []});
+  const {accessToken} = await GateOperatorAuthService.login(operator.loginCode, "792684");
+  for (const path of ["events", "earnings", "activity", "audience", "redemptions", "levels", "audit", "settlements"]) {
+    await request(app).get(`/api/tickets/growth-wallet/admin/${path}`).set("Authorization", `Bearer ${accessToken}`).expect(403);
+  }
+});
 it("restricts cross-organizer event search to super admins and searches event and organizer identifiers literally", async () => {
   const url = "/api/tickets/growth-wallet/admin/events";
   await request(app).get(url).expect(401);
@@ -114,7 +123,7 @@ it("limits super-admin event history and CSV to the selected event", async () =>
   await request(app).get("/api/tickets/growth-wallet/admin/audience").query({eventId}).set(auth()).expect(403);
   await request(app).get("/api/tickets/growth-wallet/admin/earnings").query({eventId}).set(auth()).expect(403);
   const summary = await request(app).get("/api/tickets/growth-wallet/admin/earnings").query({eventId}).set("Authorization", `Bearer ${admin}`).expect(200);
-  expect(summary.body.data.availableBalance).toBeNull();
+  expect(summary.body.data.balances).toBeNull();
   expect(summary.body.data.totals.find((row: {asset: string}) => row.asset === "points").net).toBeGreaterThan(0);
   const emptySummary = await request(app).get("/api/tickets/growth-wallet/admin/earnings").query({eventId: String(other._id)}).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(emptySummary.body.data.totals).toEqual([]);
@@ -124,21 +133,27 @@ it("limits super-admin event history and CSV to the selected event", async () =>
     {...credit, sourceKey: "fixture-szl", eventId, currency: "SZL", grants: [{vendorId, asset: "marketing:SZL", roles: [], gross: 50, current: 50, cleared: false}]},
     {...credit, sourceKey: "fixture-zar", eventId: other._id, currency: "ZAR", grants: [{vendorId, asset: "marketing:ZAR", roles: [], gross: 80, current: 60, cleared: true}]},
   ]);
+  await GrowthAccount.create([{vendorId, asset: "marketing:SZL", pending: 50, available: 0, reserved: 0, redeemed: 0}, {vendorId, asset: "marketing:ZAR", pending: 0, available: 60, reserved: 0, redeemed: 0}]);
+  await GrowthJournal.create([
+    {vendorId, asset: "marketing:SZL", operationKey: "fixture-szl", kind: "award", amount: 50, sourceKey: "fixture-szl", postings: [{account: "programme", delta: -50}, {account: "pending", delta: 50}], policyKey: "fixture", eventId, eventName: "Fixture", note: "SZL reward"},
+    {vendorId, asset: "marketing:ZAR", operationKey: "fixture-zar", kind: "award", amount: 60, sourceKey: "fixture-zar", postings: [{account: "programme", delta: -60}, {account: "available", delta: 60}], policyKey: "fixture", eventId: other._id, eventName: "Fixture", note: "ZAR reward"},
+  ]);
   const allSummary = await request(app).get("/api/tickets/growth-wallet/admin/earnings").set("Authorization", `Bearer ${admin}`).expect(200);
   expect(allSummary.body.data.totals).toEqual(expect.arrayContaining([
     expect.objectContaining({asset: "marketing:SZL", net: 50, pending: 50}),
     expect.objectContaining({asset: "marketing:ZAR", net: 60, reversed: 20}),
   ]));
+  expect(allSummary.body.data.balances).toEqual(expect.arrayContaining([expect.objectContaining({asset: "marketing:SZL", pending: 50}), expect.objectContaining({asset: "marketing:ZAR", available: 60})]));
   const eventSummary = await request(app).get("/api/tickets/growth-wallet/admin/earnings").query({eventId}).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(eventSummary.body.data.totals.map((row: {asset: string}) => row.asset)).not.toContain("marketing:ZAR");
   await request(app).get("/api/tickets/growth-wallet/admin/audience").query({eventId}).set("Authorization", `Bearer ${admin}`).expect(200);
   const selected = await request(app).get("/api/tickets/growth-wallet/admin/activity").query({eventId}).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(selected.body.data.total).toBeGreaterThan(0);
   const empty = await request(app).get("/api/tickets/growth-wallet/admin/activity").query({eventId: String(other._id)}).set("Authorization", `Bearer ${admin}`).expect(200);
-  expect(empty.body.data.total).toBe(0);
+  expect(empty.body.data.entries.map((row: {note: string}) => row.note)).toEqual(["ZAR reward"]);
   const csv = await request(app).get("/api/tickets/growth-wallet/admin/activity/export").query({eventId}).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(csv.text).toContain("Dev Route Concert");
-  expect(csv.text).not.toContain("Other event");
+  expect(csv.text).not.toContain("ZAR reward");
 });
 it("limits settlement refund audit history to super admins and the selected event", async () => {
   const other = await Event.create({vendorId, name: "Other", venue: "Test", status: EventStatus.COMPLETED, eventDate: new Date(), startTime: new Date(), endTime: new Date()});
@@ -188,6 +203,18 @@ it("reports all-event reward history with each recipient’s own status", async 
   expect(csv.text).toContain("First recipient"); expect(csv.text).toContain("Second recipient");
   const selected = await request(app).get(url).query({eventId}).set(headers).expect(200);
   expect(selected.body.data.entries.map((row: {note: string}) => row.note)).toEqual(["First recipient"]);
+});
+it("restricts verified settlement history to the selected event and date", async () => {
+  const other = await Event.create({vendorId, name: "Other event", venue: "Test", status: EventStatus.COMPLETED, eventDate: new Date(), startTime: new Date(), endTime: new Date()});
+  const fixture = {buyerId: new Types.ObjectId(), category: "transport", currency: "SZL", spendCents: 5000, marginCents: 1000, refundedCents: 1000, purchasedAt: new Date("2026-01-02T10:00:00Z"), status: "settled", evidence: "Verified service receipt", actorId: vendorId};
+  await GrowthSettlement.create([{...fixture, eventId, reference: "selected-settlement"}, {...fixture, eventId: other._id, reference: "other-settlement"}]);
+  const url = "/api/tickets/growth-wallet/admin/settlements";
+  await request(app).get(url).set(auth()).expect(403);
+  const admin = await signAdminSessionToken();
+  const selected = await request(app).get(url).query({eventId, from: "2026-01-02", to: "2026-01-02"}).set("Authorization", `Bearer ${admin}`).expect(200);
+  expect(selected.body.data.settlements).toEqual([expect.objectContaining({reference: "selected-settlement", currency: "SZL", spendCents: 5000, refundedCents: 1000})]);
+  const empty = await request(app).get(url).query({eventId, from: "2026-01-03"}).set("Authorization", `Bearer ${admin}`).expect(200);
+  expect(empty.body.data.total).toBe(0);
 });
 it("restricts event redemption history and keeps request assets separate", async () => {
   const other = await Event.create({vendorId, name: "Other event", venue: "Test", status: EventStatus.COMPLETED, eventDate: new Date(), startTime: new Date(), endTime: new Date()});
@@ -367,6 +394,9 @@ it("fails loudly when the account projection and journal disagree", async () => 
     .set(auth())
     .expect(500);
   expect(result.body.message).toMatch(/reconciliation failed/);
+  const admin = await signAdminSessionToken();
+  const combined = await request(app).get("/api/tickets/growth-wallet/admin/earnings").set("Authorization", `Bearer ${admin}`).expect(500);
+  expect(combined.body.message).toMatch(/reconciliation failed/);
 });
 it("refuses a production runtime without an exact approved database binding", async () => {
   const old = process.env["NODE_ENV"];
