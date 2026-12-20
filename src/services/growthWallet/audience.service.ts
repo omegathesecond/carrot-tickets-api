@@ -40,15 +40,15 @@ export class GrowthAudienceService {
     ];
     const participantsPromise = allParticipants ? GrowthOrigin.aggregate([
       {$match: {vendorId: {$in: vendors}, introducedAt: {$lte: now}}}, ...originEventFilter, {$project: {buyerId: 1}},
-      {$unionWith: {coll: TicketSale.collection.name, pipeline: [{$match: {buyerId: {$type: "objectId"}, paymentStatus: PaymentStatus.COMPLETED, isAllocation: {$ne: true}, createdAt: {$lte: now}, ...(event ? {eventId: event} : {})}}, {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}}, {$unwind: "$event"}, {$match: {"event.vendorId": {$in: vendors}, "event.status": {$ne: "cancelled"}}}, {$project: {buyerId: 1}}]}},
-      {$unionWith: {coll: GrowthSettlement.collection.name, pipeline: [{$match: {buyerId: {$type: "objectId"}, status: "settled", purchasedAt: {$lte: now}, ...(event ? {eventId: event} : {})}}, {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}}, {$unwind: "$event"}, {$match: {"event.vendorId": {$in: vendors}, "event.status": {$ne: "cancelled"}}}, {$project: {buyerId: 1}}]}},
+      {$unionWith: {coll: TicketSale.collection.name, pipeline: [{$match: {buyerId: {$type: "objectId"}, paymentStatus: PaymentStatus.COMPLETED, isAllocation: {$ne: true}, createdAt: {$lte: now}, ...(event ? {eventId: event} : {})}}, {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}}, {$unwind: "$event"}, {$match: {"event.vendorId": {$in: vendors}}}, {$project: {buyerId: 1}}]}},
+      {$unionWith: {coll: GrowthSettlement.collection.name, pipeline: [{$match: {buyerId: {$type: "objectId"}, status: "settled", purchasedAt: {$lte: now}, ...(event ? {eventId: event} : {})}}, {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}}, {$unwind: "$event"}, {$match: {"event.vendorId": {$in: vendors}}}, {$project: {buyerId: 1}}]}},
       {$group: {_id: "$buyerId"}}, {$lookup: {from: Buyer.collection.name, localField: "_id", foreignField: "_id", as: "buyer"}}, {$unwind: {path: "$buyer", preserveNullAndEmptyArrays: true}},
       {$group: {_id: null, total: {$sum: 1}, missing: {$sum: {$cond: [{$or: [{$ne: [{$type: "$buyer._id"}, "objectId"]}, {$ne: [{$type: "$buyer.createdAt"}, "date"]}]}, 1, 0]}}, newThisMonth: {$sum: {$cond: [{$and: [{$gte: ["$buyer.createdAt", monthStart]}, {$lte: ["$buyer.createdAt", now]}]}, 1, 0]}}, newLastMonth: {$sum: {$cond: [{$and: [{$gte: ["$buyer.createdAt", previousStart]}, {$lt: ["$buyer.createdAt", monthStart]}]}, 1, 0]}}}},
     ] as PipelineStage[]).option({maxTimeMS: 30000}) : Promise.resolve([]);
     const unidentifiedPromise = allParticipants ? TicketSale.aggregate([
       {$match: {$or: [{buyerId: {$exists: false}}, {buyerId: null}], paymentStatus: PaymentStatus.COMPLETED, isAllocation: {$ne: true}, createdAt: {$lte: now}, ...(event ? {eventId: event} : {})}},
       {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}}, {$unwind: {path: "$event", preserveNullAndEmptyArrays: true}},
-      {$match: {"event.status": {$ne: "cancelled"}, $or: [{"event.vendorId": {$in: vendors}}, {"event._id": {$exists: false}}]}},
+      {$match: {$or: [{"event.vendorId": {$in: vendors}}, {"event._id": {$exists: false}}]}},
       {$project: {at: "$createdAt", currency: 1, count: NET_SALE_QUANTITY, cents: {$round: [{$multiply: [NET_SALE_AMOUNT, 100]}, 0]}, invalid: {$or: [{$lt: [NET_SALE_AMOUNT, 0]}, {$lt: [NET_SALE_QUANTITY, 0]}, {$eq: [{$type: "$event._id"}, "missing"]}]}}},
       {$facet: {invalid: [{$match: {invalid: true}}, {$count: "count"}], population: [{$match: {cents: {$gt: 0}, count: {$gt: 0}}}, {$count: "count"}], totals: [{$match: {cents: {$gt: 0}, count: {$gt: 0}}}, {$group: {_id: {currency: "$currency"}, cents: {$sum: "$cents"}, count: {$sum: "$count"}, transactions: {$sum: 1}}}]}},
     ] as PipelineStage[]).option({maxTimeMS: 30000}) : Promise.resolve([]);
@@ -63,14 +63,14 @@ export class GrowthAudienceService {
         ...cohortLookup("$createdAt"),
         {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}},
         {$unwind: {path: "$event", preserveNullAndEmptyArrays: true}},
-        {$match: {"event.status": {$ne: "cancelled"}, ...(allParticipants ? {$or: [{"event.vendorId": {$in: vendors}}, {"event._id": {$exists: false}}]} : {})}},
+        {$match: {...(allParticipants ? {$or: [{"event.vendorId": {$in: vendors}}, {"event._id": {$exists: false}}]} : {})}},
         {$project: {buyerId: 1, at: "$createdAt", currency: 1, category: {$literal: "ticketing"}, count: NET_SALE_QUANTITY, cents: {$round: [{$multiply: [NET_SALE_AMOUNT, 100]}, 0]}, invalid: {$or: [{$lt: [NET_SALE_AMOUNT, 0]}, {$lt: [NET_SALE_QUANTITY, 0]}, {$eq: [{$type: "$event._id"}, "missing"]}]}}},
         {$unionWith: {coll: GrowthSettlement.collection.name, pipeline: [
           {$match: {status: "settled", ...(allParticipants ? {buyerId: {$type: "objectId"}} : {}), ...(event ? {eventId: event} : {})}},
           ...cohortLookup("$purchasedAt"),
           {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}},
           {$unwind: {path: "$event", preserveNullAndEmptyArrays: true}},
-          {$match: {"event.status": {$ne: "cancelled"}, ...(allParticipants ? {$or: [{"event.vendorId": {$in: vendors}}, {"event._id": {$exists: false}}]} : {})}},
+          {$match: {...(allParticipants ? {$or: [{"event.vendorId": {$in: vendors}}, {"event._id": {$exists: false}}]} : {})}},
           {$project: {buyerId: 1, at: "$purchasedAt", currency: 1, category: {$switch: {branches: [{case: {$eq: ["$category", "experience"]}, then: "experiences"}, {case: {$eq: ["$category", "restaurant"]}, then: "restaurants"}, {case: {$eq: ["$category", "supplier"]}, then: "services"}], default: "$category"}}, count: {$literal: 1}, cents: {$subtract: ["$spendCents", "$refundedCents"]}, invalid: {$or: [{$gt: ["$refundedCents", "$spendCents"]}, {$eq: [{$type: "$event._id"}, "missing"]}]}}},
         ]}},
         {$facet: {
