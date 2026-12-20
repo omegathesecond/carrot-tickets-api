@@ -104,8 +104,8 @@ router.get('/growth-wallet/admin/audience', requireSuperAdmin, GrowthWalletContr
 router.get('/growth-wallet/admin/events', requireSuperAdmin, GrowthWalletController.searchEvents);
 router.get('/growth-wallet/admin/levels', requireSuperAdmin, GrowthWalletController.levels);
 router.get('/growth-wallet/admin/earnings', requireSuperAdmin, GrowthWalletController.adminEarnings);
-router.get('/growth-wallet/admin/events/:eventId/activity', requireSuperAdmin, GrowthWalletController.eventActivity(false));
-router.get('/growth-wallet/admin/events/:eventId/activity/export', requireSuperAdmin, GrowthWalletController.eventActivity(true));
+router.get('/growth-wallet/admin/activity', requireSuperAdmin, GrowthWalletController.adminActivity(false));
+router.get('/growth-wallet/admin/activity/export', requireSuperAdmin, GrowthWalletController.adminActivity(true));
 router.post('/growth-wallet/admin/settlements', requireSuperAdmin, GrowthWalletController.admin('settle'));
 router.post('/growth-wallet/admin/settlements/:id/refund', requireSuperAdmin, GrowthWalletController.admin('refund'));
 router.post('/growth-wallet/admin/activation', requireSuperAdmin, GrowthWalletController.admin('activation'));

@@ -466,26 +466,24 @@ export class GrowthWalletQueryService {
     };
   }
   private static async filter(
-    vendorId: string,
+    vendorId: string | undefined,
     input: GrowthActivityFilter,
   ) {
     const timeZone = reportingTimeZone(input.timeZone);
     if ((input.sort === "highest" || input.sort === "lowest") && !input.asset) throw new HttpError(400, "Choose one reward asset before sorting amounts");
-    const vendor = new Types.ObjectId(vendorId);
+    const vendor = vendorId ? new Types.ObjectId(vendorId) : undefined;
     const [sources, awards] = await Promise.all([
-      GrowthContribution.find({ "grants.vendorId": vendor }).select("sourceKey category grants").lean(),
-      GrowthAward.find({ vendorId: vendor }).select("saleId cleared currentPoints").lean(),
+      GrowthContribution.find(vendor ? { "grants.vendorId": vendor } : {}).select("sourceKey category grants").lean(),
+      GrowthAward.find(vendor ? { vendorId: vendor } : {}).select("saleId cleared currentPoints").lean(),
     ]);
     const awardStatus = (cleared: boolean, current: number) => current <= 0 ? "reversed" : cleared ? "cleared" : "pending";
     const statusBySale = new Map(awards.map(a => [String(a.saleId), awardStatus(a.cleared, a.currentPoints)]));
     const statusBySource = new Map<string, string>();
     for (const source of sources) for (const grant of source.grants) {
-      if (String(grant.vendorId) === vendorId) statusBySource.set(`${source.sourceKey}:${grant.asset}`, awardStatus(grant.cleared, grant.current));
+      if (!vendorId || String(grant.vendorId) === vendorId) statusBySource.set(`${grant.vendorId}:${source.sourceKey}:${grant.asset}`, awardStatus(grant.cleared, grant.current));
     }
     const sourceByKey = new Map(sources.map(row => [row.sourceKey, row.category]));
-    const filter: FilterQuery<GrowthJournalRecord> = {
-      vendorId: new Types.ObjectId(vendorId),
-    };
+    const filter: FilterQuery<GrowthJournalRecord> = vendor ? {vendorId: vendor} : {};
     if (input.eventId) filter.eventId = new Types.ObjectId(input.eventId);
     if (input.kind) filter.kind = input.kind;
     if (input.asset) filter.asset = input.asset;
@@ -497,8 +495,8 @@ export class GrowthWalletQueryService {
       for (const award of awards) if (statusBySale.get(String(award.saleId)) === input.status)
         awardConditions.push({ saleId: award.saleId, sourceKey: { $exists: false } });
       for (const source of sources) for (const grant of source.grants) {
-        if (String(grant.vendorId) === vendorId && statusBySource.get(`${source.sourceKey}:${grant.asset}`) === input.status)
-          awardConditions.push({ sourceKey: source.sourceKey, asset: grant.asset });
+        if ((!vendorId || String(grant.vendorId) === vendorId) && statusBySource.get(`${grant.vendorId}:${source.sourceKey}:${grant.asset}`) === input.status)
+          awardConditions.push({ vendorId: grant.vendorId, sourceKey: source.sourceKey, asset: grant.asset });
       }
       if (input.status === "cleared") awardConditions.push({ sourceKey: /^exchange:/ });
       conditions.push({ $or: [{ kind }, ...(awardConditions.length ? [{ kind: "award", $or: awardConditions }] : [])] });
@@ -532,7 +530,7 @@ export class GrowthWalletQueryService {
     }
     return { filter, sourceByKey, statusBySale, statusBySource, timeZone };
   }
-  static async activity(vendorId: string, input: GrowthActivityFilter) {
+  static async activity(vendorId: string | undefined, input: GrowthActivityFilter) {
     await ticketPolicy();
     const { filter, sourceByKey, statusBySale, statusBySource, timeZone } = await this.filter(vendorId, input);
     const sort: Record<string, 1 | -1> = input.sort === "oldest" ? { createdAt: 1, _id: 1 }
@@ -554,7 +552,7 @@ export class GrowthWalletQueryService {
         kind: r.kind,
         status: (() => {
           if (r.kind !== "award") return ({ clear: "cleared", reversal: "reversed", reserve: "reserved", fulfil: "redeemed", release: "released" } as Record<string, string>)[r.kind];
-          const status = r.sourceKey?.startsWith("exchange:") ? "cleared" : r.sourceKey ? statusBySource.get(`${r.sourceKey}:${r.asset}`) : statusBySale.get(String(r.saleId));
+          const status = r.sourceKey?.startsWith("exchange:") ? "cleared" : r.sourceKey ? statusBySource.get(`${r.vendorId}:${r.sourceKey}:${r.asset}`) : statusBySale.get(String(r.saleId));
           if (!status) throw new Error("Reward status metadata is missing; history is unavailable until repaired");
           return status;
         })(),
@@ -580,7 +578,7 @@ export class GrowthWalletQueryService {
       limit: input.limit,
     };
   }
-  static async exportActivity(vendorId: string, input: GrowthActivityFilter) {
+  static async exportActivity(vendorId: string | undefined, input: GrowthActivityFilter) {
     const result = await this.activity(vendorId, {
       ...input,
       page: 1,

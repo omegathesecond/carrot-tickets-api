@@ -102,13 +102,6 @@ function owner(req: Request): string {
     );
   return vendorId;
 }
-async function eventOwner(req: Request): Promise<{eventId: string; vendorId: string}> {
-  const eventId = hexId(requireRouteParam(req, "eventId"));
-  if (!eventId) throw new HttpError(400, "Invalid event reference");
-  const event = await Event.findById(eventId).select("vendorId").lean();
-  if (!event?.vendorId) throw new HttpError(404, "Organiser event not found");
-  return {eventId, vendorId: String(event.vendorId)};
-}
 export class GrowthWalletController {
   static async levels(req: Request, res: Response) {
     try {
@@ -183,24 +176,22 @@ export class GrowthWalletController {
       return ApiResponseUtil.success(res, {...report, currency: preferences?.currency ?? input.currency, scope: input.eventId ? {eventId: input.eventId} : {all: true}});
     } catch (error) { return failWithHttpError(res, error, "Growth Wallet audience failed"); }
   }
-  static eventActivity(exportCsv: boolean) {
+  static adminActivity(exportCsv: boolean) {
     return async (req: Request, res: Response) => {
       try {
         assertGrowthEnabled();
-        const {eventId, vendorId} = await eventOwner(req);
-        const preferences = await ReportingPreferencesService.require(vendorId);
-        const { timeZone: _ignoredTimeZone, ...reportQuery } = req.query;
-        const filter = validate<Parameters<typeof GrowthWalletQueryService.activity>[1]>(activitySchema, reportQuery);
-        filter.timeZone = preferences.timeZone;
-        filter.eventId = eventId;
+        const filter = validate<Parameters<typeof GrowthWalletQueryService.activity>[1]>(activitySchema.keys({eventId: Joi.string().hex().length(24)}).unknown(false), req.query);
+        const event = filter.eventId ? await Event.findById(filter.eventId).select("vendorId").lean() : null;
+        if (filter.eventId && !event?.vendorId) throw new HttpError(404, "Organiser event not found");
+        const vendorId = event?.vendorId ? String(event.vendorId) : undefined;
+        const preferences = vendorId ? await ReportingPreferencesService.require(vendorId) : null;
+        filter.timeZone = preferences?.timeZone ?? filter.timeZone ?? "UTC";
         if (exportCsv) {
           const csv = await GrowthWalletQueryService.exportActivity(vendorId, filter);
-          return res.type("text/csv").setHeader("Content-Disposition", 'attachment; filename="carrot-event-rewards-ledger.csv"').send(csv);
+          return res.type("text/csv").setHeader("Content-Disposition", 'attachment; filename="carrot-rewards-ledger.csv"').send(csv);
         }
         return ApiResponseUtil.success(res, await GrowthWalletQueryService.activity(vendorId, filter));
-      } catch (error) {
-        return failWithHttpError(res, error, "Event reward history failed");
-      }
+      } catch (error) { return failWithHttpError(res, error, "Growth Wallet reward history failed"); }
     };
   }
   static async searchEvents(req: Request, res: Response) {

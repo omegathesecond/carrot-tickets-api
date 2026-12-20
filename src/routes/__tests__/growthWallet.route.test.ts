@@ -18,7 +18,7 @@ import { PaymentMethod } from "@interfaces/ticket.interface";
 import { TicketService } from "@services/ticket.service";
 import { TicketRewardsService } from "@services/growthWallet/ticketRewards.service";
 import { initializeGrowthRewards } from "@services/growthWallet/policy.service";
-import { GrowthAccount, GrowthRedemption } from "@models/growthWallet.model";
+import { GrowthAccount, GrowthJournal, GrowthRedemption } from "@models/growthWallet.model";
 import { GrowthContribution } from "@models/growthContribution.model";
 import { randomUUID } from "crypto";
 
@@ -108,8 +108,7 @@ it("limits super-admin event history and CSV to the selected event", async () =>
   await earn();
   const other = await Event.create({ vendorId, name: "Other event", venue: "Test", status: EventStatus.COMPLETED, eventDate: new Date(), startTime: new Date(), endTime: new Date() });
   const admin = await signAdminSessionToken();
-  const base = "/api/tickets/growth-wallet/admin/events";
-  await request(app).get(`${base}/${eventId}/activity`).set(auth()).expect(403);
+  await request(app).get("/api/tickets/growth-wallet/admin/activity").query({eventId}).set(auth()).expect(403);
   await request(app).get("/api/tickets/growth-wallet/admin/audience").query({eventId}).set(auth()).expect(403);
   await request(app).get("/api/tickets/growth-wallet/admin/earnings").query({eventId}).set(auth()).expect(403);
   const summary = await request(app).get("/api/tickets/growth-wallet/admin/earnings").query({eventId}).set("Authorization", `Bearer ${admin}`).expect(200);
@@ -131,13 +130,32 @@ it("limits super-admin event history and CSV to the selected event", async () =>
   const eventSummary = await request(app).get("/api/tickets/growth-wallet/admin/earnings").query({eventId}).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(eventSummary.body.data.totals.map((row: {asset: string}) => row.asset)).not.toContain("marketing:ZAR");
   await request(app).get("/api/tickets/growth-wallet/admin/audience").query({eventId}).set("Authorization", `Bearer ${admin}`).expect(200);
-  const selected = await request(app).get(`${base}/${eventId}/activity`).set("Authorization", `Bearer ${admin}`).expect(200);
+  const selected = await request(app).get("/api/tickets/growth-wallet/admin/activity").query({eventId}).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(selected.body.data.total).toBeGreaterThan(0);
-  const empty = await request(app).get(`${base}/${other._id}/activity`).set("Authorization", `Bearer ${admin}`).expect(200);
+  const empty = await request(app).get("/api/tickets/growth-wallet/admin/activity").query({eventId: String(other._id)}).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(empty.body.data.total).toBe(0);
-  const csv = await request(app).get(`${base}/${eventId}/activity/export`).set("Authorization", `Bearer ${admin}`).expect(200);
+  const csv = await request(app).get("/api/tickets/growth-wallet/admin/activity/export").query({eventId}).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(csv.text).toContain("Dev Route Concert");
   expect(csv.text).not.toContain("Other event");
+});
+it("reports all-event reward history with each recipient’s own status", async () => {
+  const other = await Vendor.create({businessName: "Second organizer", password: "secret123"});
+  const now = new Date();
+  await GrowthContribution.create({sourceKey: "shared-source", triggerKey: "shared", category: "accommodation", eventId, eventName: "Dev Route Concert", policyKey: "fixture", earnedAt: now, clearAt: now, currency: "SZL", grossSpendCents: 1000, netSpendCents: 1000, grossPoolCents: 100, netPoolCents: 100, roles: [], grants: [{vendorId, asset: "points", roles: [], gross: 10, current: 10, cleared: false}, {vendorId: other._id, asset: "points", roles: [], gross: 20, current: 20, cleared: true}], sourceUpdatedAt: now, processedAt: now, cancelled: false});
+  await GrowthJournal.create([
+    {vendorId, asset: "points", operationKey: "fixture-one", kind: "award", amount: 10, sourceKey: "shared-source", postings: [{account: "programme", delta: -10}, {account: "pending", delta: 10}], policyKey: "fixture", eventId, eventName: "Dev Route Concert", note: "First recipient"},
+    {vendorId: other._id, asset: "points", operationKey: "fixture-two", kind: "award", amount: 20, sourceKey: "shared-source", postings: [{account: "programme", delta: -20}, {account: "available", delta: 20}], policyKey: "fixture", eventId, eventName: "Dev Route Concert", note: "Second recipient"},
+  ]);
+  const headers = {Authorization: `Bearer ${await signAdminSessionToken()}`};
+  const url = "/api/tickets/growth-wallet/admin/activity";
+  const pending = await request(app).get(url).query({status: "pending"}).set(headers).expect(200);
+  expect(pending.body.data.entries.map((row: {note: string}) => row.note)).toEqual(["First recipient"]);
+  const cleared = await request(app).get(url).query({status: "cleared"}).set(headers).expect(200);
+  expect(cleared.body.data.entries.map((row: {note: string}) => row.note)).toEqual(["Second recipient"]);
+  const csv = await request(app).get(`${url}/export`).set(headers).expect(200);
+  expect(csv.text).toContain("First recipient"); expect(csv.text).toContain("Second recipient");
+  const selected = await request(app).get(url).query({eventId}).set(headers).expect(200);
+  expect(selected.body.data.entries.map((row: {note: string}) => row.note)).toEqual(["First recipient"]);
 });
 it("restricts event redemption history and keeps request assets separate", async () => {
   const other = await Event.create({vendorId, name: "Other event", venue: "Test", status: EventStatus.COMPLETED, eventDate: new Date(), startTime: new Date(), endTime: new Date()});
