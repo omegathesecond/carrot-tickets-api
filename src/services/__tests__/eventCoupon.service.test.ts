@@ -74,6 +74,82 @@ it('caps fixed discounts at one ticket price and charges fees only for remaining
   expect(cart.coupon!.discountAmount).toBe(100);
 });
 
+describe('printed coupon endings', () => {
+  async function suffixFixture() {
+    const f = await fixture();
+    const couponCode = 'CT-0123456789ABCDEF';
+    await EventCoupon.updateOne({ _id: f.coupon._id }, { code: couponCode });
+    return { ...f, couponCode };
+  }
+
+  it.each([4, 5, 6, 7])('accepts the last %i characters, normalizes input and returns the full code', async length => {
+    const f = await suffixFixture();
+    const full = await resolveCart({ ...f, method: PaymentMethod.MTN_MOMO });
+    const short = await resolveCart({ ...f, couponCode: ` ${f.couponCode.slice(-length).toLowerCase()} `, method: PaymentMethod.MTN_MOMO });
+    expect(short.coupon).toEqual(full.coupon);
+    expect(short.amountCharged).toBe(full.amountCharged);
+    expect(short.coupon!.code).toBe(f.couponCode);
+    expect((await EventCoupon.findById(f.coupon._id))!.saleId).toBeNull();
+  });
+
+  it('resolves endings only within the selected event', async () => {
+    const f = await suffixFixture();
+    const other = await seedEventWithTiers([{ name: 'Other', price: 100, quantity: 10 }]);
+    const input = { ...other, couponCode: '9ABCDEF', items: [{ ticketTypeId: other.ticketTypeIds[0]!, quantity: 1 }], method: PaymentMethod.MTN_MOMO };
+    await expect(resolveCart(input)).rejects.toThrow(/not valid for this event/);
+    const otherCoupon = await EventCoupon.create({ eventId: other.eventId, vendorId: other.vendorId, code: 'CT-FFFFFFFFF9ABCDEF', discountType: 'fixed', discountValue: 10 });
+    const cart = await resolveCart({ ...f, couponCode: '9ABCDEF', method: PaymentMethod.MTN_MOMO });
+    expect(String(cart.coupon!.couponId)).toBe(String(f.coupon._id));
+    expect(String((await resolveCart(input)).coupon!.couponId)).toBe(String(otherCoupon._id));
+  });
+
+  it.each([4, 5, 6, 7])('rejects ambiguous %i-character endings, counting used and disabled coupons; full codes still work', async length => {
+    const f = await suffixFixture();
+    await EventCoupon.create({ eventId: f.eventId, vendorId: f.vendorId, code: 'CT-FFFFFFFFF9ABCDEF', discountType: 'fixed', discountValue: 10,
+      disabled: true, saleId: new mongoose.Types.ObjectId() });
+    await expect(resolveCart({ ...f, couponCode: f.couponCode.slice(-length), method: PaymentMethod.MTN_MOMO })).rejects.toThrow(/Enter the last 6 or 7 characters, or the full coupon code/);
+    await expect(resolveCart({ ...f, method: PaymentMethod.MTN_MOMO })).resolves.toMatchObject({ coupon: { code: f.couponCode } });
+    expect(await TicketSale.countDocuments()).toBe(0);
+  });
+
+  it.each(['DEF', '89ABCDEF', '.......', '9ABCDE.', '9ABCDEF$'])('rejects unsupported or regex-like input %s', async couponCode => {
+    const f = await suffixFixture();
+    await expect(resolveCart({ ...f, couponCode, method: PaymentMethod.MTN_MOMO })).rejects.toThrow(/not valid for this event/);
+  });
+
+  it.each(['expired', 'disabled', 'ineligible'] as const)('retains the %s check for endings', async state => {
+    const f = await suffixFixture();
+    const update = state === 'expired' ? { expiresAt: new Date(Date.now() - 1000) } : state === 'disabled' ? { disabled: true } : { ticketTypeIds: [f.ticketTypeIds[1]] };
+    await EventCoupon.updateOne({ _id: f.coupon._id }, update);
+    await expect(resolveCart({ ...f, couponCode: '9ABCDEF', method: PaymentMethod.MTN_MOMO })).rejects.toThrow(/expired|disabled|does not apply/);
+  });
+
+  it('shares one reservation between the ending and full code, then blocks both after use', async () => {
+    const f = await suffixFixture();
+    const short = await resolveCart({ ...f, couponCode: '9ABCDEF', method: PaymentMethod.MTN_MOMO });
+    const full = await resolveCart({ ...f, method: PaymentMethod.MTN_MOMO });
+    const attempts = await Promise.allSettled([
+      EventCouponService.saveCheckout(newSale(f), short.coupon),
+      EventCouponService.saveCheckout(newSale(f), full.coupon),
+    ]);
+    expect(attempts.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    expect(await TicketSale.countDocuments()).toBe(1);
+    for (const couponCode of ['9ABCDEF', f.couponCode]) {
+      await expect(resolveCart({ ...f, couponCode, method: PaymentMethod.MTN_MOMO })).rejects.toThrow(/reserved/);
+    }
+    await TicketSale.updateOne({}, { paymentStatus: PaymentStatus.COMPLETED });
+    for (const couponCode of ['9ABCDEF', f.couponCode]) {
+      await expect(resolveCart({ ...f, couponCode, method: PaymentMethod.MTN_MOMO })).rejects.toThrow(/already been used/);
+    }
+  });
+
+  it('propagates a suffix lookup outage without returning a discount', async () => {
+    const f = await suffixFixture();
+    jest.spyOn(EventCoupon, 'find').mockReturnValue({ limit: jest.fn().mockRejectedValue(new Error('Coupon database unavailable')) } as any);
+    await expect(resolveCart({ ...f, couponCode: '9ABCDEF', method: PaymentMethod.MTN_MOMO })).rejects.toThrow('Coupon database unavailable');
+  });
+});
+
 it.each(['expired', 'disabled', 'ineligible'] as const)('rejects a %s coupon', async state => {
   const f = await fixture();
   const update = state === 'expired' ? { expiresAt: new Date(Date.now() - 1000) } : state === 'disabled' ? { disabled: true } : { ticketTypeIds: [f.ticketTypeIds[1]] };
@@ -225,10 +301,11 @@ describe('reseller device coupons', () => {
     const f = await resellerFixture();
     const { ResellerSaleService } = await import('@services/resellerSale.service');
     const items = [{ ticketTypeId: f.ticketTypeIds[0]!, quantity: 2 }, { ticketTypeId: f.ticketTypeIds[1]!, quantity: 1 }];
-    const quote = await ResellerSaleService.quote({ ...f, items, paymentMethod });
-    expect(quote).toMatchObject({ amountCharged: 400, coupon: { discountAmount: 50, originalAmount: 450 } });
+    const quote = await ResellerSaleService.quote({ ...f, items, paymentMethod, couponCode: f.couponCode.slice(-7) });
+    expect(quote).toMatchObject({ amountCharged: 400, coupon: { code: f.couponCode, discountAmount: 50, originalAmount: 450 } });
     expect((await EventCoupon.findById(f.coupon._id))!.saleId).toBeNull();
-    const result = await ResellerSaleService.createSale({ ...f, items, paymentMethod, expectedAmountCharged: quote.amountCharged });
+    const result = await ResellerSaleService.createSale({ ...f, items, paymentMethod,
+      couponCode: paymentMethod === 'cash' ? quote.coupon!.code : f.couponCode.slice(-7), expectedAmountCharged: quote.amountCharged });
     expect(result.status).toBe('awaiting_payment');
     expect(await Ticket.countDocuments()).toBe(0);
     await TicketService.settleResellerCouponSale(result.saleId, f.resellerId, f.operatorId);

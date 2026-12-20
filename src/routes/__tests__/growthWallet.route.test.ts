@@ -57,6 +57,20 @@ afterAll(async () => {
   await disconnectTestDb();
 });
 const auth = () => ({ Authorization: `Bearer ${token}` });
+it("restricts organizer levels to super admins and filters by event or organizer", async () => {
+  const url = "/api/tickets/growth-wallet/admin/levels";
+  await request(app).get(url).expect(401);
+  await request(app).get(url).set(auth()).expect(403);
+  const admin = await signAdminSessionToken();
+  const headers = { Authorization: `Bearer ${admin}` };
+  const result = await request(app).get(url).query({ eventId }).set(headers).expect(200);
+  expect(result.body.data.organizers).toHaveLength(1);
+  expect(result.body.data.organizers[0]).toMatchObject({ organizer: { id: vendorId, name: "Route Growth" }, points: 0, lastLevelChange: null });
+  expect(result.body.data.organizers[0].level.tickets).toBe(0);
+  const none = await request(app).get(url).query({ search: ".*" }).set(headers).expect(200);
+  expect(none.body.data.organizers).toHaveLength(0);
+  await request(app).get(url).query({ eventId: "64c000000000000000000a01" }).set(headers).expect(404);
+});
 it("restricts cross-organizer event search to super admins and searches event and organizer identifiers literally", async () => {
   const url = "/api/tickets/growth-wallet/admin/events";
   await request(app).get(url).expect(401);
