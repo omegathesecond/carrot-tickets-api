@@ -1,5 +1,5 @@
 import { Types, PipelineStage } from "mongoose";
-import { GrowthContribution, GrowthOrigin, GrowthSettlement } from "@models/growthContribution.model";
+import { GrowthContribution, GrowthLink, GrowthOrigin, GrowthSettlement } from "@models/growthContribution.model";
 import { TicketSale } from "@models/ticketSale.model";
 import { Event } from "@models/event.model";
 import { PaymentStatus } from "@interfaces/ticket.interface";
@@ -9,8 +9,13 @@ import { localDayBoundary, localMonth, reportingTimeZone } from "./reporting.uti
 const COHORT_MINIMUM = 5;
 export const AUDIENCE_CATEGORIES = ["ticketing", "accommodation", "transport", "experiences", "restaurants", "services", "other"] as const;
 export class GrowthAudienceService {
-  static async report(vendorId: string, requestedTimeZone?: string, now = new Date()) {
+  static async report(vendorId: string, requestedTimeZone?: string, now = new Date(), eventId?: string) {
     const vendor = new Types.ObjectId(vendorId);
+    const event = eventId ? new Types.ObjectId(eventId) : undefined;
+    const originEventFilter: PipelineStage[] = event ? [
+      {$lookup: {from: GrowthLink.collection.name, localField: "linkId", foreignField: "_id", as: "originLink"}},
+      {$match: {"originLink.eventId": event}},
+    ] : [];
     const timeZone = reportingTimeZone(requestedTimeZone);
     const thisMonth = localMonth(now, timeZone);
     const [year, month] = thisMonth.split("-").map(Number) as [number, number];
@@ -22,21 +27,23 @@ export class GrowthAudienceService {
       {$lookup: {from: GrowthOrigin.collection.name, localField: "buyerId", foreignField: "buyerId", as: "origin"}},
       {$unwind: "$origin"},
       {$match: {"origin.vendorId": vendor, $expr: {$and: [{$gte: [at, "$origin.introducedAt"]}, {$lte: [at, now]}]}}},
+      ...(event ? [{$lookup: {from: GrowthLink.collection.name, localField: "origin.linkId", foreignField: "_id", as: "originLink"}}, {$match: {"originLink.eventId": event}}] as PipelineStage[] : []),
     ];
     const [cohort, activity, rewardAssets] = await Promise.all([
       GrowthOrigin.aggregate([
         {$match: {vendorId: vendor, introducedAt: {$lte: now}}},
+        ...originEventFilter,
         {$group: {_id: null, introduced: {$sum: 1}, newThisMonth: {$sum: {$cond: [{$gte: ["$introducedAt", monthStart]}, 1, 0]}}, newLastMonth: {$sum: {$cond: [{$and: [{$gte: ["$introducedAt", previousStart]}, {$lt: ["$introducedAt", monthStart]}]}, 1, 0]}}}},
       ]).option({maxTimeMS: 30000}),
       TicketSale.aggregate([
-        {$match: {buyerId: {$exists: true}, paymentStatus: PaymentStatus.COMPLETED, isAllocation: {$ne: true}}},
+        {$match: {...(event ? {eventId: event} : {}), buyerId: {$exists: true}, paymentStatus: PaymentStatus.COMPLETED, isAllocation: {$ne: true}}},
         ...cohortLookup("$createdAt"),
         {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}},
         {$unwind: {path: "$event", preserveNullAndEmptyArrays: true}},
         {$match: {"event.status": {$ne: "cancelled"}}},
         {$project: {buyerId: 1, at: "$createdAt", currency: 1, category: {$literal: "ticketing"}, count: NET_SALE_QUANTITY, cents: {$round: [{$multiply: [NET_SALE_AMOUNT, 100]}, 0]}, invalid: {$or: [{$lt: [NET_SALE_AMOUNT, 0]}, {$lt: [NET_SALE_QUANTITY, 0]}, {$eq: [{$type: "$event._id"}, "missing"]}]}}},
         {$unionWith: {coll: GrowthSettlement.collection.name, pipeline: [
-          {$match: {status: "settled"}},
+          {$match: {...(event ? {eventId: event} : {}), status: "settled"}},
           ...cohortLookup("$purchasedAt"),
           {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}},
           {$unwind: {path: "$event", preserveNullAndEmptyArrays: true}},
@@ -50,7 +57,7 @@ export class GrowthAudienceService {
         }},
       ] as PipelineStage[]).option({maxTimeMS: 30000}),
       GrowthContribution.aggregate([
-        {$match: {"grants.vendorId": vendor, buyerId: {$exists: true}}},
+        {$match: {...(event ? {eventId: event} : {}), "grants.vendorId": vendor, buyerId: {$exists: true}}},
         ...cohortLookup("$earnedAt"),
         {$unwind: "$grants"}, {$match: {"grants.vendorId": vendor}},
         {$group: {_id: "$grants.asset", amount: {$sum: "$grants.current"}}},

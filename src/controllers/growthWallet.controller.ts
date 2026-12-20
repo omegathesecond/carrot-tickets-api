@@ -127,6 +127,20 @@ export class GrowthWalletController {
       return failWithHttpError(res, error, "Growth Wallet levels failed");
     }
   }
+  static async eventAudience(req: Request, res: Response) {
+    try {
+      assertGrowthEnabled();
+      const eventId = hexId(requireRouteParam(req, "eventId"));
+      if (!eventId) throw new HttpError(400, "Invalid event reference");
+      const event = await Event.findById(eventId).select("vendorId").lean();
+      if (!event?.vendorId) throw new HttpError(404, "Organiser event not found");
+      const vendorId = String(event.vendorId);
+      const preferences = await ReportingPreferencesService.require(vendorId);
+      return ApiResponseUtil.success(res, {...await GrowthAudienceService.report(vendorId, preferences.timeZone, new Date(), eventId), currency: preferences.currency});
+    } catch (error) {
+      return failWithHttpError(res, error, "Event audience report failed");
+    }
+  }
   static eventActivity(exportCsv: boolean) {
     return async (req: Request, res: Response) => {
       try {

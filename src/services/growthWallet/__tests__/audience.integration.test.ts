@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { connectTestDb, clearTestDb, disconnectTestDb } from "@/__tests__/helpers/mongo";
 import { GrowthAudienceService } from "../audience.service";
-import { GrowthOrigin, GrowthSettlement } from "@models/growthContribution.model";
+import { GrowthLink, GrowthOrigin, GrowthSettlement } from "@models/growthContribution.model";
 import { TicketSale } from "@models/ticketSale.model";
 import { Event } from "@models/event.model";
 import { PaymentMethod, PaymentStatus } from "@interfaces/ticket.interface";
@@ -48,4 +48,19 @@ it("preserves small-cohort privacy and fails loudly on invalid source refunds", 
   expect(result).toMatchObject({introducedUsers: 1, activeAudience: 1, spendDetailVisible: false, spending: null});
   await sale({refundedAmount: 200});
   await expect(GrowthAudienceService.report(String(vendor), "Africa/Mbabane", now)).rejects.toThrow(/invalid refund/);
+});
+
+it("limits an event audience to its introduction links and transactions", async () => {
+  const selectedLink = await GrowthLink.create({vendorId: vendor, eventId: event, code: "selected-event", name: "Selected event", active: true});
+  const otherEvent = (await Event.create({vendorId: vendor, name: "Different event", venue: "Test", eventDate: now, startTime: now, endTime: new Date(now.getTime()+86400000), status: "published"}))._id;
+  const otherLink = await GrowthLink.create({vendorId: vendor, eventId: otherEvent, code: "other-event", name: "Other event", active: true});
+  await GrowthOrigin.create(Array.from({length: 5}, (_, i) => ({buyerId: i === 0 ? buyer : oid(), vendorId: vendor, linkId: selectedLink._id, introducedAt: new Date("2026-12-01T10:00:00Z"), expiresAt: new Date("2027-03-01T00:00:00Z")})));
+  const otherBuyer = oid();
+  await GrowthOrigin.create({buyerId: otherBuyer, vendorId: vendor, linkId: otherLink._id, introducedAt: new Date("2026-12-01T10:00:00Z"), expiresAt: new Date("2027-03-01T00:00:00Z")});
+  await sale();
+  await sale({eventId: otherEvent});
+  await sale({buyerId: otherBuyer});
+  const result = await GrowthAudienceService.report(String(vendor), "Africa/Mbabane", now, String(event));
+  expect(result).toMatchObject({introducedUsers: 5, activeAudience: 1, newThisMonth: 5, spendDetailVisible: true});
+  expect(result.spending).toEqual([{month: "2026-12", currency: "SZL", category: "ticketing", cents: 7500, count: 1}]);
 });
