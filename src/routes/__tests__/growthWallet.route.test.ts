@@ -67,6 +67,11 @@ it("restricts organizer levels to super admins and filters by event or organizer
   expect(result.body.data.organizers).toHaveLength(1);
   expect(result.body.data.organizers[0]).toMatchObject({ organizer: { id: vendorId, name: "Route Growth" }, points: 0, lastLevelChange: null });
   expect(result.body.data.organizers[0].level.tickets).toBe(0);
+  expect(result.body.data.organizers[0].eventContribution).toEqual({qualifyingTickets: 0, ticketPoints: 0, contributionPoints: 0});
+  await earn();
+  const earned = await request(app).get(url).query({eventId}).set(headers).expect(200);
+  expect(earned.body.data.organizers[0].eventContribution.qualifyingTickets).toBe(100);
+  expect(earned.body.data.organizers[0].eventContribution.ticketPoints).toBeGreaterThan(0);
   const none = await request(app).get(url).query({ search: ".*" }).set(headers).expect(200);
   expect(none.body.data.organizers).toHaveLength(0);
   await request(app).get(url).query({ eventId: "64c000000000000000000a01" }).set(headers).expect(404);

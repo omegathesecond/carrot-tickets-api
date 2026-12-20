@@ -20,7 +20,8 @@ import { assertGrowthEnabled } from "@services/growthWallet/policy.service";
 import { Event } from "@models/event.model";
 import { Vendor } from "@models/vendor.model";
 import { Types } from "mongoose";
-import { GrowthAccount, GrowthRedemption } from "@models/growthWallet.model";
+import { GrowthAccount, GrowthAward, GrowthRedemption } from "@models/growthWallet.model";
+import { GrowthContribution } from "@models/growthContribution.model";
 import { growthLevel } from "@services/growthWallet/levels.service";
 
 const id = Joi.string().hex().length(24).required();
@@ -127,7 +128,16 @@ export class GrowthWalletController {
           growthLevel(vendorId),
           GrowthAccount.findOne({ vendorId: vendor._id, asset: "points" }).lean(),
         ]);
-        return { organizer: { id: vendorId, name: vendor.businessName }, level, points: points ? points.pending + points.available + points.reserved + points.redeemed : 0, lastLevelChange: null };
+        let eventContribution: {qualifyingTickets: number; ticketPoints: number; contributionPoints: number} | null = null;
+        if (eventId) {
+          const event = new Types.ObjectId(eventId);
+          const [ticketTotals, otherPoints] = await Promise.all([
+            GrowthAward.aggregate([{$match: {vendorId: vendor._id, eventId: event}}, {$group: {_id: null, tickets: {$sum: "$currentTicketCount"}, points: {$sum: "$currentPoints"}}}]),
+            GrowthContribution.aggregate([{$match: {eventId: event, "grants.vendorId": vendor._id}}, {$unwind: "$grants"}, {$match: {"grants.vendorId": vendor._id, "grants.asset": "points"}}, {$group: {_id: null, points: {$sum: "$grants.current"}}}]),
+          ]);
+          eventContribution = {qualifyingTickets: ticketTotals[0]?.tickets ?? 0, ticketPoints: ticketTotals[0]?.points ?? 0, contributionPoints: otherPoints[0]?.points ?? 0};
+        }
+        return { organizer: { id: vendorId, name: vendor.businessName }, level, points: points ? points.pending + points.available + points.reserved + points.redeemed : 0, lastLevelChange: null, eventContribution };
       }));
       return ApiResponseUtil.success(res, { organizers: rows, page, hasMore: vendors.length > 50 });
     } catch (error) {
