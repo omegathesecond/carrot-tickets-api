@@ -19,6 +19,7 @@ import { TicketService } from "@services/ticket.service";
 import { TicketRewardsService } from "@services/growthWallet/ticketRewards.service";
 import { initializeGrowthRewards } from "@services/growthWallet/policy.service";
 import { GrowthAccount, GrowthRedemption } from "@models/growthWallet.model";
+import { GrowthContribution } from "@models/growthContribution.model";
 import { randomUUID } from "crypto";
 
 let vendorId: string, token: string, eventId: string, tierId: string;
@@ -110,12 +111,25 @@ it("limits super-admin event history and CSV to the selected event", async () =>
   const base = "/api/tickets/growth-wallet/admin/events";
   await request(app).get(`${base}/${eventId}/activity`).set(auth()).expect(403);
   await request(app).get("/api/tickets/growth-wallet/admin/audience").query({eventId}).set(auth()).expect(403);
-  await request(app).get(`${base}/${eventId}/summary`).set(auth()).expect(403);
-  const summary = await request(app).get(`${base}/${eventId}/summary`).set("Authorization", `Bearer ${admin}`).expect(200);
+  await request(app).get("/api/tickets/growth-wallet/admin/earnings").query({eventId}).set(auth()).expect(403);
+  const summary = await request(app).get("/api/tickets/growth-wallet/admin/earnings").query({eventId}).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(summary.body.data.availableBalance).toBeNull();
   expect(summary.body.data.totals.find((row: {asset: string}) => row.asset === "points").net).toBeGreaterThan(0);
-  const emptySummary = await request(app).get(`${base}/${other._id}/summary`).set("Authorization", `Bearer ${admin}`).expect(200);
+  const emptySummary = await request(app).get("/api/tickets/growth-wallet/admin/earnings").query({eventId: String(other._id)}).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(emptySummary.body.data.totals).toEqual([]);
+  const now = new Date();
+  const credit = {triggerKey: "fixture", category: "accommodation", eventName: "Fixture", policyKey: "fixture", earnedAt: now, clearAt: now, grossSpendCents: 1000, netSpendCents: 1000, grossPoolCents: 100, netPoolCents: 100, roles: [], sourceUpdatedAt: now, processedAt: now, cancelled: false};
+  await GrowthContribution.create([
+    {...credit, sourceKey: "fixture-szl", eventId, currency: "SZL", grants: [{vendorId, asset: "marketing:SZL", roles: [], gross: 50, current: 50, cleared: false}]},
+    {...credit, sourceKey: "fixture-zar", eventId: other._id, currency: "ZAR", grants: [{vendorId, asset: "marketing:ZAR", roles: [], gross: 80, current: 60, cleared: true}]},
+  ]);
+  const allSummary = await request(app).get("/api/tickets/growth-wallet/admin/earnings").set("Authorization", `Bearer ${admin}`).expect(200);
+  expect(allSummary.body.data.totals).toEqual(expect.arrayContaining([
+    expect.objectContaining({asset: "marketing:SZL", net: 50, pending: 50}),
+    expect.objectContaining({asset: "marketing:ZAR", net: 60, reversed: 20}),
+  ]));
+  const eventSummary = await request(app).get("/api/tickets/growth-wallet/admin/earnings").query({eventId}).set("Authorization", `Bearer ${admin}`).expect(200);
+  expect(eventSummary.body.data.totals.map((row: {asset: string}) => row.asset)).not.toContain("marketing:ZAR");
   await request(app).get("/api/tickets/growth-wallet/admin/audience").query({eventId}).set("Authorization", `Bearer ${admin}`).expect(200);
   const selected = await request(app).get(`${base}/${eventId}/activity`).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(selected.body.data.total).toBeGreaterThan(0);

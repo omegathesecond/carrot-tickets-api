@@ -144,14 +144,15 @@ export class GrowthWalletController {
       return failWithHttpError(res, error, "Growth Wallet levels failed");
     }
   }
-  static async eventSummary(req: Request, res: Response) {
+  static async adminEarnings(req: Request, res: Response) {
     try {
       assertGrowthEnabled();
-      const {eventId, vendorId} = await eventOwner(req);
-      const preferences = await ReportingPreferencesService.require(vendorId);
-      const query = validate<{from?: string; to?: string}>(Joi.object({from: dates, to: dates}).custom((value, helpers) => value.from && value.to && value.from > value.to ? helpers.error("any.invalid") : value).unknown(false), req.query);
-      return ApiResponseUtil.success(res, await GrowthWalletQueryService.eventSummary(vendorId, eventId, preferences.timeZone, query.from, query.to));
-    } catch (error) { return failWithHttpError(res, error, "Event earnings summary failed"); }
+      const query = validate<{eventId?: string; from?: string; to?: string; timeZone: string}>(Joi.object({eventId: Joi.string().hex().length(24), from: dates, to: dates, timeZone: timeZone.default("UTC")}).custom((value, helpers) => value.from && value.to && value.from > value.to ? helpers.error("any.invalid") : value).unknown(false), req.query);
+      const event = query.eventId ? await Event.findById(query.eventId).select("vendorId").lean() : null;
+      if (query.eventId && !event?.vendorId) throw new HttpError(404, "Organiser event not found");
+      const preferences = event?.vendorId ? await ReportingPreferencesService.require(String(event.vendorId)) : null;
+      return ApiResponseUtil.success(res, await GrowthWalletQueryService.earningsSummary(event?.vendorId ? String(event.vendorId) : undefined, query.eventId, preferences?.timeZone ?? query.timeZone, query.from, query.to));
+    } catch (error) { return failWithHttpError(res, error, "Growth Wallet earnings summary failed"); }
   }
   static async adminRedemptions(req: Request, res: Response) {
     try {

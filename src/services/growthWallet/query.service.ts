@@ -49,17 +49,17 @@ export interface GrowthActivityFilter {
   to?: string;
 }
 export class GrowthWalletQueryService {
-  static async eventSummary(vendorId: string, eventId: string, timeZone: string, from?: string, to?: string) {
+  static async earningsSummary(vendorId: string | undefined, eventId: string | undefined, timeZone: string, from?: string, to?: string) {
     await Promise.all([ticketPolicy(), contributionPolicy()]);
-    const vendor = new Types.ObjectId(vendorId);
-    const event = new Types.ObjectId(eventId);
+    const vendor = vendorId ? new Types.ObjectId(vendorId) : undefined;
+    const event = eventId ? new Types.ObjectId(eventId) : undefined;
     const earnedAt = from || to ? {...(from ? {$gte: localDayBoundary(from, timeZone)} : {}), ...(to ? {$lt: localDayBoundary(to, timeZone, true)} : {})} : undefined;
     const session = await mongoose.startSession();
     let summary: {timeZone: string; availableBalance: null; totals: Array<{asset: GrowthAsset; gross: number; net: number; pending: number; reversed: number; thisMonth: number}>; sources: Array<{category: string; asset: GrowthAsset; net: number}>; months: Array<{month: string; asset: GrowthAsset; net: number}>} | undefined;
     try {
       await session.withTransaction(async () => {
-        const awards = await GrowthAward.find({vendorId: vendor, eventId: event, ...(earnedAt ? {earnedAt} : {})}).session(session).lean();
-        const contributions = await GrowthContribution.find({eventId: event, "grants.vendorId": vendor, ...(earnedAt ? {earnedAt} : {})}).session(session).lean();
+        const awards = await GrowthAward.find({...(!vendor ? {} : {vendorId: vendor}), ...(!event ? {} : {eventId: event}), ...(earnedAt ? {earnedAt} : {})}).session(session).lean();
+        const contributions = await GrowthContribution.find({...(!event ? {} : {eventId: event}), ...(!vendor ? {} : {"grants.vendorId": vendor}), ...(earnedAt ? {earnedAt} : {})}).session(session).lean();
         const totals = new Map<string, {asset: GrowthAsset; gross: number; net: number; pending: number; reversed: number; thisMonth: number}>();
         const sources = new Map<string, {category: string; asset: GrowthAsset; net: number}>();
         const months = new Map<string, {month: string; asset: GrowthAsset; net: number}>();
@@ -77,7 +77,7 @@ export class GrowthWalletQueryService {
           const period = months.get(monthKey) ?? {month, asset, net: 0}; period.net += net; months.set(monthKey, period);
         }
         for (const award of awards) add("points", "ticket", award.grossPoints, award.currentPoints, award.cleared, award.earnedAt);
-        for (const contribution of contributions) for (const grant of contribution.grants.filter(g => String(g.vendorId) === vendorId)) add(grant.asset, contribution.category, grant.gross, grant.current, grant.cleared, contribution.earnedAt);
+        for (const contribution of contributions) for (const grant of contribution.grants.filter(g => !vendorId || String(g.vendorId) === vendorId)) add(grant.asset, contribution.category, grant.gross, grant.current, grant.cleared, contribution.earnedAt);
         summary = {timeZone, availableBalance: null, totals: [...totals.values()], sources: [...sources.values()], months: [...months.values()].sort((a, b) => a.month.localeCompare(b.month))};
       });
       if (!summary) throw new Error("Event summary transaction completed without a result");
