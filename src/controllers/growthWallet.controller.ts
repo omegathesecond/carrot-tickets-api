@@ -20,6 +20,8 @@ import { assertGrowthEnabled } from "@services/growthWallet/policy.service";
 import { Event } from "@models/event.model";
 import { Vendor } from "@models/vendor.model";
 import { Types } from "mongoose";
+import { GrowthAccount } from "@models/growthWallet.model";
+import { growthLevel } from "@services/growthWallet/levels.service";
 
 const id = Joi.string().hex().length(24).required();
 const dates = Joi.string()
@@ -100,6 +102,31 @@ function owner(req: Request): string {
   return vendorId;
 }
 export class GrowthWalletController {
+  static async levels(req: Request, res: Response) {
+    try {
+      assertGrowthEnabled();
+      const { search, page, eventId } = validate<{ search: string; page: number; eventId?: string }>(
+        Joi.object({ search: Joi.string().trim().max(100).allow("").default(""), page: Joi.number().integer().min(1).max(10000).default(1), eventId: Joi.string().hex().length(24) }).unknown(false), req.query,
+      );
+      const eventFilter = eventId ? { _id: new Types.ObjectId(eventId) } : {};
+      const vendorIds = await Event.distinct("vendorId", { ...eventFilter, vendorId: { $exists: true, $ne: null } });
+      if (eventId && vendorIds.length === 0) throw new HttpError(404, "Organiser event not found");
+      const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const vendors = await Vendor.find({ _id: { $in: vendorIds }, ...(search ? { businessName: new RegExp(escaped, "i") } : {}) })
+        .select("businessName").sort({ businessName: 1, _id: 1 }).skip((page - 1) * 50).limit(51).lean();
+      const rows = await Promise.all(vendors.slice(0, 50).map(async vendor => {
+        const vendorId = String(vendor._id);
+        const [level, points] = await Promise.all([
+          growthLevel(vendorId),
+          GrowthAccount.findOne({ vendorId: vendor._id, asset: "points" }).lean(),
+        ]);
+        return { organizer: { id: vendorId, name: vendor.businessName }, level, points: points ? points.pending + points.available + points.reserved + points.redeemed : 0, lastLevelChange: null };
+      }));
+      return ApiResponseUtil.success(res, { organizers: rows, page, hasMore: vendors.length > 50 });
+    } catch (error) {
+      return failWithHttpError(res, error, "Growth Wallet levels failed");
+    }
+  }
   static eventActivity(exportCsv: boolean) {
     return async (req: Request, res: Response) => {
       try {

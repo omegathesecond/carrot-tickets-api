@@ -100,6 +100,7 @@ router.patch('/growth-wallet/links/:id', GrowthWalletController.handle('link-sta
 router.post('/growth-wallet/partnerships', GrowthWalletController.handle('partnership'));
 router.get('/growth-wallet/admin', requireSuperAdmin, GrowthWalletController.admin('dashboard'));
 router.get('/growth-wallet/admin/events', requireSuperAdmin, GrowthWalletController.searchEvents);
+router.get('/growth-wallet/admin/levels', requireSuperAdmin, GrowthWalletController.levels);
 router.get('/growth-wallet/admin/events/:eventId/activity', requireSuperAdmin, GrowthWalletController.eventActivity(false));
 router.get('/growth-wallet/admin/events/:eventId/activity/export', requireSuperAdmin, GrowthWalletController.eventActivity(true));
 router.post('/growth-wallet/admin/settlements', requireSuperAdmin, GrowthWalletController.admin('settle'));
