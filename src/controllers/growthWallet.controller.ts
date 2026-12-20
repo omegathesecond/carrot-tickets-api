@@ -21,6 +21,7 @@ import { Event } from "@models/event.model";
 import { Vendor } from "@models/vendor.model";
 import { Types } from "mongoose";
 import { GrowthAccount, GrowthAward, GrowthRedemption } from "@models/growthWallet.model";
+import { GrowthAdminAudit } from "@models/growthAdminAudit.model";
 import { GrowthContribution, GrowthLink, GrowthOrigin, GrowthTouch } from "@models/growthContribution.model";
 import { growthLevel } from "@services/growthWallet/levels.service";
 
@@ -103,6 +104,16 @@ function owner(req: Request): string {
   return vendorId;
 }
 export class GrowthWalletController {
+  static async adminAudit(req: Request, res: Response) {
+    try {
+      assertGrowthEnabled();
+      const input = validate<{eventId?: string; page: number}>(Joi.object({eventId: Joi.string().hex().length(24), page: Joi.number().integer().min(1).max(100000).default(1)}).unknown(false), req.query);
+      if (input.eventId && !(await Event.exists({_id: input.eventId, vendorId: {$exists: true, $ne: null}}))) throw new HttpError(404, "Organiser event not found");
+      const filter = input.eventId ? {eventId: new Types.ObjectId(input.eventId)} : {};
+      const rows = await GrowthAdminAudit.find(filter).sort({createdAt: -1, _id: -1}).skip((input.page - 1) * 50).limit(51).lean();
+      return ApiResponseUtil.success(res, {entries: rows.slice(0, 50).map(row => ({id: String(row._id), actorId: String(row.actorId), eventId: String(row.eventId), targetId: String(row.targetId), action: row.action, currency: row.currency, previousAmount: row.previousAmount, amount: row.amount, createdAt: row.createdAt})), page: input.page, hasMore: rows.length > 50});
+    } catch (error) { return failWithHttpError(res, error, "Growth Wallet audit history failed"); }
+  }
   static async levels(req: Request, res: Response) {
     try {
       assertGrowthEnabled();
@@ -432,7 +443,7 @@ export class GrowthWalletController {
           );
           return ApiResponseUtil.success(
             res,
-            await GrowthAdminService.refund(target, refundedCents),
+            await GrowthAdminService.refund(target, refundedCents, actorId),
           );
         }
         const { status } = validate<{ status: "approved" | "declined" }>(

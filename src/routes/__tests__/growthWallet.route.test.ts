@@ -19,6 +19,7 @@ import { TicketService } from "@services/ticket.service";
 import { TicketRewardsService } from "@services/growthWallet/ticketRewards.service";
 import { initializeGrowthRewards } from "@services/growthWallet/policy.service";
 import { GrowthAccount, GrowthJournal, GrowthRedemption } from "@models/growthWallet.model";
+import { GrowthAdminAudit } from "@models/growthAdminAudit.model";
 import { GrowthContribution, GrowthLink, GrowthOrigin, GrowthTouch } from "@models/growthContribution.model";
 import { Types } from "mongoose";
 import { randomUUID } from "crypto";
@@ -138,6 +139,16 @@ it("limits super-admin event history and CSV to the selected event", async () =>
   const csv = await request(app).get("/api/tickets/growth-wallet/admin/activity/export").query({eventId}).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(csv.text).toContain("Dev Route Concert");
   expect(csv.text).not.toContain("Other event");
+});
+it("limits settlement refund audit history to super admins and the selected event", async () => {
+  const other = await Event.create({vendorId, name: "Other", venue: "Test", status: EventStatus.COMPLETED, eventDate: new Date(), startTime: new Date(), endTime: new Date()});
+  await GrowthAdminAudit.create([{actorId: vendorId, action: "settlement-refund", targetId: new Types.ObjectId(), eventId, currency: "SZL", previousAmount: 0, amount: 10}, {actorId: vendorId, action: "settlement-refund", targetId: new Types.ObjectId(), eventId: other._id, currency: "ZAR", previousAmount: 0, amount: 20}]);
+  const url = "/api/tickets/growth-wallet/admin/audit";
+  await request(app).get(url).set(auth()).expect(403);
+  const admin = await signAdminSessionToken();
+  const selected = await request(app).get(url).query({eventId}).set("Authorization", `Bearer ${admin}`).expect(200);
+  expect(selected.body.data.entries).toHaveLength(1);
+  expect(selected.body.data.entries[0]).toMatchObject({eventId, actorId: vendorId, previousAmount: 0, amount: 10});
 });
 it("reports event invitation performance without exposing small cohorts", async () => {
   const other = await Event.create({vendorId, name: "Other event", venue: "Test", status: EventStatus.COMPLETED, eventDate: new Date(), startTime: new Date(), endTime: new Date()});
@@ -412,13 +423,14 @@ it("reserves rate and activation changes for actual super admins", async () => {
   await request(app).post("/api/tickets/growth-wallet/admin/activation").set(auth()).send({active: true, reason: "short"}).expect(400);
 });
 
-it("requires explicit saved reporting preferences and ignores device timezone hints", async () => {
+it("derives reporting defaults from the event and ignores device timezone hints", async () => {
   await Vendor.updateOne({_id: vendorId}, {$unset: {"apps.tickets.reportingPreferences": ""}});
   const missing = await request(app).get("/api/tickets/growth-wallet/reporting-preferences").set(auth()).expect(200);
-  expect(missing.body.data.preferences).toBeNull();
-  await request(app).get("/api/tickets/growth-wallet/audience?timeZone=UTC").set(auth()).expect(409);
+  expect(missing.body.data.preferences).toEqual({currency: "SZL", timeZone: "Africa/Mbabane"});
+  const defaultAudience = await request(app).get("/api/tickets/growth-wallet/audience?timeZone=UTC").set(auth()).expect(200);
+  expect(defaultAudience.body.data).toMatchObject({currency: "SZL", timeZone: "Africa/Mbabane"});
   const wallet = await request(app).get("/api/tickets/growth-wallet").set(auth()).expect(200);
-  expect(wallet.body.data.reportingPreferences).toBeNull();
+  expect(wallet.body.data.reportingPreferences).toEqual({currency: "SZL", timeZone: "Africa/Mbabane"});
   expect(wallet.body.data.balance.available).toBe(0);
   const saved = await request(app).patch("/api/tickets/growth-wallet/reporting-preferences").set(auth()).send({currency: "ZAR", timeZone: "America/New_York"}).expect(200);
   expect(saved.body.data.preferences).toEqual({currency: "ZAR", timeZone: "America/New_York"});

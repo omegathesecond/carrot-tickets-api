@@ -5,6 +5,8 @@ import {
 import { GrowthPolicy, GrowthControl, GrowthRedemption } from "@models/growthWallet.model";
 import { Event } from "@models/event.model";
 import { Buyer } from "@models/buyer.model";
+import mongoose, { Types } from "mongoose";
+import { GrowthAdminAudit } from "@models/growthAdminAudit.model";
 import { HttpError } from "@utils/httpError.util";
 import {
   contributionPolicy,
@@ -124,28 +126,28 @@ export class GrowthAdminService {
     await ContributionRewardsService.reconcile();
     return result;
   }
-  static async refund(id: string, refundedCents: number) {
+  static async refund(id: string, refundedCents: number, actorId: string) {
     await contributionPolicy();
-    const s = await GrowthSettlement.findOneAndUpdate(
-      {
-        _id: id,
-        refundedCents: { $lte: refundedCents },
-        spendCents: { $gte: refundedCents },
-      },
-      { $set: { refundedCents } },
-      { new: true },
-    );
-    if (!s)
-      throw new HttpError(
-        409,
-        "Unknown settlement, decreasing refund, or refund exceeds original spend",
-      );
-    if (refundedCents === s.spendCents) {
-      s.status = "refunded";
-      await s.save();
-    }
+    const session = await mongoose.startSession();
+    let result: Awaited<ReturnType<typeof GrowthSettlement.findById>>;
+    try {
+      await session.withTransaction(async () => {
+        const settlement = await GrowthSettlement.findById(id).session(session);
+        if (!settlement || refundedCents < settlement.refundedCents || refundedCents > settlement.spendCents)
+          throw new HttpError(409, "Unknown settlement, decreasing refund, or refund exceeds original spend");
+        if (refundedCents !== settlement.refundedCents) {
+          const previousAmount = settlement.refundedCents;
+          settlement.refundedCents = refundedCents;
+          settlement.status = refundedCents === settlement.spendCents ? "refunded" : "settled";
+          await settlement.save({session});
+          await GrowthAdminAudit.create([{actorId: new Types.ObjectId(actorId), action: "settlement-refund", targetId: settlement._id, eventId: settlement.eventId, currency: settlement.currency, previousAmount, amount: refundedCents}], {session});
+        }
+        result = settlement;
+      });
+      if (!result!) throw new Error("Settlement refund transaction completed without a result");
+    } finally { await session.endSession(); }
     await ContributionRewardsService.reconcile();
-    return s;
+    return result!;
   }
   static async activate(actorId: string, active: boolean, reason: string) {
     return setGrowthActive(actorId, active, reason);
