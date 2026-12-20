@@ -185,6 +185,19 @@ it("reports event invitation performance without exposing small cohorts", async 
   const small = await request(app).get("/api/tickets/growth-wallet/admin/audience").query({eventId: String(other._id)}).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(small.body.data.attribution.links).toEqual([expect.objectContaining({name: "Other link", introduced: null, touches: null})]);
 });
+it("keeps one organizer’s reward debt separate from another organizer’s available points", async () => {
+  const other = await Vendor.create({businessName: "Second organizer", password: "secret123"});
+  const now = new Date();
+  await GrowthContribution.create({sourceKey: "debt-source", triggerKey: "debt", category: "accommodation", eventId, eventName: "Dev Route Concert", policyKey: "fixture", earnedAt: now, clearAt: now, currency: "SZL", grossSpendCents: 1000, netSpendCents: 1000, grossPoolCents: 100, netPoolCents: 100, roles: [], grants: [{vendorId, asset: "points", roles: [], gross: 10, current: 10, cleared: true}, {vendorId: other._id, asset: "points", roles: [], gross: 20, current: 20, cleared: true}], sourceUpdatedAt: now, processedAt: now, cancelled: false});
+  await GrowthAccount.create([{vendorId, asset: "points", pending: 0, available: -10, reserved: 0, redeemed: 20}, {vendorId: other._id, asset: "points", pending: 0, available: 20, reserved: 0, redeemed: 0}]);
+  await GrowthJournal.create([
+    {vendorId, asset: "points", operationKey: "debt-one", kind: "award", amount: 10, sourceKey: "debt-source", postings: [{account: "programme", delta: -10}, {account: "available", delta: -10}, {account: "redeemed", delta: 20}], policyKey: "fixture", eventId, eventName: "Dev Route Concert", note: "First organizer"},
+    {vendorId: other._id, asset: "points", operationKey: "debt-two", kind: "award", amount: 20, sourceKey: "debt-source", postings: [{account: "programme", delta: -20}, {account: "available", delta: 20}], policyKey: "fixture", eventId, eventName: "Dev Route Concert", note: "Second organizer"},
+  ]);
+  const admin = await signAdminSessionToken();
+  const result = await request(app).get("/api/tickets/growth-wallet/admin/earnings").set("Authorization", `Bearer ${admin}`).expect(200);
+  expect(result.body.data.balances).toEqual(expect.arrayContaining([expect.objectContaining({asset: "points", available: 20, debt: 10, redeemed: 20})]));
+});
 it("reports all-event reward history with each recipient’s own status", async () => {
   const other = await Vendor.create({businessName: "Second organizer", password: "secret123"});
   const now = new Date();

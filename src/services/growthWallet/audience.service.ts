@@ -45,7 +45,14 @@ export class GrowthAudienceService {
       {$group: {_id: "$buyerId"}}, {$lookup: {from: Buyer.collection.name, localField: "_id", foreignField: "_id", as: "buyer"}}, {$unwind: {path: "$buyer", preserveNullAndEmptyArrays: true}},
       {$group: {_id: null, total: {$sum: 1}, missing: {$sum: {$cond: [{$or: [{$ne: [{$type: "$buyer._id"}, "objectId"]}, {$ne: [{$type: "$buyer.createdAt"}, "date"]}]}, 1, 0]}}, newThisMonth: {$sum: {$cond: [{$and: [{$gte: ["$buyer.createdAt", monthStart]}, {$lte: ["$buyer.createdAt", now]}]}, 1, 0]}}, newLastMonth: {$sum: {$cond: [{$and: [{$gte: ["$buyer.createdAt", previousStart]}, {$lt: ["$buyer.createdAt", monthStart]}]}, 1, 0]}}}},
     ] as PipelineStage[]).option({maxTimeMS: 30000}) : Promise.resolve([]);
-    const [cohort, activity, rewardAssets, ticketRewards, participants] = await Promise.all([
+    const unidentifiedPromise = allParticipants ? TicketSale.aggregate([
+      {$match: {$or: [{buyerId: {$exists: false}}, {buyerId: null}], paymentStatus: PaymentStatus.COMPLETED, isAllocation: {$ne: true}, createdAt: {$lte: now}}},
+      {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}}, {$unwind: {path: "$event", preserveNullAndEmptyArrays: true}},
+      {$match: {"event.status": {$ne: "cancelled"}, $or: [{"event.vendorId": {$in: vendors}}, {"event._id": {$exists: false}}]}},
+      {$project: {at: "$createdAt", currency: 1, count: NET_SALE_QUANTITY, cents: {$round: [{$multiply: [NET_SALE_AMOUNT, 100]}, 0]}, invalid: {$or: [{$lt: [NET_SALE_AMOUNT, 0]}, {$lt: [NET_SALE_QUANTITY, 0]}, {$eq: [{$type: "$event._id"}, "missing"]}]}}},
+      {$facet: {invalid: [{$match: {invalid: true}}, {$count: "count"}], population: [{$match: {cents: {$gt: 0}, count: {$gt: 0}}}, {$count: "count"}], totals: [{$match: {cents: {$gt: 0}, count: {$gt: 0}}}, {$group: {_id: {currency: "$currency"}, cents: {$sum: "$cents"}, count: {$sum: "$count"}, transactions: {$sum: 1}}}]}},
+    ] as PipelineStage[]).option({maxTimeMS: 30000}) : Promise.resolve([]);
+    const [cohort, activity, rewardAssets, ticketRewards, participants, unidentified] = await Promise.all([
       GrowthOrigin.aggregate([
         {$match: {vendorId: {$in: vendors}, introducedAt: {$lte: now}}},
         ...originEventFilter,
@@ -73,19 +80,21 @@ export class GrowthAudienceService {
         }},
       ] as PipelineStage[]).option({maxTimeMS: 30000}),
       GrowthContribution.aggregate([
-        {$match: {"grants.vendorId": {$in: vendors}, buyerId: allParticipants ? {$type: "objectId"} : {$exists: true}, ...(event ? {eventId: event} : {})}},
+        {$match: {"grants.vendorId": {$in: vendors}, ...(!allParticipants ? {buyerId: {$exists: true}} : {}), ...(event ? {eventId: event} : {})}},
         ...cohortLookup("$earnedAt"),
         {$unwind: "$grants"}, {$match: {"grants.vendorId": {$in: vendors}}},
         {$group: {_id: "$grants.asset", amount: {$sum: "$grants.current"}, invalid: {$sum: {$cond: [{$or: [{$not: [{$isNumber: "$grants.current"}]}, {$lt: ["$grants.current", 0]}]}, 1, 0]}}}},
       ] as PipelineStage[]).option({maxTimeMS: 30000}),
       GrowthAward.aggregate([
-        {$match: {vendorId: {$in: vendors}, buyerId: allParticipants ? {$type: "objectId"} : {$exists: true}, ...(event ? {eventId: event} : {})}},
+        {$match: {vendorId: {$in: vendors}, ...(!allParticipants ? {buyerId: {$exists: true}} : {}), ...(event ? {eventId: event} : {})}},
         ...cohortLookup("$earnedAt"),
         {$group: {_id: null, amount: {$sum: "$currentPoints"}, invalid: {$sum: {$cond: [{$or: [{$not: [{$isNumber: "$currentPoints"}]}, {$lt: ["$currentPoints", 0]}]}, 1, 0]}}}},
       ] as PipelineStage[]).option({maxTimeMS: 30000}),
       participantsPromise,
+      unidentifiedPromise,
     ]);
     if (allParticipants && participants[0]?.missing) throw new Error("Audience identity metadata is missing; reporting is unavailable until repaired");
+    if (unidentified[0]?.invalid.length) throw new Error("Unidentified audience source has invalid refund counters or missing event; reporting is unavailable until repaired");
     if (activity[0]?.invalid.length) throw new Error("Audience source has invalid refund counters or missing event; reporting is unavailable until repaired");
     const counts = cohort[0] ?? {introduced: 0, newThisMonth: 0, newLastMonth: 0};
     const uniqueAudience = allParticipants ? (participants[0]?.total ?? 0) : undefined;
@@ -93,6 +102,8 @@ export class GrowthAudienceService {
     const totals: Array<{_id: {month: string; currency: string; category: string}; cents: number; count: number}> = activity[0]?.totals ?? [];
     for (const row of totals) if (!["SZL", "ZAR"].includes(row._id.currency) || !AUDIENCE_CATEGORIES.includes(row._id.category as typeof AUDIENCE_CATEGORIES[number]) || !Number.isSafeInteger(row.cents)) throw new Error("Audience source has unsupported currency, category or amount; reporting is unavailable until repaired");
     if (rewardAssets.some(row => row.invalid) || ticketRewards.some(row => row.invalid)) throw new Error("Audience reward source data is invalid; reporting is unavailable until repaired");
+    const unidentifiedTotals: Array<{_id: {currency: string}; cents: number; count: number; transactions: number}> = unidentified[0]?.totals ?? [];
+    for (const row of unidentifiedTotals) if (!["SZL", "ZAR"].includes(row._id.currency) || !Number.isSafeInteger(row.cents) || !Number.isSafeInteger(row.count) || !Number.isSafeInteger(row.transactions)) throw new Error("Unidentified audience spending is invalid; reporting is unavailable until repaired");
     const assets = new Map(rewardAssets.map(row => [String(row._id), row.amount as number]));
     const ticketPoints = ticketRewards[0]?.amount ?? 0;
     if (!Number.isSafeInteger(ticketPoints)) throw new Error("Audience ticket rewards are invalid; reporting is unavailable until repaired");
@@ -102,6 +113,7 @@ export class GrowthAudienceService {
       timeZone, asOf: now.toISOString(), activeSince: activeSince.toISOString(), activeAudience: activity[0]?.active[0]?.count ?? 0,
       introducedUsers: counts.introduced, ...(allParticipants ? {uniqueAudience} : {}), newThisMonth: allParticipants ? (participants[0]?.newThisMonth ?? 0) : counts.newThisMonth, newLastMonth: allParticipants ? (participants[0]?.newLastMonth ?? 0) : counts.newLastMonth,
       cohortMinimum: COHORT_MINIMUM, spendDetailVisible,
+      ...(allParticipants ? {unidentifiedSpending: (unidentified[0]?.population[0]?.count ?? 0) === 0 ? [] : spendDetailVisible && unidentifiedTotals.every(row => row.transactions >= COHORT_MINIMUM) ? unidentifiedTotals.map(row => ({currency: row._id.currency, cents: row.cents, count: row.count})) : null} : {}),
       rewardAssets: [...assets].map(([asset, amount]) => ({asset, amount})),
       spending: spendDetailVisible ? totals.map(row => ({month: row._id.month, currency: row._id.currency, category: row._id.category, cents: row.cents, count: row.count})) : null,
     };
