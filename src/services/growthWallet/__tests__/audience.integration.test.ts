@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { connectTestDb, clearTestDb, disconnectTestDb } from "@/__tests__/helpers/mongo";
 import { GrowthAudienceService } from "../audience.service";
-import { GrowthOrigin, GrowthSettlement } from "@models/growthContribution.model";
+import { GrowthLink, GrowthOrigin, GrowthSettlement } from "@models/growthContribution.model";
 import { TicketSale } from "@models/ticketSale.model";
 import { Event } from "@models/event.model";
 import { PaymentMethod, PaymentStatus } from "@interfaces/ticket.interface";
@@ -48,4 +48,24 @@ it("preserves small-cohort privacy and fails loudly on invalid source refunds", 
   expect(result).toMatchObject({introducedUsers: 1, activeAudience: 1, spendDetailVisible: false, spending: null});
   await sale({refundedAmount: 200});
   await expect(GrowthAudienceService.report(String(vendor), "Africa/Mbabane", now)).rejects.toThrow(/invalid refund/);
+});
+
+it("combines organizer cohorts once and filters event activity without mixing currencies", async () => {
+  const secondVendor = oid();
+  const otherEvent = (await Event.create({vendorId: secondVendor, name: "Second event", venue: "Test", eventDate: now, startTime: now, endTime: now, status: "published"}))._id;
+  const firstLink = await GrowthLink.create({vendorId: vendor, eventId: event, code: "first", name: "First", active: true});
+  const secondLink = await GrowthLink.create({vendorId: secondVendor, eventId: otherEvent, code: "second", name: "Second", active: true});
+  const anotherBuyer = oid();
+  await GrowthOrigin.create([
+    {buyerId: buyer, vendorId: vendor, linkId: firstLink._id, introducedAt: new Date("2026-12-01T10:00:00Z"), expiresAt: new Date("2027-03-01")},
+    {buyerId: anotherBuyer, vendorId: secondVendor, linkId: secondLink._id, introducedAt: new Date("2026-12-01T10:00:00Z"), expiresAt: new Date("2027-03-01")},
+  ]);
+  await sale();
+  await sale({eventId: otherEvent, currency: "ZAR"});
+  const combined = await GrowthAudienceService.reportScope([String(vendor), String(secondVendor)], "UTC", now);
+  expect(combined).toMatchObject({introducedUsers: 2, activeAudience: 1});
+  const selected = await GrowthAudienceService.reportScope([String(vendor), String(secondVendor)], "UTC", now, String(event));
+  expect(selected).toMatchObject({introducedUsers: 1, activeAudience: 1});
+  const empty = await GrowthAudienceService.reportScope([String(secondVendor)], "UTC", now, String(event));
+  expect(empty).toMatchObject({introducedUsers: 0, activeAudience: 0});
 });

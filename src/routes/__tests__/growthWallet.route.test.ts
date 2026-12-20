@@ -18,7 +18,7 @@ import { PaymentMethod } from "@interfaces/ticket.interface";
 import { TicketService } from "@services/ticket.service";
 import { TicketRewardsService } from "@services/growthWallet/ticketRewards.service";
 import { initializeGrowthRewards } from "@services/growthWallet/policy.service";
-import { GrowthAccount } from "@models/growthWallet.model";
+import { GrowthAccount, GrowthRedemption } from "@models/growthWallet.model";
 import { randomUUID } from "crypto";
 
 let vendorId: string, token: string, eventId: string, tierId: string;
@@ -353,4 +353,22 @@ it("requires explicit saved reporting preferences and ignores device timezone hi
   await request(app).patch("/api/tickets/growth-wallet/reporting-preferences").set(auth()).send({currency: "USD", timeZone: "UTC"}).expect(400);
   await request(app).patch("/api/tickets/growth-wallet/reporting-preferences").set(auth()).send({currency: "SZL", timeZone: "Broken/Zone"}).expect(400);
   await request(app).patch("/api/tickets/growth-wallet/reporting-preferences").set(auth()).send({currency: "SZL", timeZone: "UTC", vendorId: "64c000000000000000000a01"}).expect(400);
+});
+
+it("limits cross-event redemptions to super admins and filters event, organizer, status and date", async () => {
+  const otherVendor = await Vendor.create({businessName: "Another organiser", email: "another@example.invalid", password: "secret123"});
+  const otherEvent = await Event.create({vendorId: otherVendor._id, name: "Other", venue: "Test", status: EventStatus.COMPLETED, eventDate: new Date(), startTime: new Date(), endTime: new Date()});
+  const make = (vendor: string, event: string, status: string, createdAt: string) => ({vendorId: vendor, eventId: event, eventName: "Fixture", requestKey: randomUUID(), offerId: "featured", offerName: "Featured", policyKey: "fixture", asset: "points", amount: 10, status, createdAt: new Date(createdAt)});
+  await GrowthRedemption.create([make(vendorId, eventId, "reserved", "2026-01-02T12:00:00Z"), make(String(otherVendor._id), String(otherEvent._id), "fulfilled", "2026-01-03T12:00:00Z")]);
+  const url = "/api/tickets/growth-wallet/admin/redemptions";
+  await request(app).get(url).set(auth()).expect(403);
+  const admin = {Authorization: `Bearer ${await signAdminSessionToken()}`};
+  const all = await request(app).get(url).set(admin).expect(200);
+  expect(all.body.data.total).toBe(2);
+  const selected = await request(app).get(url).set(admin).query({eventId, organizerId: vendorId, status: "reserved", from: "2026-01-02", to: "2026-01-02"}).expect(200);
+  expect(selected.body.data.total).toBe(1);
+  expect(selected.body.data.requests[0].organizer).toEqual({id: vendorId, name: "Route Growth"});
+  const empty = await request(app).get(url).set(admin).query({eventId, status: "fulfilled"}).expect(200);
+  expect(empty.body.data.total).toBe(0);
+  await request(app).get(url).set(admin).query({from: "2026-01-03", to: "2026-01-02"}).expect(400);
 });
