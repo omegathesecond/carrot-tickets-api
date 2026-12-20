@@ -50,6 +50,12 @@ describe('EmailService.sendTicketConfirmation', () => {
     expect(fromName).toBe('Carrot Tickets');
   });
 
+  it('attaches the generated ticket PDF when supplied', async () => {
+    send.mockResolvedValue({ messageId: 'm1', status: 'queued' });
+    await EmailService.sendTicketConfirmation('buyer@example.com', [{ ...tickets[0]!, pdfUrl: 'https://cdn.example/ticket.pdf' }]);
+    expect(send.mock.calls[0][4]).toEqual([{ url: 'https://cdn.example/ticket.pdf', filename: 'ABCD2345.pdf' }]);
+  });
+
   it('lists every ticket code for a multi-ticket purchase', async () => {
     send.mockResolvedValue({ messageId: 'm1', status: 'queued' });
     const multi = [

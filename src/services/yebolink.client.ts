@@ -49,14 +49,14 @@ export const YeboLinkClient = {
     };
   },
 
-  async sendEmail(to: string, subject: string, html: string, fromName = 'Carrot Tickets'): Promise<YeboLinkSendResult> {
+  async sendEmail(to: string, subject: string, html: string, fromName = 'Carrot Tickets', mediaUrls: { url: string; filename: string }[] = []): Promise<YeboLinkSendResult> {
     const res = await fetch(`${YEBOLINK_API_URL}/api/v1/messages/send`, {
       method: 'POST',
       headers: { 'X-API-Key': getApiKey(), 'Content-Type': 'application/json' },
       body: JSON.stringify({
         to,
         channel: 'email',
-        content: { subject, html, from_name: fromName },
+        content: { subject, html, from_name: fromName, ...(mediaUrls.length ? { media_urls: mediaUrls } : {}) },
       }),
     });
     const body = (await res.json().catch(() => ({}))) as {

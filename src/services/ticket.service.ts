@@ -413,7 +413,7 @@ export class TicketService {
     const { sale, tickets } = await this.completeCouponCart(cart, p, method);
     const event = cart.event;
     return { tickets: tickets.map(t => ({ customerName:t.customerName, ticketId: t.ticketId, eventName: event.name,
-      ticketType: t.ticketType, eventDate: event.eventDate, startTime: event.startTime, venue: event.venue })),
+      ticketType: t.ticketType, eventDate: event.eventDate, startTime: event.startTime, endTime: event.endTime, venue: event.venue })),
       transactionId: sale.walletTransactionId, totalAmount: cart.faceTotal, quantity: cart.totalQuantity,
       event: { name: event.name, date: event.eventDate, venue: event.venue } };
   }
@@ -1484,6 +1484,7 @@ export class TicketService {
         ticketType: ticket.ticketType,
         eventDate: event.eventDate,
         startTime: event.startTime,
+        endTime: event.endTime,
         venue: event.venue,
       })),
       transactionId: result.sale.walletTransactionId,
@@ -1623,6 +1624,7 @@ export class TicketService {
         ticketType: ticket.ticketType,
         eventDate: event.eventDate,
         startTime: event.startTime,
+        endTime: event.endTime,
         venue: event.venue,
       })),
       totalAmount: 0,

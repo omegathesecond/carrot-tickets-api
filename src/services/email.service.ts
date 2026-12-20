@@ -87,7 +87,7 @@ export class EmailService {
       `</div>`;
 
     try {
-      await YeboLinkClient.sendEmail(email, subject, html, FROM_NAME);
+      await YeboLinkClient.sendEmail(email, subject, html, FROM_NAME, tickets.filter((ticket) => ticket.pdfUrl).map((ticket) => ({ url: ticket.pdfUrl!, filename: `${ticket.ticketId}.pdf` })));
       console.log(`[Email] Ticket confirmation dispatched to ${email} via YeboLink`);
       return true;
     } catch (error) {
