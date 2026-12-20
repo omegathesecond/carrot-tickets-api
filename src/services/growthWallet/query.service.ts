@@ -59,12 +59,13 @@ function reconcileAsset(asset: GrowthAsset, account: AccountBuckets | undefined,
   if (!Number.isSafeInteger(entitlement) || entitlement !== balance.pending + balance.available + balance.reserved + balance.redeemed) throw new Error("Growth entitlement reconciliation failed; balance is unavailable until repaired");
   return {asset, ...balance, available: Math.max(0, balance.available), debt: Math.max(0, -balance.available)};
 }
-async function allBalances(session: ClientSession) {
-  const accounts = await GrowthAccount.find({}).session(session).lean();
-  const ledger = await GrowthJournal.aggregate<{_id: {vendorId: Types.ObjectId; asset: GrowthAsset; bucket: string}; total: number}>([{$unwind: "$postings"}, {$group: {_id: {vendorId: "$vendorId", asset: "$asset", bucket: "$postings.account"}, total: {$sum: "$postings.delta"}}}]).session(session).option({maxTimeMS: 30000});
-  const awards = await GrowthAward.aggregate<{_id: Types.ObjectId; total: number}>([{$group: {_id: "$vendorId", total: {$sum: "$currentPoints"}}}]).session(session).option({maxTimeMS: 30000});
-  const grants = await GrowthContribution.aggregate<{_id: {vendorId: Types.ObjectId; asset: GrowthAsset}; total: number}>([{$unwind: "$grants"}, {$group: {_id: {vendorId: "$grants.vendorId", asset: "$grants.asset"}, total: {$sum: "$grants.current"}}}]).session(session).option({maxTimeMS: 30000});
-  const exchanges = await GrowthDelivery.aggregate<{_id: {vendorId: Types.ObjectId; asset: GrowthAsset}; total: number}>([{$match: {kind: "credit-exchange"}}, {$group: {_id: {vendorId: "$vendorId", asset: "$asset"}, total: {$sum: "$amount"}}}]).session(session).option({maxTimeMS: 30000});
+async function allBalances(session: ClientSession, vendor?: Types.ObjectId) {
+  const scope = vendor ? {vendorId: vendor} : {};
+  const accounts = await GrowthAccount.find(scope).session(session).lean();
+  const ledger = await GrowthJournal.aggregate<{_id: {vendorId: Types.ObjectId; asset: GrowthAsset; bucket: string}; total: number}>([{$match: scope}, {$unwind: "$postings"}, {$group: {_id: {vendorId: "$vendorId", asset: "$asset", bucket: "$postings.account"}, total: {$sum: "$postings.delta"}}}]).session(session).option({maxTimeMS: 30000});
+  const awards = await GrowthAward.aggregate<{_id: Types.ObjectId; total: number}>([{$match: scope}, {$group: {_id: "$vendorId", total: {$sum: "$currentPoints"}}}]).session(session).option({maxTimeMS: 30000});
+  const grants = await GrowthContribution.aggregate<{_id: {vendorId: Types.ObjectId; asset: GrowthAsset}; total: number}>([{$unwind: "$grants"}, ...(vendor ? [{$match: {"grants.vendorId": vendor}}] : []), {$group: {_id: {vendorId: "$grants.vendorId", asset: "$grants.asset"}, total: {$sum: "$grants.current"}}}]).session(session).option({maxTimeMS: 30000});
+  const exchanges = await GrowthDelivery.aggregate<{_id: {vendorId: Types.ObjectId; asset: GrowthAsset}; total: number}>([{$match: {kind: "credit-exchange", ...scope}}, {$group: {_id: {vendorId: "$vendorId", asset: "$asset"}, total: {$sum: "$amount"}}}]).session(session).option({maxTimeMS: 30000});
   const perAccount = new Map<string, {asset: GrowthAsset; account?: AccountBuckets; ledger: Array<{bucket: string; total: number}>; entitlement: number}>();
   function entry(vendorId: Types.ObjectId, asset: GrowthAsset) {
     if (!Types.ObjectId.isValid(vendorId) || !GROWTH_ASSETS.includes(asset)) throw new Error("Invalid growth account identity or asset");
@@ -123,7 +124,7 @@ export class GrowthWalletQueryService {
           const monthKey = `${month}:${asset}`;
           const period = months.get(monthKey) ?? {month, asset, net: 0}; period.net += row.net; months.set(monthKey, period);
         }
-        const balances = event ? null : await allBalances(session);
+        const balances = event ? null : await allBalances(session, vendor);
         summary = {timeZone, balances, totals: [...totals.values()], sources: [...sources.values()], months: [...months.values()].sort((a, b) => a.month.localeCompare(b.month))};
       });
       if (!summary) throw new Error("Event summary transaction completed without a result");
