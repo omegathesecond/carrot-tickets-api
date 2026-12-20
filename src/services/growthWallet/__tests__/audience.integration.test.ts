@@ -115,3 +115,19 @@ it("fails the combined audience report when an identified purchase references a 
   await sale({eventId: oid()});
   await expect(GrowthAudienceService.reportScope([String(vendor)], "Africa/Mbabane", now, undefined, true)).rejects.toThrow(/missing event/);
 });
+it("includes unintroduced buyers only for the selected admin event", async () => {
+  await Event.updateOne({_id: event}, {$set: {vendorId: vendor}});
+  const otherEvent = (await Event.create({vendorId: vendor, name: "Other", venue: "Test", eventDate: now, startTime: now, endTime: now, status: "published"}))._id;
+  const people = [buyer, oid(), oid(), oid(), oid(), oid()];
+  await Buyer.collection.insertMany(people.map(_id => ({_id, createdAt: new Date("2026-12-02T00:00:00Z"), updatedAt: now})));
+  const link = await GrowthLink.create({vendorId: vendor, eventId: event, code: "admin-selected", name: "Selected", active: true});
+  await GrowthOrigin.create({buyerId: buyer, vendorId: vendor, linkId: link._id, introducedAt: new Date("2026-12-01"), expiresAt: new Date("2027-03-01")});
+  for (const person of people.slice(0, 5)) await sale({buyerId: person});
+  await sale({buyerId: people[1]});
+  await sale({buyerId: people[5], eventId: otherEvent, currency: "ZAR"});
+  await GrowthAward.collection.insertMany([{saleId: oid(), vendorId: vendor, eventId: event, buyerId: people[1], earnedAt: new Date("2026-12-05"), currentPoints: 25}, {saleId: oid(), vendorId: vendor, eventId: otherEvent, buyerId: people[5], earnedAt: new Date("2026-12-05"), currentPoints: 99}]);
+  const result = await GrowthAudienceService.reportScope([String(vendor)], "UTC", now, String(event), true);
+  expect(result).toMatchObject({uniqueAudience: 5, introducedUsers: 1, activeAudience: 5, spendDetailVisible: true});
+  expect(result.spending).toEqual([{month: "2026-12", currency: "SZL", category: "ticketing", cents: 45000, count: 6}]);
+  expect(result.rewardAssets).toEqual([{asset: "points", amount: 25}]);
+});

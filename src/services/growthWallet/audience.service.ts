@@ -39,14 +39,14 @@ export class GrowthAudienceService {
       ] : []),
     ];
     const participantsPromise = allParticipants ? GrowthOrigin.aggregate([
-      {$match: {vendorId: {$in: vendors}, introducedAt: {$lte: now}}}, {$project: {buyerId: 1}},
-      {$unionWith: {coll: TicketSale.collection.name, pipeline: [{$match: {buyerId: {$type: "objectId"}, paymentStatus: PaymentStatus.COMPLETED, isAllocation: {$ne: true}, createdAt: {$lte: now}}}, {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}}, {$unwind: "$event"}, {$match: {"event.vendorId": {$in: vendors}, "event.status": {$ne: "cancelled"}}}, {$project: {buyerId: 1}}]}},
-      {$unionWith: {coll: GrowthSettlement.collection.name, pipeline: [{$match: {buyerId: {$type: "objectId"}, status: "settled", purchasedAt: {$lte: now}}}, {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}}, {$unwind: "$event"}, {$match: {"event.vendorId": {$in: vendors}, "event.status": {$ne: "cancelled"}}}, {$project: {buyerId: 1}}]}},
+      {$match: {vendorId: {$in: vendors}, introducedAt: {$lte: now}}}, ...originEventFilter, {$project: {buyerId: 1}},
+      {$unionWith: {coll: TicketSale.collection.name, pipeline: [{$match: {buyerId: {$type: "objectId"}, paymentStatus: PaymentStatus.COMPLETED, isAllocation: {$ne: true}, createdAt: {$lte: now}, ...(event ? {eventId: event} : {})}}, {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}}, {$unwind: "$event"}, {$match: {"event.vendorId": {$in: vendors}, "event.status": {$ne: "cancelled"}}}, {$project: {buyerId: 1}}]}},
+      {$unionWith: {coll: GrowthSettlement.collection.name, pipeline: [{$match: {buyerId: {$type: "objectId"}, status: "settled", purchasedAt: {$lte: now}, ...(event ? {eventId: event} : {})}}, {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}}, {$unwind: "$event"}, {$match: {"event.vendorId": {$in: vendors}, "event.status": {$ne: "cancelled"}}}, {$project: {buyerId: 1}}]}},
       {$group: {_id: "$buyerId"}}, {$lookup: {from: Buyer.collection.name, localField: "_id", foreignField: "_id", as: "buyer"}}, {$unwind: {path: "$buyer", preserveNullAndEmptyArrays: true}},
       {$group: {_id: null, total: {$sum: 1}, missing: {$sum: {$cond: [{$or: [{$ne: [{$type: "$buyer._id"}, "objectId"]}, {$ne: [{$type: "$buyer.createdAt"}, "date"]}]}, 1, 0]}}, newThisMonth: {$sum: {$cond: [{$and: [{$gte: ["$buyer.createdAt", monthStart]}, {$lte: ["$buyer.createdAt", now]}]}, 1, 0]}}, newLastMonth: {$sum: {$cond: [{$and: [{$gte: ["$buyer.createdAt", previousStart]}, {$lt: ["$buyer.createdAt", monthStart]}]}, 1, 0]}}}},
     ] as PipelineStage[]).option({maxTimeMS: 30000}) : Promise.resolve([]);
     const unidentifiedPromise = allParticipants ? TicketSale.aggregate([
-      {$match: {$or: [{buyerId: {$exists: false}}, {buyerId: null}], paymentStatus: PaymentStatus.COMPLETED, isAllocation: {$ne: true}, createdAt: {$lte: now}}},
+      {$match: {$or: [{buyerId: {$exists: false}}, {buyerId: null}], paymentStatus: PaymentStatus.COMPLETED, isAllocation: {$ne: true}, createdAt: {$lte: now}, ...(event ? {eventId: event} : {})}},
       {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}}, {$unwind: {path: "$event", preserveNullAndEmptyArrays: true}},
       {$match: {"event.status": {$ne: "cancelled"}, $or: [{"event.vendorId": {$in: vendors}}, {"event._id": {$exists: false}}]}},
       {$project: {at: "$createdAt", currency: 1, count: NET_SALE_QUANTITY, cents: {$round: [{$multiply: [NET_SALE_AMOUNT, 100]}, 0]}, invalid: {$or: [{$lt: [NET_SALE_AMOUNT, 0]}, {$lt: [NET_SALE_QUANTITY, 0]}, {$eq: [{$type: "$event._id"}, "missing"]}]}}},

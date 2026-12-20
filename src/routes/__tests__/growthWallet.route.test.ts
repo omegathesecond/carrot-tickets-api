@@ -1,3 +1,4 @@
+import { Buyer } from "@models/buyer.model";
 import request from "supertest";
 import app from "@/app";
 import {
@@ -177,6 +178,7 @@ it("reports event invitation performance without exposing small cohorts", async 
   const link = await GrowthLink.create({vendorId, eventId, code: "fixture-link", name: "Selected link", active: true});
   await GrowthLink.create({vendorId, eventId: other._id, code: "other-link", name: "Other link", active: true});
   const buyers = Array.from({length: 5}, () => new Types.ObjectId());
+  await Buyer.collection.insertMany(buyers.map(_id => ({_id, createdAt: new Date(), updatedAt: new Date()})));
   await GrowthOrigin.create(buyers.map(buyerId => ({buyerId, vendorId, linkId: link._id, introducedAt: new Date(), expiresAt: new Date(Date.now() + 86400000)})));
   await GrowthTouch.create({buyerId: buyers[0], vendorId, eventId, linkId: link._id, touchedAt: new Date()});
   const admin = await signAdminSessionToken();
