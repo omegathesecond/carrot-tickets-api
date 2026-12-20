@@ -61,6 +61,10 @@ export class EmailService {
       hour: '2-digit',
       minute: '2-digit',
     });
+    const endFull = first.endTime && formatEventDateTime(first.endTime, null, {
+      weekday: 'short', day: '2-digit', month: 'short', year: 'numeric',
+      hour: '2-digit', minute: '2-digit',
+    });
 
     const subject = `Your Carrot Tickets for ${first.eventName}`;
     const rows = tickets
@@ -80,7 +84,7 @@ export class EmailService {
       `<div style="font-family:system-ui,sans-serif;font-size:16px;color:#1a1a1a">` +
       `<p>🎫 Your ${tickets.length > 1 ? `${tickets.length} tickets are` : 'ticket is'} confirmed!</p>` +
       `<p style="font-size:20px;font-weight:700;margin-bottom:4px">${first.eventName}</p>` +
-      `<p style="margin-top:0;color:#555">${dateFull} • ${first.venue}</p>` +
+      `<p style="margin-top:0;color:#555">${dateFull}${endFull ? ` - ${endFull}` : ''} • ${first.venue}</p>` +
       `<ul style="padding-left:20px">${rows}</ul>` +
       pdfLink +
       `<p>Show a code above at entry.</p>` +

@@ -56,6 +56,12 @@ describe('EmailService.sendTicketConfirmation', () => {
     expect(send.mock.calls[0][4]).toEqual([{ url: 'https://cdn.example/ticket.pdf', filename: 'ABCD2345.pdf' }]);
   });
 
+  it('shows both event-local dates for a multi-day ticket', async () => {
+    send.mockResolvedValue({ messageId: 'm1', status: 'queued' });
+    await EmailService.sendTicketConfirmation('buyer@example.com', [{ ...tickets[0]!, startTime: '2026-12-01T21:30:00Z', endTime: '2026-12-02T01:00:00Z' }]);
+    expect(send.mock.calls[0][2]).toContain('Tue, 01 Dec 2026, 23:30 - Wed, 02 Dec 2026, 03:00');
+  });
+
   it('lists every ticket code for a multi-ticket purchase', async () => {
     send.mockResolvedValue({ messageId: 'm1', status: 'queued' });
     const multi = [

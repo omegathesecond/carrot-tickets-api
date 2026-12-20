@@ -1061,6 +1061,7 @@ export class TicketService {
       eventName: event.name,
       eventDate: event.eventDate.toISOString(),
       startTime: event.startTime?.toISOString(),
+      endTime: event.endTime?.toISOString(),
       venue: event.venue,
       pdfUrl: pdf.pdfUrl,
     }];

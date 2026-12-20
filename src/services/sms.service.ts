@@ -35,6 +35,7 @@ export interface TicketSummary {
   eventName: string;
   eventDate: string;      // ISO (date-only marker, midnight UTC)
   startTime?: string;     // ISO instant — the real start; preferred for display
+  endTime?: string;       // ISO instant — the event's current end
   venue: string;
   /** Direct link to this ticket's PDF. Optional: existing callers omit it and
    *  their message bodies are byte-identical to before. */
