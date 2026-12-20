@@ -204,7 +204,7 @@ export class GrowthWalletController {
       const ids = vendors.map(id => new Types.ObjectId(id));
       const eventFilter = input.eventId ? {eventId: new Types.ObjectId(input.eventId)} : {};
       const [report, links, roles] = await Promise.all([
-        GrowthAudienceService.reportScope(vendors, preferences?.timeZone ?? input.timeZone, new Date(), input.eventId, true),
+        GrowthAudienceService.reportScope(vendors, preferences?.timeZone ?? input.timeZone, new Date(), input.eventId, !input.eventId),
         GrowthLink.aggregate([
           {$match: {vendorId: {$in: ids}, ...eventFilter}}, {$sort: {createdAt: -1, _id: -1}}, {$skip: (input.linkPage - 1) * 50}, {$limit: 51}, {$project: {name: 1, active: 1, eventId: 1}},
         ]).option({maxTimeMS: 30000}),

@@ -179,11 +179,15 @@ it("reports event invitation performance without exposing small cohorts", async 
   await GrowthLink.create({vendorId, eventId: other._id, code: "other-link", name: "Other link", active: true});
   const buyers = Array.from({length: 5}, () => new Types.ObjectId());
   await Buyer.collection.insertMany(buyers.map(_id => ({_id, createdAt: new Date(), updatedAt: new Date()})));
-  await GrowthOrigin.create(buyers.map(buyerId => ({buyerId, vendorId, linkId: link._id, introducedAt: new Date(), expiresAt: new Date(Date.now() + 86400000)})));
+  await GrowthOrigin.create(buyers.map(buyerId => ({buyerId, vendorId, linkId: link._id, introducedAt: new Date(Date.now() - 1000), expiresAt: new Date(Date.now() + 86400000)})));
+  const purchase = {eventId, category: "accommodation", currency: "SZL", spendCents: 10000, marginCents: 1000, refundedCents: 0, purchasedAt: new Date(), status: "settled", evidence: "isolated fixture", actorId: new Types.ObjectId()};
+  await GrowthSettlement.create([{...purchase, reference: "introduced", buyerId: buyers[0]}, {...purchase, reference: "organic", buyerId: new Types.ObjectId()}]);
   await GrowthTouch.create({buyerId: buyers[0], vendorId, eventId, linkId: link._id, touchedAt: new Date()});
   const admin = await signAdminSessionToken();
   const result = await request(app).get("/api/tickets/growth-wallet/admin/audience").query({eventId}).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(result.body.data.attribution.links).toEqual([expect.objectContaining({name: "Selected link", introduced: 5, touches: 1})]);
+  expect(result.body.data).toMatchObject({introducedUsers: 5, newThisMonth: 5, activeAudience: 1});
+  expect(result.body.data.spending).toEqual([expect.objectContaining({category: "accommodation", cents: 10000, count: 1})]);
   const small = await request(app).get("/api/tickets/growth-wallet/admin/audience").query({eventId: String(other._id)}).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(small.body.data.attribution.links).toEqual([expect.objectContaining({name: "Other link", introduced: null, touches: null})]);
 });
