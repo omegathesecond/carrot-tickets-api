@@ -64,7 +64,7 @@ it('stores the ticket PDF on the Carrot bucket and returns a cdn.carrottickets.c
   // The bytes actually went to the Carrot bucket, as a PDF.
   expect(putBuffer).toHaveBeenCalledTimes(1);
   const [key, buffer, contentType] = putBuffer.mock.calls[0]!;
-  expect(key).toBe('tickets/evt123/TKT-CDN-001.pdf');
+  expect(key).toMatch(/^tickets\/evt123\/TKT-CDN-001-[a-f0-9]{20}\.pdf$/);
   expect(buffer.subarray(0, 5).toString()).toBe('%PDF-');
   expect(contentType).toBe('application/pdf');
 
@@ -79,4 +79,19 @@ it('marks the ticket FAILED and throws when the Carrot upload fails — never a 
   await expect(TicketPdfService.ensureTicketPdf(t)).rejects.toThrow(/R2 down|Failed to generate/i);
   expect(t.pdfStatus).toBe(TicketPdfStatus.FAILED);
   expect(t.pdfUrl).toBeUndefined();
+});
+
+
+it('regenerates a cached PDF when the event time changes without changing the ticket identity', async () => {
+  const t = ticket();
+  const first = await TicketPdfService.ensureTicketPdf(t);
+  expect(await TicketPdfService.ensureTicketPdf(t)).toEqual(first);
+  expect(putBuffer).toHaveBeenCalledTimes(1);
+  t.eventId.startTime = new Date('2026-12-02T18:00:00Z');
+  const second = await TicketPdfService.ensureTicketPdf(t);
+  expect(second.pdfUrl).not.toBe(first.pdfUrl);
+  expect(putBuffer).toHaveBeenCalledTimes(2);
+  expect(t.ticketId).toBe('TKT-CDN-001');
+  expect(t.status).toBe('sold');
+  expect(t.customerName).toBe('Jane Doe');
 });

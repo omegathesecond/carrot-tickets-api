@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit';
+import { createHash } from 'crypto';
 import QRCode from 'qrcode';
 import mongoose from 'mongoose';
 import { Ticket } from '@models/ticket.model';
@@ -56,8 +57,16 @@ export class TicketPdfService {
    * GENERATING returns `generating` so the caller can poll.
    */
   static async ensureTicketPdf(ticket: ITicket): Promise<TicketPdfResult> {
-    if (ticket.pdfStatus === TicketPdfStatus.READY && ticket.pdfUrl) {
-      return { status: TicketPdfStatus.READY, pdfUrl: ticket.pdfUrl };
+    const event: any = ticket.eventId;
+    if (!event?.startTime || !event?.endTime) throw new Error('Event start and end times are required to render a ticket');
+    const revision = createHash('sha256').update(JSON.stringify([
+      event.name, event.venue, new Date(event.startTime).toISOString(), new Date(event.endTime).toISOString(),
+      ticket.customerName, ticket.ticketType, ticket.price,
+    ])).digest('hex').slice(0, 20);
+    const key = `tickets/${this.eventIdOf(ticket)}/${ticket.ticketId}-${revision}.pdf`;
+    const currentUrl = updatesR2.publicUrl(key);
+    if (ticket.pdfStatus === TicketPdfStatus.READY && ticket.pdfUrl === currentUrl) {
+      return { status: TicketPdfStatus.READY, pdfUrl: currentUrl };
     }
 
     const requestedAt = ticket.pdfRequestedAt ? ticket.pdfRequestedAt.getTime() : 0;
@@ -73,13 +82,11 @@ export class TicketPdfService {
 
     try {
       const buffer = await this.buildTicketPdfBuffer(ticket);
-      const eventId = this.eventIdOf(ticket);
       // Carrot bucket, served from cdn.carrottickets.com. This URL is what the
       // customer sees in their ticket SMS/email, so it must not carry the
       // legacy `keshless-tickets-media.omevision.com` host of the old bucket.
-      const key = `tickets/${eventId}/${ticket.ticketId}.pdf`;
       await updatesR2.putBuffer(key, buffer, 'application/pdf');
-      const url = updatesR2.publicUrl(key);
+      const url = currentUrl;
 
       ticket.pdfUrl = url;
       ticket.pdfStatus = TicketPdfStatus.READY;

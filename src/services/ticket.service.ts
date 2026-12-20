@@ -1050,6 +1050,7 @@ export class TicketService {
     // later calls return the same URL. A concurrent request can still be
     // GENERATING (no pdfUrl yet) — refuse to send rather than mailing/texting
     // a code-only message and reporting it as a success.
+    await ticket.populate('eventId');
     const pdf = await TicketPdfService.ensureTicketPdf(ticket);
     if (pdf.status !== TicketPdfStatus.READY || !pdf.pdfUrl) {
       throw new Error('Ticket PDF is still being generated — try again in a moment');
