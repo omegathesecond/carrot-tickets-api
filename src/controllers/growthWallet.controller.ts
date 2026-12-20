@@ -144,6 +144,15 @@ export class GrowthWalletController {
       return failWithHttpError(res, error, "Growth Wallet levels failed");
     }
   }
+  static async eventSummary(req: Request, res: Response) {
+    try {
+      assertGrowthEnabled();
+      const {eventId, vendorId} = await eventOwner(req);
+      const preferences = await ReportingPreferencesService.require(vendorId);
+      const query = validate<{from?: string; to?: string}>(Joi.object({from: dates, to: dates}).custom((value, helpers) => value.from && value.to && value.from > value.to ? helpers.error("any.invalid") : value).unknown(false), req.query);
+      return ApiResponseUtil.success(res, await GrowthWalletQueryService.eventSummary(vendorId, eventId, preferences.timeZone, query.from, query.to));
+    } catch (error) { return failWithHttpError(res, error, "Event earnings summary failed"); }
+  }
   static async eventRedemptions(req: Request, res: Response) {
     try {
       assertGrowthEnabled();

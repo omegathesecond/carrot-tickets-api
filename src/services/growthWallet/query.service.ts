@@ -49,6 +49,41 @@ export interface GrowthActivityFilter {
   to?: string;
 }
 export class GrowthWalletQueryService {
+  static async eventSummary(vendorId: string, eventId: string, timeZone: string, from?: string, to?: string) {
+    await Promise.all([ticketPolicy(), contributionPolicy()]);
+    const vendor = new Types.ObjectId(vendorId);
+    const event = new Types.ObjectId(eventId);
+    const earnedAt = from || to ? {...(from ? {$gte: localDayBoundary(from, timeZone)} : {}), ...(to ? {$lt: localDayBoundary(to, timeZone, true)} : {})} : undefined;
+    const session = await mongoose.startSession();
+    let summary: {timeZone: string; availableBalance: null; totals: Array<{asset: GrowthAsset; gross: number; net: number; pending: number; reversed: number; thisMonth: number}>; sources: Array<{category: string; asset: GrowthAsset; net: number}>; months: Array<{month: string; asset: GrowthAsset; net: number}>} | undefined;
+    try {
+      await session.withTransaction(async () => {
+        const awards = await GrowthAward.find({vendorId: vendor, eventId: event, ...(earnedAt ? {earnedAt} : {})}).session(session).lean();
+        const contributions = await GrowthContribution.find({eventId: event, "grants.vendorId": vendor, ...(earnedAt ? {earnedAt} : {})}).session(session).lean();
+        const totals = new Map<string, {asset: GrowthAsset; gross: number; net: number; pending: number; reversed: number; thisMonth: number}>();
+        const sources = new Map<string, {category: string; asset: GrowthAsset; net: number}>();
+        const months = new Map<string, {month: string; asset: GrowthAsset; net: number}>();
+        const currentMonth = localMonth(new Date(), timeZone);
+        function add(asset: GrowthAsset, category: string, gross: number, net: number, cleared: boolean, at: Date) {
+          const month = localMonth(at, timeZone);
+          const total = totals.get(asset) ?? {asset, gross: 0, net: 0, pending: 0, reversed: 0, thisMonth: 0};
+          total.gross += gross; total.net += net; total.reversed += gross - net;
+          if (!cleared) total.pending += net;
+          if (month === currentMonth) total.thisMonth += net;
+          totals.set(asset, total);
+          const key = `${category}:${asset}`;
+          const source = sources.get(key) ?? {category, asset, net: 0}; source.net += net; sources.set(key, source);
+          const monthKey = `${month}:${asset}`;
+          const period = months.get(monthKey) ?? {month, asset, net: 0}; period.net += net; months.set(monthKey, period);
+        }
+        for (const award of awards) add("points", "ticket", award.grossPoints, award.currentPoints, award.cleared, award.earnedAt);
+        for (const contribution of contributions) for (const grant of contribution.grants.filter(g => String(g.vendorId) === vendorId)) add(grant.asset, contribution.category, grant.gross, grant.current, grant.cleared, contribution.earnedAt);
+        summary = {timeZone, availableBalance: null, totals: [...totals.values()], sources: [...sources.values()], months: [...months.values()].sort((a, b) => a.month.localeCompare(b.month))};
+      });
+      if (!summary) throw new Error("Event summary transaction completed without a result");
+      return summary;
+    } finally { await session.endSession(); }
+  }
   static async dashboard(vendorId: string, requestedTimeZone?: string | null) {
     const timeZone = requestedTimeZone === null ? null : reportingTimeZone(requestedTimeZone);
     const [policy, terms] = await Promise.all([

@@ -110,6 +110,12 @@ it("limits super-admin event history and CSV to the selected event", async () =>
   const base = "/api/tickets/growth-wallet/admin/events";
   await request(app).get(`${base}/${eventId}/activity`).set(auth()).expect(403);
   await request(app).get(`${base}/${eventId}/audience`).set(auth()).expect(403);
+  await request(app).get(`${base}/${eventId}/summary`).set(auth()).expect(403);
+  const summary = await request(app).get(`${base}/${eventId}/summary`).set("Authorization", `Bearer ${admin}`).expect(200);
+  expect(summary.body.data.availableBalance).toBeNull();
+  expect(summary.body.data.totals.find((row: {asset: string}) => row.asset === "points").net).toBeGreaterThan(0);
+  const emptySummary = await request(app).get(`${base}/${other._id}/summary`).set("Authorization", `Bearer ${admin}`).expect(200);
+  expect(emptySummary.body.data.totals).toEqual([]);
   await request(app).get(`${base}/${eventId}/audience`).set("Authorization", `Bearer ${admin}`).expect(200);
   const selected = await request(app).get(`${base}/${eventId}/activity`).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(selected.body.data.total).toBeGreaterThan(0);

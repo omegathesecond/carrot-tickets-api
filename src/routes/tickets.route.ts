@@ -101,6 +101,7 @@ router.post('/growth-wallet/partnerships', GrowthWalletController.handle('partne
 router.get('/growth-wallet/admin', requireSuperAdmin, GrowthWalletController.admin('dashboard'));
 router.get('/growth-wallet/admin/events', requireSuperAdmin, GrowthWalletController.searchEvents);
 router.get('/growth-wallet/admin/levels', requireSuperAdmin, GrowthWalletController.levels);
+router.get('/growth-wallet/admin/events/:eventId/summary', requireSuperAdmin, GrowthWalletController.eventSummary);
 router.get('/growth-wallet/admin/events/:eventId/redemptions', requireSuperAdmin, GrowthWalletController.eventRedemptions);
 router.get('/growth-wallet/admin/events/:eventId/audience', requireSuperAdmin, GrowthWalletController.eventAudience);
 router.get('/growth-wallet/admin/events/:eventId/activity', requireSuperAdmin, GrowthWalletController.eventActivity(false));
