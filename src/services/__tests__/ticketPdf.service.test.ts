@@ -20,14 +20,18 @@ function ticket(overrides: Record<string, any> = {}) {
 }
 
 describe('TicketPdfService', () => {
+  it('uses event-local start and end dates across midnight', () => {
+    const format = (TicketPdfService as any).fmtEventRange;
+    expect(format('2026-12-01T21:30:00Z', '2026-12-02T01:00:00Z'))
+      .toBe('Tue, 01 Dec 2026 · 23:30 - Wed, 02 Dec 2026 · 03:00');
+  });
   it('renders a valid PDF for a ticket with a populated event', async () => {
     const buffer = await TicketPdfService.buildTicketPdfBuffer(ticket());
     expect(buffer.subarray(0, 5).toString()).toBe('%PDF-');
   });
 
-  it('renders a valid PDF when the ticket has no populated event', async () => {
-    const buffer = await TicketPdfService.buildTicketPdfBuffer(ticket({ eventId: undefined }));
-    expect(buffer.subarray(0, 5).toString()).toBe('%PDF-');
+  it('rejects a ticket without event details instead of displaying an incomplete date', async () => {
+    await expect(TicketPdfService.buildTicketPdfBuffer(ticket({ eventId: undefined }))).rejects.toThrow('Event start and end times are required');
   });
 
   it('renders a valid PDF when the ticket has no price or customer name', async () => {

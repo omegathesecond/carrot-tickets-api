@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { Ticket } from '@models/ticket.model';
 import { updatesR2 } from '@utils/updatesR2';
 import { ITicket, TicketPdfStatus } from '@interfaces/ticket.interface';
+import { formatEventDateTime } from '@utils/eventTime.util';
 
 /**
  * TicketPdfService — renders a branded, QR-coded PDF for one or more tickets.
@@ -198,9 +199,7 @@ export class TicketPdfService {
     let iy = bodyY;
     doc.fillColor('#111').fontSize(10.5).font('Helvetica');
 
-    const eventDate = this.fmtDate(event?.eventDate);
-    const timeRange = this.fmtTimeRange(event?.startTime, event?.endTime);
-    const whenLine = [eventDate, timeRange].filter(Boolean).join(' · ');
+    const whenLine = this.fmtEventRange(event?.startTime, event?.endTime);
     if (whenLine) {
       doc.text(whenLine, infoX, iy, { width: infoColW });
       iy = doc.y + 6;
@@ -256,24 +255,16 @@ export class TicketPdfService {
       .text('Powered by Carrot Tickets', cardX, bodyBottom + footerH + 16, { width: cardW, align: 'center' });
   }
 
-  private static fmtDate(d?: Date | string): string {
-    if (!d) return '';
-    const date = new Date(d);
-    if (isNaN(date.getTime())) return '';
-    return date.toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
-  }
-
-  private static fmtTimeRange(start?: Date | string, end?: Date | string): string {
-    const t = (d?: Date | string) => {
-      if (!d) return '';
-      const date = new Date(d);
-      if (isNaN(date.getTime())) return '';
-      return date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-    };
-    const s = t(start);
-    const e = t(end);
-    if (s && e) return `${s} - ${e}`;
-    return s || e || '';
+  private static fmtEventRange(start?: Date | string, end?: Date | string): string {
+    if (!start || !end) throw new Error('Event start and end times are required to render a ticket');
+    const first = new Date(start);
+    const last = new Date(end);
+    if (isNaN(first.getTime()) || isNaN(last.getTime())) throw new Error('Invalid event times');
+    const date = (d: Date) => formatEventDateTime(d, null, { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+    const time = (d: Date) => formatEventDateTime(d, null, { hour: '2-digit', minute: '2-digit' });
+    const startDate = date(first);
+    const endDate = date(last);
+    return `${startDate} · ${time(first)} - ${startDate === endDate ? '' : `${endDate} · `}${time(last)}`;
   }
 
   private static fmtPrice(price?: number): string {
