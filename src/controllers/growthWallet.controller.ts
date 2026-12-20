@@ -20,7 +20,7 @@ import { assertGrowthEnabled } from "@services/growthWallet/policy.service";
 import { Event } from "@models/event.model";
 import { Vendor } from "@models/vendor.model";
 import { Types } from "mongoose";
-import { GrowthAccount } from "@models/growthWallet.model";
+import { GrowthAccount, GrowthRedemption } from "@models/growthWallet.model";
 import { growthLevel } from "@services/growthWallet/levels.service";
 
 const id = Joi.string().hex().length(24).required();
@@ -32,7 +32,7 @@ const dates = Joi.string()
       ? helpers.error("any.invalid")
       : value,
   );
-import { EARNINGS_SOURCES, STATUS_KINDS, reportingTimeZone } from "@services/growthWallet/reporting.util";
+import { EARNINGS_SOURCES, STATUS_KINDS, reportingTimeZone, localDayBoundary } from "@services/growthWallet/reporting.util";
 const timeZone = Joi.string().max(100).custom((value, helpers) => {
   try { return reportingTimeZone(value); } catch { return helpers.error("any.invalid"); }
 });
@@ -101,6 +101,13 @@ function owner(req: Request): string {
     );
   return vendorId;
 }
+async function eventOwner(req: Request): Promise<{eventId: string; vendorId: string}> {
+  const eventId = hexId(requireRouteParam(req, "eventId"));
+  if (!eventId) throw new HttpError(400, "Invalid event reference");
+  const event = await Event.findById(eventId).select("vendorId").lean();
+  if (!event?.vendorId) throw new HttpError(404, "Organiser event not found");
+  return {eventId, vendorId: String(event.vendorId)};
+}
 export class GrowthWalletController {
   static async levels(req: Request, res: Response) {
     try {
@@ -127,14 +134,32 @@ export class GrowthWalletController {
       return failWithHttpError(res, error, "Growth Wallet levels failed");
     }
   }
+  static async eventRedemptions(req: Request, res: Response) {
+    try {
+      assertGrowthEnabled();
+      const {eventId, vendorId} = await eventOwner(req);
+      const preferences = await ReportingPreferencesService.require(vendorId);
+      const query = validate<{page: number; limit: number; status?: string; from?: string; to?: string}>(Joi.object({
+        page: Joi.number().integer().min(1).max(100000).default(1), limit: Joi.number().integer().min(1).max(100).default(10),
+        status: Joi.string().valid("reserved", "fulfilled", "cancelled"), from: dates, to: dates,
+      }).custom((value, helpers) => value.from && value.to && value.from > value.to ? helpers.error("any.invalid") : value).unknown(false), req.query);
+      const filter = {vendorId: new Types.ObjectId(vendorId), eventId: new Types.ObjectId(eventId),
+        ...(query.status ? {status: query.status} : {}),
+        ...(query.from || query.to ? {createdAt: {...(query.from ? {$gte: localDayBoundary(query.from, preferences.timeZone)} : {}), ...(query.to ? {$lt: localDayBoundary(query.to, preferences.timeZone, true)} : {})}} : {})};
+      const [requests, total, totals] = await Promise.all([
+        GrowthRedemption.find(filter).sort({createdAt: -1, _id: -1}).skip((query.page - 1) * query.limit).limit(query.limit).lean(),
+        GrowthRedemption.countDocuments(filter),
+        GrowthRedemption.aggregate([{$match: filter}, {$group: {_id: {status: "$status", asset: "$asset"}, count: {$sum: 1}, amount: {$sum: "$amount"}}}]),
+      ]);
+      return ApiResponseUtil.success(res, {timeZone: preferences.timeZone, availableBalance: null, requests: requests.map(r => ({id: String(r._id), offerName: r.offerName, asset: r.asset, amount: r.amount, status: r.status, createdAt: r.createdAt, completedAt: r.completedAt, completionReference: r.completionReference})), total, page: query.page, limit: query.limit, totals: totals.map(row => ({status: row._id.status, asset: row._id.asset, count: row.count, amount: row.amount}))});
+    } catch (error) {
+      return failWithHttpError(res, error, "Event redemption history failed");
+    }
+  }
   static async eventAudience(req: Request, res: Response) {
     try {
       assertGrowthEnabled();
-      const eventId = hexId(requireRouteParam(req, "eventId"));
-      if (!eventId) throw new HttpError(400, "Invalid event reference");
-      const event = await Event.findById(eventId).select("vendorId").lean();
-      if (!event?.vendorId) throw new HttpError(404, "Organiser event not found");
-      const vendorId = String(event.vendorId);
+      const {eventId, vendorId} = await eventOwner(req);
       const preferences = await ReportingPreferencesService.require(vendorId);
       return ApiResponseUtil.success(res, {...await GrowthAudienceService.report(vendorId, preferences.timeZone, new Date(), eventId), currency: preferences.currency});
     } catch (error) {
@@ -145,11 +170,7 @@ export class GrowthWalletController {
     return async (req: Request, res: Response) => {
       try {
         assertGrowthEnabled();
-        const eventId = hexId(requireRouteParam(req, "eventId"));
-        if (!eventId) throw new HttpError(400, "Invalid event reference");
-        const event = await Event.findById(eventId).select("vendorId").lean();
-        if (!event?.vendorId) throw new HttpError(404, "Organiser event not found");
-        const vendorId = String(event.vendorId);
+        const {eventId, vendorId} = await eventOwner(req);
         const preferences = await ReportingPreferencesService.require(vendorId);
         const { timeZone: _ignoredTimeZone, ...reportQuery } = req.query;
         const filter = validate<Parameters<typeof GrowthWalletQueryService.activity>[1]>(activitySchema, reportQuery);

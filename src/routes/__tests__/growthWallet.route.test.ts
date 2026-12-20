@@ -18,7 +18,7 @@ import { PaymentMethod } from "@interfaces/ticket.interface";
 import { TicketService } from "@services/ticket.service";
 import { TicketRewardsService } from "@services/growthWallet/ticketRewards.service";
 import { initializeGrowthRewards } from "@services/growthWallet/policy.service";
-import { GrowthAccount } from "@models/growthWallet.model";
+import { GrowthAccount, GrowthRedemption } from "@models/growthWallet.model";
 import { randomUUID } from "crypto";
 
 let vendorId: string, token: string, eventId: string, tierId: string;
@@ -113,6 +113,27 @@ it("limits super-admin event history and CSV to the selected event", async () =>
   const csv = await request(app).get(`${base}/${eventId}/activity/export`).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(csv.text).toContain("Dev Route Concert");
   expect(csv.text).not.toContain("Other event");
+});
+it("restricts event redemption history and keeps request assets separate", async () => {
+  const other = await Event.create({vendorId, name: "Other event", venue: "Test", status: EventStatus.COMPLETED, eventDate: new Date(), startTime: new Date(), endTime: new Date()});
+  const requestRecord = {vendorId, eventName: "Test", offerId: "offer", offerName: "Reward", policyKey: "policy", status: "reserved"};
+  await GrowthRedemption.create([
+    {...requestRecord, eventId, requestKey: randomUUID(), asset: "points", amount: 10},
+    {...requestRecord, eventId, requestKey: randomUUID(), asset: "marketing:SZL", amount: 500},
+    {...requestRecord, eventId: other._id, requestKey: randomUUID(), asset: "points", amount: 99},
+  ]);
+  const url = `/api/tickets/growth-wallet/admin/events/${eventId}/redemptions`;
+  await request(app).get(url).set(auth()).expect(403);
+  const admin = await signAdminSessionToken();
+  const result = await request(app).get(url).set("Authorization", `Bearer ${admin}`).expect(200);
+  expect(result.body.data.total).toBe(2);
+  expect(result.body.data.availableBalance).toBeNull();
+  expect(result.body.data.totals).toEqual(expect.arrayContaining([
+    {status: "reserved", asset: "points", count: 1, amount: 10},
+    {status: "reserved", asset: "marketing:SZL", count: 1, amount: 500},
+  ]));
+  const empty = await request(app).get(url).query({status: "cancelled"}).set("Authorization", `Bearer ${admin}`).expect(200);
+  expect(empty.body.data.total).toBe(0);
 });
 it("requires a current owner session and refuses staff despite sales permissions", async () => {
   await request(app).get("/api/tickets/growth-wallet").expect(401);
