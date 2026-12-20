@@ -109,14 +109,14 @@ it("limits super-admin event history and CSV to the selected event", async () =>
   const admin = await signAdminSessionToken();
   const base = "/api/tickets/growth-wallet/admin/events";
   await request(app).get(`${base}/${eventId}/activity`).set(auth()).expect(403);
-  await request(app).get(`${base}/${eventId}/audience`).set(auth()).expect(403);
+  await request(app).get("/api/tickets/growth-wallet/admin/audience").query({eventId}).set(auth()).expect(403);
   await request(app).get(`${base}/${eventId}/summary`).set(auth()).expect(403);
   const summary = await request(app).get(`${base}/${eventId}/summary`).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(summary.body.data.availableBalance).toBeNull();
   expect(summary.body.data.totals.find((row: {asset: string}) => row.asset === "points").net).toBeGreaterThan(0);
   const emptySummary = await request(app).get(`${base}/${other._id}/summary`).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(emptySummary.body.data.totals).toEqual([]);
-  await request(app).get(`${base}/${eventId}/audience`).set("Authorization", `Bearer ${admin}`).expect(200);
+  await request(app).get("/api/tickets/growth-wallet/admin/audience").query({eventId}).set("Authorization", `Bearer ${admin}`).expect(200);
   const selected = await request(app).get(`${base}/${eventId}/activity`).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(selected.body.data.total).toBeGreaterThan(0);
   const empty = await request(app).get(`${base}/${other._id}/activity`).set("Authorization", `Bearer ${admin}`).expect(200);
@@ -133,7 +133,7 @@ it("restricts event redemption history and keeps request assets separate", async
     {...requestRecord, eventId, requestKey: randomUUID(), asset: "marketing:SZL", amount: 500},
     {...requestRecord, eventId: other._id, requestKey: randomUUID(), asset: "points", amount: 99},
   ]);
-  const url = `/api/tickets/growth-wallet/admin/events/${eventId}/redemptions`;
+  const url = `/api/tickets/growth-wallet/admin/redemptions?eventId=${eventId}`;
   await request(app).get(url).set(auth()).expect(403);
   const admin = await signAdminSessionToken();
   const result = await request(app).get(url).set("Authorization", `Bearer ${admin}`).expect(200);
@@ -387,4 +387,22 @@ it("requires explicit saved reporting preferences and ignores device timezone hi
   await request(app).patch("/api/tickets/growth-wallet/reporting-preferences").set(auth()).send({currency: "USD", timeZone: "UTC"}).expect(400);
   await request(app).patch("/api/tickets/growth-wallet/reporting-preferences").set(auth()).send({currency: "SZL", timeZone: "Broken/Zone"}).expect(400);
   await request(app).patch("/api/tickets/growth-wallet/reporting-preferences").set(auth()).send({currency: "SZL", timeZone: "UTC", vendorId: "64c000000000000000000a01"}).expect(400);
+});
+
+it("limits cross-event redemptions to super admins and filters event, organizer, status and date", async () => {
+  const otherVendor = await Vendor.create({businessName: "Another organiser", email: "another@example.invalid", password: "secret123"});
+  const otherEvent = await Event.create({vendorId: otherVendor._id, name: "Other", venue: "Test", status: EventStatus.COMPLETED, eventDate: new Date(), startTime: new Date(), endTime: new Date()});
+  const make = (vendor: string, event: string, status: string, createdAt: string) => ({vendorId: vendor, eventId: event, eventName: "Fixture", requestKey: randomUUID(), offerId: "featured", offerName: "Featured", policyKey: "fixture", asset: "points", amount: 10, status, createdAt: new Date(createdAt)});
+  await GrowthRedemption.create([make(vendorId, eventId, "reserved", "2026-01-02T12:00:00Z"), make(String(otherVendor._id), String(otherEvent._id), "fulfilled", "2026-01-03T12:00:00Z")]);
+  const url = "/api/tickets/growth-wallet/admin/redemptions";
+  await request(app).get(url).set(auth()).expect(403);
+  const admin = {Authorization: `Bearer ${await signAdminSessionToken()}`};
+  const all = await request(app).get(url).set(admin).expect(200);
+  expect(all.body.data.total).toBe(2);
+  const selected = await request(app).get(url).set(admin).query({eventId, organizerId: vendorId, status: "reserved", from: "2026-01-02", to: "2026-01-02"}).expect(200);
+  expect(selected.body.data.total).toBe(1);
+  expect(selected.body.data.requests[0].organizer).toEqual({id: vendorId, name: "Route Growth"});
+  const empty = await request(app).get(url).set(admin).query({eventId, status: "fulfilled"}).expect(200);
+  expect(empty.body.data.total).toBe(0);
+  await request(app).get(url).set(admin).query({from: "2026-01-03", to: "2026-01-02"}).expect(400);
 });
