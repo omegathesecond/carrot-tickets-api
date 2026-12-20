@@ -131,3 +131,21 @@ it("includes unintroduced buyers only for the selected admin event", async () =>
   expect(result.spending).toEqual([{month: "2026-12", currency: "SZL", category: "ticketing", cents: 45000, count: 6}]);
   expect(result.rewardAssets).toEqual([{asset: "points", amount: 25}]);
 });
+
+it("includes cancelled event completed sales and settlements in all and selected admin audience", async () => {
+  await Event.updateOne({_id: event}, {$set: {vendorId: vendor, status: "cancelled"}});
+  const people = [buyer, oid(), oid(), oid(), oid()];
+  await Buyer.collection.insertMany(people.map(_id => ({_id, createdAt: new Date("2026-12-02"), updatedAt: now})));
+  for (const person of people) await sale({buyerId: person});
+  await GrowthSettlement.create({reference: "cancelled-event-settlement", eventId: event, buyerId: people[0], category: "accommodation", currency: "ZAR", spendCents: 20000, marginCents: 2000, refundedCents: 5000, purchasedAt: new Date("2026-12-06"), status: "settled", evidence: "isolated test fixture", actorId: oid()});
+  for (let i = 0; i < 5; i++) await sale({buyerId: undefined});
+  for (const selected of [undefined, String(event)]) {
+    const result = await GrowthAudienceService.reportScope([String(vendor)], "UTC", now, selected, true);
+    expect(result).toMatchObject({uniqueAudience: 5, activeAudience: 5, spendDetailVisible: true});
+    expect(result.spending).toEqual(expect.arrayContaining([
+      {month: "2026-12", currency: "SZL", category: "ticketing", cents: 37500, count: 5},
+      {month: "2026-12", currency: "ZAR", category: "accommodation", cents: 15000, count: 1},
+    ]));
+    expect(result.unidentifiedSpending).toEqual([{currency: "SZL", cents: 37500, count: 5}]);
+  }
+});
