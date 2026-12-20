@@ -19,7 +19,8 @@ import { TicketService } from "@services/ticket.service";
 import { TicketRewardsService } from "@services/growthWallet/ticketRewards.service";
 import { initializeGrowthRewards } from "@services/growthWallet/policy.service";
 import { GrowthAccount, GrowthJournal, GrowthRedemption } from "@models/growthWallet.model";
-import { GrowthContribution } from "@models/growthContribution.model";
+import { GrowthContribution, GrowthLink, GrowthOrigin, GrowthTouch } from "@models/growthContribution.model";
+import { Types } from "mongoose";
 import { randomUUID } from "crypto";
 
 let vendorId: string, token: string, eventId: string, tierId: string;
@@ -137,6 +138,19 @@ it("limits super-admin event history and CSV to the selected event", async () =>
   const csv = await request(app).get("/api/tickets/growth-wallet/admin/activity/export").query({eventId}).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(csv.text).toContain("Dev Route Concert");
   expect(csv.text).not.toContain("Other event");
+});
+it("reports event invitation performance without exposing small cohorts", async () => {
+  const other = await Event.create({vendorId, name: "Other event", venue: "Test", status: EventStatus.COMPLETED, eventDate: new Date(), startTime: new Date(), endTime: new Date()});
+  const link = await GrowthLink.create({vendorId, eventId, code: "fixture-link", name: "Selected link", active: true});
+  await GrowthLink.create({vendorId, eventId: other._id, code: "other-link", name: "Other link", active: true});
+  const buyers = Array.from({length: 5}, () => new Types.ObjectId());
+  await GrowthOrigin.create(buyers.map(buyerId => ({buyerId, vendorId, linkId: link._id, introducedAt: new Date(), expiresAt: new Date(Date.now() + 86400000)})));
+  await GrowthTouch.create({buyerId: buyers[0], vendorId, eventId, linkId: link._id, touchedAt: new Date()});
+  const admin = await signAdminSessionToken();
+  const result = await request(app).get("/api/tickets/growth-wallet/admin/audience").query({eventId}).set("Authorization", `Bearer ${admin}`).expect(200);
+  expect(result.body.data.attribution.links).toEqual([expect.objectContaining({name: "Selected link", introduced: 5, touches: 1})]);
+  const small = await request(app).get("/api/tickets/growth-wallet/admin/audience").query({eventId: String(other._id)}).set("Authorization", `Bearer ${admin}`).expect(200);
+  expect(small.body.data.attribution.links).toEqual([expect.objectContaining({name: "Other link", introduced: null, touches: null})]);
 });
 it("reports all-event reward history with each recipient’s own status", async () => {
   const other = await Vendor.create({businessName: "Second organizer", password: "secret123"});
