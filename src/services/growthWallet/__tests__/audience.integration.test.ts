@@ -4,6 +4,7 @@ import { GrowthAudienceService } from "../audience.service";
 import { GrowthLink, GrowthOrigin, GrowthSettlement } from "@models/growthContribution.model";
 import { TicketSale } from "@models/ticketSale.model";
 import { Event } from "@models/event.model";
+import { Buyer } from "@models/buyer.model";
 import { PaymentMethod, PaymentStatus } from "@interfaces/ticket.interface";
 
 const now = new Date("2026-12-18T12:00:00Z");
@@ -83,4 +84,27 @@ it("combines organizer cohorts once and filters event activity without mixing cu
   expect(selected).toMatchObject({introducedUsers: 1, activeAudience: 1});
   const empty = await GrowthAudienceService.reportScope([String(secondVendor)], "UTC", now, String(event));
   expect(empty).toMatchObject({introducedUsers: 0, activeAudience: 0});
+});
+
+it("combines identified event buyers and introduced users once across all events", async () => {
+  await Event.updateOne({_id: event}, {$set: {vendorId: vendor}});
+  const people = [buyer, oid(), oid(), oid(), oid()];
+  await Buyer.collection.insertMany(people.map(_id => ({_id, createdAt: new Date("2026-12-02T00:00:00Z"), updatedAt: now})));
+  await GrowthOrigin.create(people.slice(0, 3).map(buyerId => ({buyerId, vendorId: vendor, linkId: oid(), introducedAt: new Date("2026-12-01T10:00:00Z"), expiresAt: new Date("2027-03-01T00:00:00Z")})));
+  await sale({buyerId: people[0]}); await sale({buyerId: people[0]}); await sale({buyerId: people[3]}); await sale({buyerId: people[4]});
+  const result = await GrowthAudienceService.reportScope([String(vendor)], "Africa/Mbabane", now, undefined, true);
+  expect(result).toMatchObject({uniqueAudience: 5, introducedUsers: 3, activeAudience: 3, newThisMonth: 5, spendDetailVisible: true});
+  expect(result.spending).toEqual([{month: "2026-12", currency: "SZL", category: "ticketing", cents: 30000, count: 4}]);
+});
+it("includes organic identified buyers even when there are no invitation origins", async () => {
+  await Event.updateOne({_id: event}, {$set: {vendorId: vendor}});
+  await Buyer.collection.insertOne({_id: buyer, createdAt: new Date("2026-12-02T00:00:00Z"), updatedAt: now});
+  await sale();
+  const result = await GrowthAudienceService.reportScope([String(vendor)], "Africa/Mbabane", now, undefined, true);
+  expect(result).toMatchObject({uniqueAudience: 1, introducedUsers: 0, activeAudience: 1, spendDetailVisible: false});
+});
+it("fails the combined audience report when an identified purchase references a missing event", async () => {
+  await Buyer.collection.insertOne({_id: buyer, createdAt: new Date("2026-12-02T00:00:00Z"), updatedAt: now});
+  await sale({eventId: oid()});
+  await expect(GrowthAudienceService.reportScope([String(vendor)], "Africa/Mbabane", now, undefined, true)).rejects.toThrow(/missing event/);
 });

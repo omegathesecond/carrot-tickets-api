@@ -150,6 +150,13 @@ it("limits settlement refund audit history to super admins and the selected even
   expect(selected.body.data.entries).toHaveLength(1);
   expect(selected.body.data.entries[0]).toMatchObject({eventId, actorId: vendorId, previousAmount: 0, amount: 10});
 });
+it("restricts the combined audience to super admins and reports an empty identified cohort", async () => {
+  const url = "/api/tickets/growth-wallet/admin/audience";
+  await request(app).get(url).set(auth()).expect(403);
+  const admin = await signAdminSessionToken();
+  const result = await request(app).get(url).set("Authorization", `Bearer ${admin}`).expect(200);
+  expect(result.body.data).toMatchObject({uniqueAudience: 0, introducedUsers: 0, activeAudience: 0, scope: {all: true}});
+});
 it("reports event invitation performance without exposing small cohorts", async () => {
   const other = await Event.create({vendorId, name: "Other event", venue: "Test", status: EventStatus.COMPLETED, eventDate: new Date(), startTime: new Date(), endTime: new Date()});
   const link = await GrowthLink.create({vendorId, eventId, code: "fixture-link", name: "Selected link", active: true});
