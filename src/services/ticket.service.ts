@@ -1118,7 +1118,7 @@ export class TicketService {
       const skip = (page - 1) * limit;
       const [sales, total] = await Promise.all([
         TicketSale.find(filter)
-          .populate('eventId', 'name venue eventDate')
+          .populate('eventId', 'name venue eventDate startTime endTime')
           // Populate the individual tickets so the dashboard can show the
           // ticket type and the scannable ticket code(s) in sales tables.
           .populate('ticketIds', 'ticketId ticketType status customerName customerPhone customerEmail createdAt')

@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { connectTestDb, clearTestDb, disconnectTestDb } from '../../__tests__/helpers/mongo';
 import { TicketSale } from '@models/ticketSale.model';
+import { Event } from '@models/event.model';
 import { TicketService } from '@services/ticket.service';
 import { PaymentMethod, PaymentStatus, SalesChannel } from '@interfaces/ticket.interface';
 
@@ -8,9 +9,9 @@ beforeAll(connectTestDb);
 afterEach(clearTestDb);
 afterAll(disconnectTestDb);
 
-async function sale(vendorId: mongoose.Types.ObjectId, paymentStatus: PaymentStatus, channel = SalesChannel.ONLINE) {
+async function sale(vendorId: mongoose.Types.ObjectId, paymentStatus: PaymentStatus, channel = SalesChannel.ONLINE, eventId = new mongoose.Types.ObjectId()) {
   await TicketSale.create({
-    eventId: new mongoose.Types.ObjectId(),
+    eventId,
     vendorId,
     ticketIds: [new mongoose.Types.ObjectId()],
     quantity: 1,
@@ -66,6 +67,19 @@ describe('getSales paymentStatus visibility', () => {
     expect(failed.data).toHaveLength(1);
     expect(failed.data[0]!.paymentStatus).toBe('failed');
   });
+});
+
+it('returns current event times for generated history after an event edit', async () => {
+  const vendorId = new mongoose.Types.ObjectId();
+  const eventId = new mongoose.Types.ObjectId();
+  const startTime = new Date('2026-08-15T21:30:00Z');
+  const endTime = new Date('2026-08-16T01:00:00Z');
+  await Event.collection.insertOne({ _id: eventId, name: 'Concert', startTime, endTime });
+  await sale(vendorId, PaymentStatus.COMPLETED, SalesChannel.BOX_OFFICE, eventId);
+  const updatedStart = new Date('2026-08-16T21:30:00Z');
+  await Event.collection.updateOne({ _id: eventId }, { $set: { startTime: updatedStart } });
+  const result = await TicketService.getSales({ vendorId: vendorId.toString(), generatedHistory: true });
+  expect((result.data[0] as any).event).toMatchObject({ startTime: updatedStart, endTime });
 });
 
 it('generated history includes refunded box-office transactions while respecting vendor ownership', async () => {
