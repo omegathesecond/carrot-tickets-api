@@ -43,7 +43,7 @@ export class GrowthAudienceService {
       {$unionWith: {coll: TicketSale.collection.name, pipeline: [{$match: {buyerId: {$type: "objectId"}, paymentStatus: PaymentStatus.COMPLETED, isAllocation: {$ne: true}, createdAt: {$lte: now}, ...(event ? {eventId: event} : {})}}, {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}}, {$unwind: "$event"}, {$match: {"event.vendorId": {$in: vendors}}}, {$project: {buyerId: 1}}]}},
       {$unionWith: {coll: GrowthSettlement.collection.name, pipeline: [{$match: {buyerId: {$type: "objectId"}, status: "settled", purchasedAt: {$lte: now}, ...(event ? {eventId: event} : {})}}, {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}}, {$unwind: "$event"}, {$match: {"event.vendorId": {$in: vendors}}}, {$project: {buyerId: 1}}]}},
       {$group: {_id: "$buyerId"}}, {$lookup: {from: Buyer.collection.name, localField: "_id", foreignField: "_id", as: "buyer"}}, {$unwind: {path: "$buyer", preserveNullAndEmptyArrays: true}},
-      {$group: {_id: null, total: {$sum: 1}, missing: {$sum: {$cond: [{$or: [{$ne: [{$type: "$buyer._id"}, "objectId"]}, {$ne: [{$type: "$buyer.createdAt"}, "date"]}]}, 1, 0]}}, newThisMonth: {$sum: {$cond: [{$and: [{$gte: ["$buyer.createdAt", monthStart]}, {$lte: ["$buyer.createdAt", now]}]}, 1, 0]}}, newLastMonth: {$sum: {$cond: [{$and: [{$gte: ["$buyer.createdAt", previousStart]}, {$lt: ["$buyer.createdAt", monthStart]}]}, 1, 0]}}}},
+      {$group: {_id: null, total: {$sum: 1}, missing: {$sum: {$cond: [{$ne: [{$type: "$buyer._id"}, "objectId"]}, 1, 0]}}}},
     ] as PipelineStage[]).option({maxTimeMS: 30000}) : Promise.resolve([]);
     const unidentifiedPromise = allParticipants ? TicketSale.aggregate([
       {$match: {$or: [{buyerId: {$exists: false}}, {buyerId: null}], paymentStatus: PaymentStatus.COMPLETED, isAllocation: {$ne: true}, createdAt: {$lte: now}, ...(event ? {eventId: event} : {})}},
@@ -111,7 +111,7 @@ export class GrowthAudienceService {
     if ([...assets.values()].some(value => !Number.isSafeInteger(value))) throw new Error("Audience rewards exceed safe integer range");
     return {
       timeZone, asOf: now.toISOString(), activeSince: activeSince.toISOString(), activeAudience: activity[0]?.active[0]?.count ?? 0,
-      introducedUsers: counts.introduced, ...(allParticipants ? {uniqueAudience} : {}), newThisMonth: allParticipants ? (participants[0]?.newThisMonth ?? 0) : counts.newThisMonth, newLastMonth: allParticipants ? (participants[0]?.newLastMonth ?? 0) : counts.newLastMonth,
+      introducedUsers: counts.introduced, ...(allParticipants ? {uniqueAudience} : {}), newThisMonth: counts.newThisMonth, newLastMonth: counts.newLastMonth,
       cohortMinimum: COHORT_MINIMUM, spendDetailVisible,
       ...(allParticipants ? {unidentifiedSpending: (unidentified[0]?.population[0]?.count ?? 0) === 0 ? [] : spendDetailVisible && unidentifiedTotals.every(row => row.transactions >= COHORT_MINIMUM) ? unidentifiedTotals.map(row => ({currency: row._id.currency, cents: row.cents, count: row.count})) : null} : {}),
       rewardAssets: [...assets].map(([asset, amount]) => ({asset, amount})),

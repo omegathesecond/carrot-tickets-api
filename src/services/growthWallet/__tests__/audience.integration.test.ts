@@ -95,13 +95,23 @@ it("combines identified event buyers and introduced users once across all events
   await sale({buyerId: people[0]}); await sale({buyerId: people[0]}); await sale({buyerId: people[3]}); await sale({buyerId: people[4]}); for (let i = 0; i < 5; i++) await sale({buyerId: undefined});
   await GrowthAward.collection.insertMany([{saleId: oid(), vendorId: vendor, eventId: event, buyerId: people[3], earnedAt: new Date("2026-12-05T10:00:00Z"), currentPoints: 25}, {saleId: oid(), vendorId: vendor, eventId: event, earnedAt: new Date("2026-12-05T10:00:00Z"), currentPoints: 10}]);
   const result = await GrowthAudienceService.reportScope([String(vendor)], "Africa/Mbabane", now, undefined, true);
-  expect(result).toMatchObject({uniqueAudience: 5, introducedUsers: 3, activeAudience: 3, newThisMonth: 5, spendDetailVisible: true});
+  expect(result).toMatchObject({uniqueAudience: 5, introducedUsers: 3, activeAudience: 3, newThisMonth: 3, spendDetailVisible: true});
   expect(result.spending).toEqual([{month: "2026-12", currency: "SZL", category: "ticketing", cents: 30000, count: 4}]);
   expect(result.rewardAssets).toEqual([{asset: "points", amount: 35}]);
   expect(result.unidentifiedSpending).toEqual([{currency: "SZL", cents: 37500, count: 5}]);
   await sale({buyerId: undefined, currency: "ZAR"});
   const mixed = await GrowthAudienceService.reportScope([String(vendor)], "Africa/Mbabane", now, undefined, true);
   expect(mixed.unidentifiedSpending).toBeNull();
+});
+it("counts introductions by introduction date for existing buyers in All Events", async () => {
+  const olderBuyer = oid();
+  await Buyer.collection.insertMany([buyer, olderBuyer].map(_id => ({_id, createdAt: new Date("2025-01-01"), updatedAt: now})));
+  await GrowthOrigin.create([
+    {buyerId: buyer, vendorId: vendor, linkId: oid(), introducedAt: new Date("2026-12-01T10:00:00Z"), expiresAt: new Date("2027-03-01")},
+    {buyerId: olderBuyer, vendorId: vendor, linkId: oid(), introducedAt: new Date("2026-11-15T10:00:00Z"), expiresAt: new Date("2027-03-01")},
+  ]);
+  const result = await GrowthAudienceService.reportScope([String(vendor)], "UTC", now, undefined, true);
+  expect(result).toMatchObject({uniqueAudience: 2, introducedUsers: 2, newThisMonth: 1, newLastMonth: 1});
 });
 it("includes organic identified buyers even when there are no invitation origins", async () => {
   await Event.updateOne({_id: event}, {$set: {vendorId: vendor}});
