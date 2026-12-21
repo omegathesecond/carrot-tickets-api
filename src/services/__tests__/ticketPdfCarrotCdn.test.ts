@@ -108,6 +108,18 @@ it('refreshes an already issued link after an event edit without changing ticket
   putBuffer.mockReset().mockResolvedValue(undefined);
 });
 
+it('reports when the event was saved but published PDFs could not be refreshed', async () => {
+  const savedEvent = { ...ticket().eventId, status: 'draft', save: jest.fn().mockResolvedValue(undefined) };
+  const eventLookup = jest.spyOn(Event, 'findOne').mockResolvedValue(savedEvent as any);
+  const exists = jest.spyOn(Ticket, 'exists').mockResolvedValue({ _id: 'ticket-1' } as any);
+  listKeys.mockImplementationOnce(async function* () { throw new Error('R2 unavailable'); });
+  await expect(EventService.updateEvent('evt123', 'vendor-1', { name: 'Updated' }))
+    .rejects.toThrow('Event was saved, but ticket PDF refresh failed; retry the edit: R2 unavailable');
+  expect(savedEvent.save).toHaveBeenCalled();
+  eventLookup.mockRestore();
+  exists.mockRestore();
+});
+
 it('marks the ticket FAILED and throws when the Carrot upload fails — never a stale url', async () => {
   putBuffer.mockRejectedValueOnce(new Error('R2 down'));
   const t = ticket({ ticketId: 'TKT-CDN-002' });
