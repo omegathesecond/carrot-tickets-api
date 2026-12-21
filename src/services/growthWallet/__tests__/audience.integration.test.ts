@@ -184,3 +184,19 @@ it("applies inclusive local-day boundaries to selected event activity", async ()
   expect(result.activeAudience).toBe(1);
   expect(result).toMatchObject({introducedUsers: 5, spendDetailVisible: true, spending: [{month: "2026-12", currency: "SZL", category: "ticketing", cents: 15000, count: 2}]});
 });
+
+it("filters the combined audience and spending by local dates without mixing event scope", async () => {
+  await Event.updateOne({_id: event}, {$set: {vendorId: vendor}});
+  const other = (await Event.create({vendorId: vendor, name: "Other", venue: "Test", eventDate: now, startTime: now, endTime: now, status: "published"}))._id;
+  const people = [buyer, oid(), oid(), oid(), oid()];
+  await Buyer.collection.insertMany(people.map(_id => ({_id, createdAt: now, updatedAt: now})));
+  const at = new Date("2026-12-04T22:00:00Z");
+  for (const person of people) await sale({buyerId: person, createdAt: at});
+  await sale({buyerId: buyer, eventId: other, createdAt: at});
+  await sale({buyerId: buyer, createdAt: new Date("2026-12-05T22:00:00Z")});
+  const range = {from: "2026-12-05", to: "2026-12-05"};
+  const all = await GrowthAudienceService.reportScope([String(vendor)], "Africa/Mbabane", now, undefined, true, range);
+  const selected = await GrowthAudienceService.reportScope([String(vendor)], "Africa/Mbabane", now, String(event), true, range);
+  expect(all).toMatchObject({uniqueAudience: 5, spending: [{month: "2026-12", currency: "SZL", category: "ticketing", cents: 45000, count: 6}]});
+  expect(selected).toMatchObject({uniqueAudience: 5, spending: [{month: "2026-12", currency: "SZL", category: "ticketing", cents: 37500, count: 5}]});
+});
