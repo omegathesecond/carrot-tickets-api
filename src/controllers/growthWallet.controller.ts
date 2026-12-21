@@ -196,24 +196,27 @@ export class GrowthWalletController {
   static async adminAudience(req: Request, res: Response) {
     try {
       assertGrowthEnabled();
-      const input = validate<{eventId?: string; timeZone: string; currency: "SZL" | "ZAR"; linkPage: number}>(Joi.object({eventId: Joi.string().hex().length(24), timeZone: timeZone.default("UTC"), currency: Joi.string().valid("SZL", "ZAR").default("SZL"), linkPage: Joi.number().integer().min(1).max(100000).default(1)}).unknown(false), req.query);
+      const input = validate<{eventId?: string; timeZone: string; currency: "SZL" | "ZAR"; linkPage: number; from?: string; to?: string}>(Joi.object({eventId: Joi.string().hex().length(24), timeZone: timeZone.default("UTC"), currency: Joi.string().valid("SZL", "ZAR").default("SZL"), from: dates, to: dates, linkPage: Joi.number().integer().min(1).max(100000).default(1)}).custom((value, helpers) => value.from && value.to && value.from > value.to ? helpers.error("any.invalid") : value).unknown(false), req.query);
       const event = input.eventId ? await Event.findById(input.eventId).select("vendorId").lean() : null;
       if (input.eventId && !event?.vendorId) throw new HttpError(404, "Organiser event not found");
       const preferences = event?.vendorId ? await ReportingPreferencesService.require(String(event.vendorId)) : null;
       const vendors = event?.vendorId ? [String(event.vendorId)] : (await Event.distinct("vendorId", {vendorId: {$exists: true, $ne: null}})).map(String);
       const ids = vendors.map(id => new Types.ObjectId(id));
       const eventFilter = input.eventId ? {eventId: new Types.ObjectId(input.eventId)} : {};
+      const zone = preferences?.timeZone ?? input.timeZone;
+      const dateRange = {...(input.from ? {$gte: localDayBoundary(input.from, zone)} : {}), ...(input.to ? {$lt: localDayBoundary(input.to, zone, true)} : {})};
+      const bounded = (field: string) => Object.keys(dateRange).length ? {[field]: dateRange} : {};
       const [report, links, roles] = await Promise.all([
-        GrowthAudienceService.reportScope(vendors, preferences?.timeZone ?? input.timeZone, new Date(), input.eventId, !input.eventId),
+        GrowthAudienceService.reportScope(vendors, preferences?.timeZone ?? input.timeZone, new Date(), input.eventId, !input.eventId, {from: input.from, to: input.to}),
         GrowthLink.aggregate([
           {$match: {vendorId: {$in: ids}, ...eventFilter}}, {$sort: {createdAt: -1, _id: -1}}, {$skip: (input.linkPage - 1) * 50}, {$limit: 51}, {$project: {name: 1, active: 1, eventId: 1}},
         ]).option({maxTimeMS: 30000}),
-        GrowthContribution.aggregate([{$match: {...eventFilter, "roles.vendorId": {$in: ids}}}, {$unwind: "$roles"}, {$match: {"roles.vendorId": {$in: ids}}}, {$group: {_id: "$roles.role", count: {$sum: 1}}}, {$sort: {_id: 1}}]).option({maxTimeMS: 30000}),
+        GrowthContribution.aggregate([{$match: {...eventFilter, ...bounded("earnedAt"), "roles.vendorId": {$in: ids}}}, {$unwind: "$roles"}, {$match: {"roles.vendorId": {$in: ids}}}, {$group: {_id: "$roles.role", count: {$sum: 1}}}, {$sort: {_id: 1}}]).option({maxTimeMS: 30000}),
       ]);
       const linkIds = links.slice(0, 50).map(link => link._id);
       const [origins, touches] = await Promise.all([
-        GrowthOrigin.aggregate([{$match: {linkId: {$in: linkIds}}}, {$group: {_id: "$linkId", count: {$sum: 1}}}]).option({maxTimeMS: 30000}),
-        GrowthTouch.aggregate([{$match: {linkId: {$in: linkIds}}}, {$group: {_id: "$linkId", count: {$sum: 1}}}]).option({maxTimeMS: 30000}),
+        GrowthOrigin.aggregate([{$match: {linkId: {$in: linkIds}, ...bounded("introducedAt")}}, {$group: {_id: "$linkId", count: {$sum: 1}}}]).option({maxTimeMS: 30000}),
+        GrowthTouch.aggregate([{$match: {linkId: {$in: linkIds}, ...bounded("touchedAt")}}, {$group: {_id: "$linkId", count: {$sum: 1}}}]).option({maxTimeMS: 30000}),
       ]);
       const counts = new Map(origins.map(row => [String(row._id), row.count]));
       const touchCounts = new Map(touches.map(row => [String(row._id), row.count]));

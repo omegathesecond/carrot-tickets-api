@@ -172,3 +172,15 @@ it("includes cancelled event completed sales and settlements in all and selected
     expect(result.unidentifiedSpending).toEqual([{currency: "SZL", cents: 37500, count: 5}]);
   }
 });
+
+it("applies inclusive local-day boundaries to selected event activity", async () => {
+  const link = await GrowthLink.create({vendorId: vendor, eventId: event, code: "date-scope", name: "Date scope", active: true});
+  await GrowthOrigin.create(Array.from({length: 5}, (_, i) => ({buyerId: i === 0 ? buyer : oid(), vendorId: vendor, linkId: link._id, introducedAt: new Date("2026-12-04T22:00:00Z"), expiresAt: new Date("2027-03-01")})));
+  await sale({createdAt: new Date("2026-12-04T21:59:59Z")});
+  await sale({createdAt: new Date("2026-12-04T22:00:00Z")});
+  await sale({createdAt: new Date("2026-12-05T21:59:59Z")});
+  await sale({createdAt: new Date("2026-12-05T22:00:00Z")});
+  const result = await GrowthAudienceService.reportScope([String(vendor)], "Africa/Mbabane", now, String(event), false, {from: "2026-12-05", to: "2026-12-05"});
+  expect(result.activeAudience).toBe(1);
+  expect(result).toMatchObject({introducedUsers: 5, spendDetailVisible: true, spending: [{month: "2026-12", currency: "SZL", category: "ticketing", cents: 15000, count: 2}]});
+});
