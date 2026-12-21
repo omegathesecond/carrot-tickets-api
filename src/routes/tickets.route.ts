@@ -1,3 +1,4 @@
+import { partnerController } from '@controllers/partnerSite.controller';
 import { GrowthWalletController } from '@controllers/growthWallet.controller';
 import { OrganizerViewerGrantController } from '@controllers/organizerViewerGrant.controller';
 import { AttendeeExportController } from '@controllers/attendeeExport.controller';
@@ -19,6 +20,7 @@ import { SalesStatementController } from '@controllers/salesStatement.controller
 import { TicketPdfController } from '@controllers/ticketPdf.controller';
 import {
   authenticateTickets,
+  requireTicketsOwner,
   requireTicketsPermission,
   requireSuperAdmin,
   requireSuperAdminOrPermission,
@@ -86,6 +88,16 @@ router.post('/auth/handoff/exchange', TicketsController.socialHandoffExchange);
  * - JWT token (Authorization header) for dashboard access
  * - Service key (x-service-key header) for proxied app requests from main Keshless API
  */
+const partnerRoutes = Router();
+partnerRoutes.use(authenticateTickets, requireTicketsOwner, requireTicketsPermission(TicketsPermission.EDIT_EVENT));
+partnerRoutes.get('/', partnerController.read);
+partnerRoutes.put('/', partnerController.save);
+partnerRoutes.post('/image', avatarUpload.single('image'), handleMulterError, validateFileUpload, partnerController.upload);
+for (const action of ['publish', 'pause', 'verify'] as const) {
+  partnerRoutes.post('/' + action, partnerController.change(action));
+}
+router.use('/partner-site', partnerRoutes);
+
 router.use(dualAuth);
 router.get('/growth-wallet', GrowthWalletController.handle('dashboard'));
 router.get('/growth-wallet/activity', GrowthWalletController.handle('activity'));
