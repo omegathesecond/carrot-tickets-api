@@ -1163,7 +1163,7 @@ export class TicketService {
         _id: saleId,
         vendorId
       })
-        .populate('eventId', 'name venue eventDate')
+        .populate('eventId', 'name venue eventDate startTime endTime')
         .populate('ticketIds')
         .populate('soldBy');
 
@@ -1706,7 +1706,7 @@ export class TicketService {
   static async getTicketById(ticketId: string, vendorId: string): Promise<ITicket> {
     try {
       const ticket = await Ticket.findOne({ ticketId, vendorId })
-        .populate('eventId', 'name venue eventDate')
+        .populate('eventId', 'name venue eventDate startTime endTime')
         .populate('saleId');
 
       if (!ticket) {
