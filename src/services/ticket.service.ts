@@ -5,7 +5,7 @@ import { Ticket } from '@models/ticket.model';
 import { TicketSale } from '@models/ticketSale.model';
 import { Event } from '@models/event.model';
 import { ITicket, ITicketSale, TicketStatus, PaymentMethod, PaymentStatus, SalesChannel, TicketPdfStatus } from '@interfaces/ticket.interface';
-import { EventStatus, type ITicketType } from '@interfaces/event.interface';
+import { EventStatus, type IEvent, type ITicketType } from '@interfaces/event.interface';
 import { resolveCart, assertSingleAttribution } from '@services/cart.service';
 import { EventCouponService } from '@services/eventCoupon.service';
 import type { ResolvedCart, CartLine } from '@interfaces/cart.interface';
@@ -1041,7 +1041,11 @@ export class TicketService {
       throw new Error('This ticket has no recipient email address');
     }
 
-    const event = await Event.findById(ticket.eventId);
+    // Resolve the event once, even if this ticket was populated earlier. The
+    // message and PDF must use the same current event snapshot after an edit.
+    ticket.depopulate('eventId');
+    await ticket.populate('eventId');
+    const event = ticket.eventId as unknown as IEvent | null;
     if (!event) {
       throw new Error(`Event not found for ticket: ${ticket.ticketId}`);
     }
@@ -1050,7 +1054,6 @@ export class TicketService {
     // later calls return the same URL. A concurrent request can still be
     // GENERATING (no pdfUrl yet) — refuse to send rather than mailing/texting
     // a code-only message and reporting it as a success.
-    await ticket.populate('eventId');
     const pdf = await TicketPdfService.ensureTicketPdf(ticket);
     if (pdf.status !== TicketPdfStatus.READY || !pdf.pdfUrl) {
       throw new Error('Ticket PDF is still being generated — try again in a moment');

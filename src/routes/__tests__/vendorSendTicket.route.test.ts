@@ -155,3 +155,24 @@ it('refuses to send a link-less message while the PDF is still generating, and s
   // The point: no credit may be spent on a code-only, link-less message.
   expect(smsSpy).not.toHaveBeenCalled();
 });
+
+it('uses the same refreshed event for the PDF and email after an event edit', async () => {
+  const t = await makeTicket(vendorId);
+  t.customerEmail = 'thandi@example.com';
+  await t.save();
+  const loaded = await TicketPdfService.resolveTicket(t.ticketId);
+  const start = new Date('2027-01-02T21:30:00Z');
+  const end = new Date('2027-01-03T02:00:00Z');
+  await Event.updateOne({ _id: eventId }, { $set: { startTime: start, endTime: end } });
+
+  const { TicketService } = await import('@services/ticket.service');
+  await TicketService.sendTicketToItsRecipient(loaded!, 'email');
+
+  const pdfTicket = (TicketPdfService.ensureTicketPdf as jest.Mock).mock.calls[0]![0];
+  expect(pdfTicket.eventId.startTime).toEqual(start);
+  expect(pdfTicket.eventId.endTime).toEqual(end);
+  const [, summaries] = emailSpy.mock.calls[0]!;
+  expect(summaries[0]).toMatchObject({ ticketId: t.ticketId, startTime: start.toISOString(), endTime: end.toISOString() });
+  const stored = await Ticket.findById(t._id);
+  expect(stored).toMatchObject({ ticketId: t.ticketId, customerEmail: 'thandi@example.com', status: 'sold' });
+});
