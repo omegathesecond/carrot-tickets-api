@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import crypto from 'crypto';
 
@@ -35,8 +35,17 @@ export const updatesR2 = {
     if (!base) throw new Error('UPDATES_R2_PUBLIC_URL not configured');
     return `${base}/${key}`;
   },
-  async putBuffer(key: string, buffer: Buffer, contentType: string): Promise<void> {
-    await getClient().send(new PutObjectCommand({ Bucket: bucket(), Key: key, Body: buffer, ContentType: contentType }));
+  async putBuffer(key: string, buffer: Buffer, contentType: string, cacheControl?: string): Promise<void> {
+    await getClient().send(new PutObjectCommand({ Bucket: bucket(), Key: key, Body: buffer, ContentType: contentType, CacheControl: cacheControl }));
+  },
+  async *listKeys(prefix: string): AsyncGenerator<string> {
+    let token: string | undefined;
+    do {
+      const page = await getClient().send(new ListObjectsV2Command({ Bucket: bucket(), Prefix: prefix, ContinuationToken: token }));
+      for (const object of page.Contents || []) if (object.Key) yield object.Key;
+      if (page.IsTruncated && !page.NextContinuationToken) throw new Error('R2 object listing was truncated without a continuation token');
+      token = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (token);
   },
   async putImmutableBuffer(key: string, buffer: Buffer, contentType: string): Promise<void> {
     await getClient().send(new PutObjectCommand({ Bucket: bucket(), Key: key, Body: buffer, ContentType: contentType, IfNoneMatch: '*' }));

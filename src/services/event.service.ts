@@ -12,6 +12,7 @@ import mongoose from 'mongoose';
 import { CommunityService } from '@services/community.service';
 import { HttpError } from '@utils/httpError.util';
 import { LedgerEntry } from '@models/ledgerEntry.model';
+import { TicketPdfService } from '@services/ticketPdf.service';
 
 export interface CreateEventParams {
   vendorId?: string;
@@ -594,6 +595,14 @@ export class EventService {
       }
 
       await event.save();
+      // Repeating the same edit retries a refresh that failed after saving.
+      if (updates.name !== undefined || updates.venue !== undefined || updates.startTime !== undefined || updates.endTime !== undefined) {
+        try {
+          await TicketPdfService.refreshPublishedEventPdfs(event);
+        } catch (error: any) {
+          throw new Error(`Event was saved, but ticket PDF refresh failed; retry the edit: ${error.message}`);
+        }
+      }
       return event;
     } catch (error: any) {
       // Preserve intentional HttpErrors (e.g. the 403 rename guard) — wrapping

@@ -32,6 +32,7 @@ import { formatEventDateTime } from '@utils/eventTime.util';
 // A 'generating' marker older than this is treated as stalled (e.g. an instance
 // died mid-render) and the next request restarts generation.
 const STALE_GENERATING_MS = 60_000;
+const PDF_CACHE_CONTROL = 'public, max-age=0, must-revalidate';
 
 export interface TicketPdfResult {
   status: TicketPdfStatus;
@@ -85,7 +86,7 @@ export class TicketPdfService {
       // Carrot bucket, served from cdn.carrottickets.com. This URL is what the
       // customer sees in their ticket SMS/email, so it must not carry the
       // legacy `keshless-tickets-media.omevision.com` host of the old bucket.
-      await updatesR2.putBuffer(key, buffer, 'application/pdf');
+      await updatesR2.putBuffer(key, buffer, 'application/pdf', PDF_CACHE_CONTROL);
       const url = currentUrl;
 
       ticket.pdfUrl = url;
@@ -99,6 +100,33 @@ export class TicketPdfService {
       await ticket.save().catch(() => {});
       console.error(`[ticket-pdf] generation failed for ${ticket.ticketId}:`, error);
       throw new Error(error?.message || 'Failed to generate ticket PDF');
+    }
+  }
+
+  /** Refresh only existing derived objects, associating keys with database tickets. */
+  static async refreshPublishedEventPdfs(event: any): Promise<void> {
+    if (!(await Ticket.exists({ eventId: event._id }))) return;
+    const prefix = `tickets/${event._id.toString()}/`;
+    const keysByTicket = new Map<string, { ticket: ITicket; keys: string[] }>();
+    for await (const key of updatesR2.listKeys(prefix)) {
+      const filename = key.slice(prefix.length);
+      const match = /^([^/]+)\.pdf$/.exec(filename);
+      if (!match) continue;
+      const stem = match[1]!;
+      const candidates = [stem];
+      const revisioned = /^(.*)-[a-f0-9]{20}$/.exec(stem);
+      if (revisioned) candidates.push(revisioned[1]!);
+      const matches = await Ticket.find({ eventId: event._id, ticketId: { $in: candidates } });
+      if (matches.length !== 1) throw new Error(`Cannot uniquely associate published PDF ${key} with an event ticket`);
+      const ticket = matches[0]!;
+      const entry = keysByTicket.get(ticket.ticketId) || { ticket, keys: [] };
+      entry.keys.push(key);
+      keysByTicket.set(ticket.ticketId, entry);
+    }
+    for (const { ticket, keys } of keysByTicket.values()) {
+      ticket.eventId = event;
+      const buffer = await this.buildTicketPdfBuffer(ticket);
+      for (const key of keys) await updatesR2.putBuffer(key, buffer, 'application/pdf', PDF_CACHE_CONTROL);
     }
   }
 

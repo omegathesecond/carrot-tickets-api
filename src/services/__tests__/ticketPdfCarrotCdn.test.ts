@@ -9,11 +9,14 @@ import { TicketPdfStatus } from '@interfaces/ticket.interface';
 
 const putBuffer = jest.fn().mockResolvedValue(undefined);
 const publicUrl = jest.fn((key: string): string => `https://cdn.carrottickets.com/${key}`);
+const objects = new Map<string, Buffer>();
+const listKeys = jest.fn(async function* (_prefix: string): AsyncGenerator<string> { for (const key of objects.keys()) yield key; });
 
 jest.mock('@utils/updatesR2', () => ({
   updatesR2: {
-    putBuffer: (key: string, buffer: Buffer, contentType: string) => putBuffer(key, buffer, contentType),
+    putBuffer: (key: string, buffer: Buffer, contentType: string, cacheControl?: string) => putBuffer(key, buffer, contentType, cacheControl),
     publicUrl: (key: string) => publicUrl(key),
+    listKeys: (prefix: string) => listKeys(prefix),
   },
 }));
 
@@ -24,6 +27,9 @@ jest.mock('@utils/r2.service', () => ({
 }));
 
 import { TicketPdfService } from '@services/ticketPdf.service';
+import { Ticket } from '@models/ticket.model';
+import { Event } from '@models/event.model';
+import { EventService } from '@services/event.service';
 
 function ticket(overrides: Record<string, any> = {}) {
   return {
@@ -49,6 +55,8 @@ beforeEach(() => {
   putBuffer.mockClear();
   publicUrl.mockClear();
   legacyUploadFile.mockClear();
+  objects.clear();
+  listKeys.mockClear();
 });
 
 it('stores the ticket PDF on the Carrot bucket and returns a cdn.carrottickets.com url', async () => {
@@ -67,9 +75,37 @@ it('stores the ticket PDF on the Carrot bucket and returns a cdn.carrottickets.c
   expect(key).toMatch(/^tickets\/evt123\/TKT-CDN-001-[a-f0-9]{20}\.pdf$/);
   expect(buffer.subarray(0, 5).toString()).toBe('%PDF-');
   expect(contentType).toBe('application/pdf');
+  expect(putBuffer.mock.calls[0]![3]).toBe('public, max-age=0, must-revalidate');
 
   // And the legacy Keshless bucket was not touched.
   expect(legacyUploadFile).not.toHaveBeenCalled();
+});
+
+it('refreshes an already issued link after an event edit without changing ticket state', async () => {
+  const t = ticket({ buyerId: 'buyer-1', customerEmail: 'jane@example.com', checkedInAt: new Date('2026-11-01'), quantity: 1 });
+  const range = jest.spyOn(TicketPdfService as any, 'fmtEventRange');
+  putBuffer.mockImplementation(async (key: string, buffer: Buffer) => { objects.set(key, buffer); });
+  const original = await TicketPdfService.ensureTicketPdf(t);
+  const key = original.pdfUrl!.replace('https://cdn.carrottickets.com/', '');
+  const originalBytes = objects.get(key)!;
+  expect(range.mock.results[0]!.value).toContain('01 Dec 2026');
+  const saved = { ticketId: t.ticketId, buyerId: t.buyerId, customerEmail: t.customerEmail, customerName: t.customerName, status: t.status, checkedInAt: t.checkedInAt, quantity: t.quantity, pdfUrl: t.pdfUrl };
+  const updatedEvent = { ...t.eventId, status: 'draft', save: jest.fn().mockResolvedValue(undefined) };
+  const eventLookup = jest.spyOn(Event, 'findOne').mockResolvedValue(updatedEvent as any);
+  const exists = jest.spyOn(Ticket, 'exists').mockResolvedValue({ _id: 'ticket-1' } as any);
+  const lookup = jest.spyOn(Ticket, 'find').mockResolvedValue([t]);
+  await EventService.updateEvent('evt123', 'vendor-1', {
+    startTime: new Date('2026-12-03T18:00:00Z'), endTime: new Date('2026-12-03T22:00:00Z'),
+  });
+  expect(objects.get(key)!.equals(originalBytes)).toBe(false);
+  expect(range.mock.results[1]!.value).toContain('03 Dec 2026');
+  expect(t).toMatchObject(saved);
+  expect(lookup).toHaveBeenCalledWith({ eventId: 'evt123', ticketId: { $in: [key.split('/').pop()!.slice(0, -4), 'TKT-CDN-001'] } });
+  lookup.mockRestore();
+  exists.mockRestore();
+  eventLookup.mockRestore();
+  range.mockRestore();
+  putBuffer.mockReset().mockResolvedValue(undefined);
 });
 
 it('marks the ticket FAILED and throws when the Carrot upload fails — never a stale url', async () => {
