@@ -63,6 +63,18 @@ it('allows signed-in normalized lookup scoped to the selected event and uses the
   expect(res.body.data).not.toHaveProperty('buyerId');
 });
 
+it('blocks wallet withdrawal lookup and direct submission even with event withdrawals enabled', async () => {
+  await Wallet.updateOne({ _id: wallet._id }, { $set: { withdrawalBlockedAt: new Date() } });
+  const lookup = await request(app).post('/public/lookup').set(auth(customer))
+    .send({ bandUid: input.bandUid, eventId: input.eventId });
+  expect(lookup.body.data).toMatchObject({ eligible: false, balance: 12345, reason: 'Withdrawals are disabled for this tag.' });
+  expect((await post()).status).toBe(409);
+  expect(await TagWithdrawalRequest.countDocuments()).toBe(0);
+  expect(await Wallet.findById(wallet._id)).toMatchObject({ status: 'active', balance: 12345, cashFundedBalance: 12345 });
+  await Wallet.updateOne({ _id: wallet._id }, { $unset: { withdrawalBlockedAt: 1 } });
+  expect((await post()).status).toBe(200);
+});
+
 it('accepts a signed-in request without ownership checks, reserving funds without recording them paid', async () => {
   const res = await post();
   expect(res.status).toBe(200);

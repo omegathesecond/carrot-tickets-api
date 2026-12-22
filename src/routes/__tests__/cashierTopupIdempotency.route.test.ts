@@ -245,3 +245,18 @@ it('quotes a tiered cash-out, refuses stale payouts and records the exact cash h
   expect(replay.status).toBe(200); expect(replay.body.data.payoutAmount).toBe(4750);
   expect(await WalletWithdrawal.countDocuments()).toBe(1);
 });
+
+it('refuses cashier quotes and cash-outs on an active withdrawal-blocked wallet', async () => {
+  const { eventId, wallet, token, cashier } = await seedDesk();
+  await WalletService.topUpAtDesk({ method: 'cash', walletId: String(wallet._id), eventId, amount: 10000,
+    recordedBy: String(cashier._id), recordedByType: 'Cashier', clientTxnId: 'preload' });
+  await Wallet.updateOne({ _id: wallet._id }, { $set: { withdrawalBlockedAt: new Date() } });
+  for (const body of [{ quoteOnly: true }, { clientTxnId: 'restricted', quotedPayoutAmount: 5000 }]) {
+    const res = await request(app).post('/api/cashier/withdraw').set('Authorization', `Bearer ${token}`)
+      .send({ eventId, bandUid: TAG, amount: 5000, ...body });
+    expect(res.status).toBe(409);
+    expect(res.body.message).toMatch(/disabled for this tag/);
+  }
+  expect(await WalletWithdrawal.countDocuments()).toBe(0);
+  expect(await Wallet.findById(wallet._id)).toMatchObject({ status: 'active', balance: 10000 });
+});

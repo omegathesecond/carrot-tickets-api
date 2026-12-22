@@ -3,7 +3,7 @@ import { createHash, timingSafeEqual } from 'crypto';
 import mongoose from 'mongoose';
 import { Event } from '@models/event.model';
 import { EventTag } from '@models/eventTag.model';
-import { Wallet } from '@models/wallet.model';
+import { Wallet, withdrawalAllowed, withdrawalBlockedMessage } from '@models/wallet.model';
 import { TagWithdrawalRequest, TagWithdrawalStatus } from '@models/tagWithdrawalRequest.model';
 import { completeTagWithdrawal, releaseTagWithdrawal } from './tagWithdrawalSettlement.service';
 import { TagWithdrawalPayoutService, isAutomaticMtnWithdrawal } from './tagWithdrawalPayout.service';
@@ -51,6 +51,7 @@ export class TagWithdrawalService {
     if (!wallet || !event || !registered) throw new HttpError(404, 'No registered wallet was found for that tag code in this event');
     const ended = event.endTime.getTime() < Date.now();
     const reason = requested ? 'A withdrawal has already been requested for this tag. Use your tracking link or contact Carrot support.'
+      : wallet.withdrawalBlockedAt ? withdrawalBlockedMessage
       : !event.tagWithdrawalsEnabled ? 'Tag withdrawals are disabled for this event' : !ended ? 'Withdrawals open after this event ends' : wallet.status !== 'active'
       ? 'This tag is unavailable or already has a withdrawal in progress'
       : wallet.balance <= 0 ? 'There is no remaining balance to withdraw'
@@ -98,7 +99,7 @@ export class TagWithdrawalService {
         if (event.endTime.getTime() >= Date.now()) throw new HttpError(409, 'Withdrawals open after the event ends');
         const registered = await EventTag.exists({ eventId, bandUid, status: 'active' }).session(session);
         if (!registered) throw new HttpError(404, 'This tag is not registered for that event');
-        const wallet = await Wallet.findOneAndUpdate({ eventId, bandUid, status: 'active',
+        const wallet = await Wallet.findOneAndUpdate({ eventId, bandUid, status: 'active', ...withdrawalAllowed,
           currency: { $in: ['SZL', 'ZAR'] }, balance: value.expectedAmount }, { $set: { status: 'frozen' } }, { new: true, session });
         if (!wallet) throw new HttpError(409, 'The balance or tag availability changed. Check the code again before requesting');
         const quote = withdrawalQuote(wallet.balance, event.withdrawalFee);
