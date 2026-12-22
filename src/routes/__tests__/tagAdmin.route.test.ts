@@ -223,6 +223,19 @@ describe('reissue', () => {
 describe('office refund', () => {
   const REFUNDER = () => token(['tickets:refund_ticket']);
 
+  it('declines office quotes and direct refunds on a restricted tag', async () => {
+    const { event, wallet } = await setup();
+    await Wallet.updateOne({ _id: wallet._id }, { $set: { withdrawalBlockedAt: new Date() } });
+    const url = `/api/tickets/events/${event._id}/tags/${wallet._id}/refund`;
+    for (const quoteOnly of [true, false]) {
+      const res = await request(app).post(url).set('Authorization', `Bearer ${await REFUNDER()}`)
+        .send({ quoteOnly, amount: 1000, quotedPayoutAmount: 1000, clientTxnId: 'blocked' });
+      expect(res.status).toBe(409);
+      expect(res.body.message).toMatch(/disabled for this tag/);
+    }
+    expect((await Wallet.findById(wallet._id))!.balance).toBe(9000);
+  });
+
   it('403s without refund_ticket', async () => {
     const { event, wallet } = await setup();
 

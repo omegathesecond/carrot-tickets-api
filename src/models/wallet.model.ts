@@ -1,5 +1,10 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
+// Independent of the operational status: a blocked wallet can still pay for purchases.
+// Only set on active wallets without a pending payout, never on reserved funds.
+export const withdrawalAllowed = { withdrawalBlockedAt: { $exists: false } };
+export const withdrawalBlockedMessage = 'Withdrawals are disabled for this tag.';
+
 export type WalletStatus = 'active' | 'frozen' | 'closed';
 
 /**
@@ -33,6 +38,7 @@ export interface IWallet extends Document {
    * Invariant: cashFundedBalance <= balance.
    */
   cashFundedBalance: number;
+  withdrawalBlockedAt?: Date;
   status: WalletStatus;
   currency: string;
   closedAt?: Date;
@@ -65,6 +71,7 @@ const walletSchema = new Schema<IWallet>(
     bandUid: { type: String, default: null, trim: true },
     balance: { type: Number, default: 0, min: 0, validate: integerCents },
     cashFundedBalance: { type: Number, default: 0, min: 0, validate: integerCents },
+    withdrawalBlockedAt: { type: Date },
     status: { type: String, enum: ['active', 'frozen', 'closed'], default: 'active' },
     currency: { type: String, default: 'ZAR' },
     closedAt: { type: Date },

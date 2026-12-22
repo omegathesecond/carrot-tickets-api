@@ -24,6 +24,19 @@ async function seedFundedWallet(amount = 1000) {
   return { eventId: String(eventId), walletId: String(w._id) };
 }
 
+it('refuses even partial cash-out on a blocked active wallet without touching money or other wallets', async () => {
+  const { eventId, walletId } = await seedFundedWallet();
+  await Wallet.updateOne({ _id: walletId }, { $set: { withdrawalBlockedAt: new Date() } });
+  const params = { eventId, walletId, amount: 100, quotedPayoutAmount: 100, recordedBy: 'cash1', clientTxnId: 'wd-block' };
+  await expect(WalletService.withdrawCash(params)).rejects.toMatchObject({ statusCode: 409 });
+  expect(await Wallet.findById(walletId)).toMatchObject({ status: 'active', balance: 1000, cashFundedBalance: 1000 });
+  expect(await LedgerEntry.countDocuments({ refType: 'wallet_withdrawal' })).toBe(0);
+  expect(await WalletWithdrawal.countDocuments()).toBe(0);
+  const other = await Wallet.create({ eventId, bandUid: '01020304', balance: 1000, cashFundedBalance: 1000 });
+  const result = await WalletService.withdrawCash({ ...params, walletId: String(other._id), clientTxnId: 'wd-other' });
+  expect(result.wallet.balance).toBe(900);
+});
+
 it('debits the wallet and posts a balanced ledger txn (WALLET +amt / FLOAT -amt) + a WalletWithdrawal', async () => {
   const { eventId, walletId } = await seedFundedWallet(1000);
 
