@@ -598,7 +598,19 @@ export class EventService {
       // Repeating the same edit retries a refresh that failed after saving.
       if (updates.name !== undefined || updates.venue !== undefined || updates.startTime !== undefined || updates.endTime !== undefined) {
         try {
-          await TicketPdfService.refreshPublishedEventPdfs(event);
+          let snapshot = event;
+          let settled = false;
+          for (let attempt = 0; attempt < 5; attempt++) {
+            await TicketPdfService.refreshPublishedEventPdfs(snapshot);
+            const current = await Event.findById(event._id);
+            if (!current) throw new Error('Event no longer exists');
+            const displayVersion = (e: IEvent) => JSON.stringify([
+              e.name, e.venue, e.startTime?.toISOString(), e.endTime?.toISOString(),
+            ]);
+            if (displayVersion(current) === displayVersion(snapshot)) { settled = true; break; }
+            snapshot = current;
+          }
+          if (!settled) throw new Error('Event details kept changing during PDF refresh');
         } catch (error: any) {
           throw new Error(`Event was saved, but ticket PDF refresh failed; retry the edit: ${error.message}`);
         }

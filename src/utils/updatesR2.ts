@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import crypto from 'crypto';
 
@@ -35,8 +35,12 @@ export const updatesR2 = {
     if (!base) throw new Error('UPDATES_R2_PUBLIC_URL not configured');
     return `${base}/${key}`;
   },
-  async putBuffer(key: string, buffer: Buffer, contentType: string, cacheControl?: string): Promise<void> {
-    await getClient().send(new PutObjectCommand({ Bucket: bucket(), Key: key, Body: buffer, ContentType: contentType, CacheControl: cacheControl }));
+  async putBuffer(key: string, buffer: Buffer, contentType: string, cacheControl?: string, metadata?: Record<string, string>): Promise<void> {
+    await getClient().send(new PutObjectCommand({ Bucket: bucket(), Key: key, Body: buffer, ContentType: contentType, CacheControl: cacheControl, Metadata: metadata }));
+  },
+  async getMetadata(key: string): Promise<Record<string, string>> {
+    const object = await getClient().send(new HeadObjectCommand({ Bucket: bucket(), Key: key }));
+    return object.Metadata || {};
   },
   async *listKeys(prefix: string): AsyncGenerator<string> {
     let token: string | undefined;

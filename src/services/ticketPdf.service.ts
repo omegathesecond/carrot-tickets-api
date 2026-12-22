@@ -58,12 +58,7 @@ export class TicketPdfService {
    * GENERATING returns `generating` so the caller can poll.
    */
   static async ensureTicketPdf(ticket: ITicket): Promise<TicketPdfResult> {
-    const event: any = ticket.eventId;
-    if (!event?.startTime || !event?.endTime) throw new Error('Event start and end times are required to render a ticket');
-    const revision = createHash('sha256').update(JSON.stringify([
-      event.name, event.venue, new Date(event.startTime).toISOString(), new Date(event.endTime).toISOString(),
-      ticket.customerName, ticket.ticketType, ticket.price,
-    ])).digest('hex').slice(0, 20);
+    const revision = this.displayRevision(ticket);
     const key = `tickets/${this.eventIdOf(ticket)}/${ticket.ticketId}-${revision}.pdf`;
     const currentUrl = updatesR2.publicUrl(key);
     if (ticket.pdfStatus === TicketPdfStatus.READY && ticket.pdfUrl === currentUrl) {
@@ -86,7 +81,7 @@ export class TicketPdfService {
       // Carrot bucket, served from cdn.carrottickets.com. This URL is what the
       // customer sees in their ticket SMS/email, so it must not carry the
       // legacy `keshless-tickets-media.omevision.com` host of the old bucket.
-      await updatesR2.putBuffer(key, buffer, 'application/pdf', PDF_CACHE_CONTROL);
+      await updatesR2.putBuffer(key, buffer, 'application/pdf', PDF_CACHE_CONTROL, { 'ticket-display-revision': revision });
       const url = currentUrl;
 
       ticket.pdfUrl = url;
@@ -103,11 +98,19 @@ export class TicketPdfService {
     }
   }
 
+  private static displayRevision(ticket: ITicket): string {
+    const event: any = ticket.eventId;
+    if (!event?.startTime || !event?.endTime) throw new Error('Event start and end times are required to render a ticket');
+    return createHash('sha256').update(JSON.stringify([
+      event.name, event.venue, new Date(event.startTime).toISOString(), new Date(event.endTime).toISOString(),
+      ticket.customerName, ticket.ticketType, ticket.price,
+    ])).digest('hex').slice(0, 20);
+  }
+
   /** Refresh only existing derived objects, associating keys with database tickets. */
   static async refreshPublishedEventPdfs(event: any): Promise<void> {
     if (!(await Ticket.exists({ eventId: event._id }))) return;
     const prefix = `tickets/${event._id.toString()}/`;
-    const keysByTicket = new Map<string, { ticket: ITicket; keys: string[] }>();
     for await (const key of updatesR2.listKeys(prefix)) {
       const filename = key.slice(prefix.length);
       const match = /^([^/]+)\.pdf$/.exec(filename);
@@ -119,14 +122,12 @@ export class TicketPdfService {
       const matches = await Ticket.find({ eventId: event._id, ticketId: { $in: candidates } });
       if (matches.length !== 1) throw new Error(`Cannot uniquely associate published PDF ${key} with an event ticket`);
       const ticket = matches[0]!;
-      const entry = keysByTicket.get(ticket.ticketId) || { ticket, keys: [] };
-      entry.keys.push(key);
-      keysByTicket.set(ticket.ticketId, entry);
-    }
-    for (const { ticket, keys } of keysByTicket.values()) {
       ticket.eventId = event;
+      const revision = this.displayRevision(ticket);
+      const metadata = await updatesR2.getMetadata(key);
+      if (metadata['ticket-display-revision'] === revision) continue;
       const buffer = await this.buildTicketPdfBuffer(ticket);
-      for (const key of keys) await updatesR2.putBuffer(key, buffer, 'application/pdf', PDF_CACHE_CONTROL);
+      await updatesR2.putBuffer(key, buffer, 'application/pdf', PDF_CACHE_CONTROL, { 'ticket-display-revision': revision });
     }
   }
 

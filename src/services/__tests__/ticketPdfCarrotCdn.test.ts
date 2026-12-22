@@ -17,6 +17,7 @@ jest.mock('@utils/updatesR2', () => ({
     putBuffer: (key: string, buffer: Buffer, contentType: string, cacheControl?: string) => putBuffer(key, buffer, contentType, cacheControl),
     publicUrl: (key: string) => publicUrl(key),
     listKeys: (prefix: string) => listKeys(prefix),
+    getMetadata: async () => ({}),
   },
 }));
 
@@ -92,6 +93,7 @@ it('refreshes an already issued link after an event edit without changing ticket
   const saved = { ticketId: t.ticketId, buyerId: t.buyerId, customerEmail: t.customerEmail, customerName: t.customerName, status: t.status, checkedInAt: t.checkedInAt, quantity: t.quantity, pdfUrl: t.pdfUrl };
   const updatedEvent = { ...t.eventId, status: 'draft', save: jest.fn().mockResolvedValue(undefined) };
   const eventLookup = jest.spyOn(Event, 'findOne').mockResolvedValue(updatedEvent as any);
+  const currentEvent = jest.spyOn(Event, 'findById').mockResolvedValue(updatedEvent as any);
   const exists = jest.spyOn(Ticket, 'exists').mockResolvedValue({ _id: 'ticket-1' } as any);
   const lookup = jest.spyOn(Ticket, 'find').mockResolvedValue([t]);
   await EventService.updateEvent('evt123', 'vendor-1', {
@@ -104,6 +106,7 @@ it('refreshes an already issued link after an event edit without changing ticket
   lookup.mockRestore();
   exists.mockRestore();
   eventLookup.mockRestore();
+  currentEvent.mockRestore();
   range.mockRestore();
   putBuffer.mockReset().mockResolvedValue(undefined);
 });
@@ -118,6 +121,19 @@ it('reports when the event was saved but published PDFs could not be refreshed',
   expect(savedEvent.save).toHaveBeenCalled();
   eventLookup.mockRestore();
   exists.mockRestore();
+});
+
+it('refreshes again with the newer event when an edit races with PDF uploads', async () => {
+  const first = { ...ticket().eventId, status: 'draft', save: jest.fn().mockResolvedValue(undefined) };
+  const newer = { ...first, startTime: new Date('2026-12-05T18:00:00Z') };
+  const lookup = jest.spyOn(Event, 'findOne').mockResolvedValue(first as any);
+  const current = jest.spyOn(Event, 'findById').mockResolvedValueOnce(newer as any).mockResolvedValueOnce(newer as any);
+  const refresh = jest.spyOn(TicketPdfService, 'refreshPublishedEventPdfs').mockResolvedValue(undefined);
+  await EventService.updateEvent('evt123', 'vendor-1', { startTime: new Date('2026-12-03T18:00:00Z') });
+  expect(refresh).toHaveBeenCalledTimes(2);
+  expect(refresh.mock.calls[0]![0].startTime).toEqual(new Date('2026-12-03T18:00:00Z'));
+  expect(refresh.mock.calls[1]![0].startTime).toEqual(new Date('2026-12-05T18:00:00Z'));
+  lookup.mockRestore(); current.mockRestore(); refresh.mockRestore();
 });
 
 it('marks the ticket FAILED and throws when the Carrot upload fails — never a stale url', async () => {
