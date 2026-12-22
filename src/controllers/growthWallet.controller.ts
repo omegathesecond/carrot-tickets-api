@@ -208,7 +208,7 @@ export class GrowthWalletController {
       const dateRange = {...(input.from ? {$gte: localDayBoundary(input.from, zone)} : {}), ...(input.to ? {$lt: localDayBoundary(input.to, zone, true)} : {})};
       const bounded = (field: string) => Object.keys(dateRange).length ? {[field]: dateRange} : {};
       const [report, links, roles] = await Promise.all([
-        GrowthAudienceService.reportScope(vendors, preferences?.timeZone ?? input.timeZone, new Date(), input.eventId, true, {from: input.from, to: input.to}, currency),
+        GrowthAudienceService.reportScope(vendors, preferences?.timeZone ?? input.timeZone, new Date(), input.eventId, "superAdmin", {from: input.from, to: input.to}, currency),
         GrowthLink.aggregate([
           {$match: {vendorId: {$in: ids}, ...eventFilter}}, {$sort: {createdAt: -1, _id: -1}}, {$skip: (input.linkPage - 1) * 50}, {$limit: 51}, {$project: {name: 1, active: 1, eventId: 1}},
         ]).option({maxTimeMS: 30000}),

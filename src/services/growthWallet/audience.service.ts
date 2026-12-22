@@ -15,7 +15,9 @@ export class GrowthAudienceService {
     return this.reportScope([vendorId], requestedTimeZone, now);
   }
 
-  static async reportScope(vendorIds: string[], requestedTimeZone?: string, now = new Date(), eventId?: string, allParticipants = false, range?: {from?: string; to?: string}, currency?: "SZL" | "ZAR") {
+  static async reportScope(vendorIds: string[], requestedTimeZone?: string, now = new Date(), eventId?: string, scope: "organizer" | "superAdmin" = "organizer", range?: {from?: string; to?: string}, currency?: "SZL" | "ZAR") {
+    const allParticipants = scope === "superAdmin";
+    const eventStatusFilter = scope === "organizer" ? {"event.status": {$ne: "cancelled"}} : {};
     const vendors = vendorIds.map(id => new Types.ObjectId(id));
     const currencyFilter = currency ? {currency} : {};
     const event = eventId ? new Types.ObjectId(eventId) : undefined;
@@ -66,14 +68,14 @@ export class GrowthAudienceService {
         ...cohortLookup("$createdAt"),
         {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}},
         {$unwind: {path: "$event", preserveNullAndEmptyArrays: true}},
-        {$match: {...(allParticipants ? {$or: [{"event.vendorId": {$in: vendors}}, {"event._id": {$exists: false}}]} : {})}},
+        {$match: {...eventStatusFilter, ...(allParticipants ? {$or: [{"event.vendorId": {$in: vendors}}, {"event._id": {$exists: false}}]} : {})}},
         {$project: {buyerId: 1, at: "$createdAt", currency: 1, category: {$literal: "ticketing"}, count: NET_SALE_QUANTITY, cents: {$round: [{$multiply: [NET_SALE_AMOUNT, 100]}, 0]}, invalid: {$or: [{$lt: [NET_SALE_AMOUNT, 0]}, {$lt: [NET_SALE_QUANTITY, 0]}, {$eq: [{$type: "$event._id"}, "missing"]}]}}},
         {$unionWith: {coll: GrowthSettlement.collection.name, pipeline: [
           {$match: {status: "settled", ...currencyFilter, ...bounded("purchasedAt"), ...(allParticipants ? {buyerId: {$type: "objectId"}} : {}), ...(event ? {eventId: event} : {})}},
           ...cohortLookup("$purchasedAt"),
           {$lookup: {from: Event.collection.name, localField: "eventId", foreignField: "_id", as: "event"}},
           {$unwind: {path: "$event", preserveNullAndEmptyArrays: true}},
-          {$match: {...(allParticipants ? {$or: [{"event.vendorId": {$in: vendors}}, {"event._id": {$exists: false}}]} : {})}},
+          {$match: {...eventStatusFilter, ...(allParticipants ? {$or: [{"event.vendorId": {$in: vendors}}, {"event._id": {$exists: false}}]} : {})}},
           {$project: {buyerId: 1, at: "$purchasedAt", currency: 1, category: {$switch: {branches: [{case: {$eq: ["$category", "experience"]}, then: "experiences"}, {case: {$eq: ["$category", "restaurant"]}, then: "restaurants"}, {case: {$eq: ["$category", "supplier"]}, then: "services"}], default: "$category"}}, count: {$literal: 1}, cents: {$subtract: ["$spendCents", "$refundedCents"]}, invalid: {$or: [{$gt: ["$refundedCents", "$spendCents"]}, {$eq: [{$type: "$event._id"}, "missing"]}]}}},
         ]}},
         {$facet: {
