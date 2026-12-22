@@ -190,6 +190,9 @@ it("reports event invitation performance without exposing small cohorts", async 
   expect(result.body.data.attribution.links).toEqual([expect.objectContaining({name: "Selected link", introduced: 5, touches: 1})]);
   expect(result.body.data).toMatchObject({uniqueAudience: 6, introducedUsers: 5, newThisMonth: 5, activeAudience: 2});
   expect(result.body.data.spending).toEqual([expect.objectContaining({category: "accommodation", cents: 20000, count: 2})]);
+  const zar = await request(app).get("/api/tickets/growth-wallet/admin/audience").query({eventId, currency: "ZAR"}).set("Authorization", `Bearer ${admin}`).expect(200);
+  expect(zar.body.data).toMatchObject({currency: "ZAR", activeAudience: 0, rewardAssets: []});
+  expect(zar.body.data.spending).toEqual([]);
   const small = await request(app).get("/api/tickets/growth-wallet/admin/audience").query({eventId: String(other._id)}).set("Authorization", `Bearer ${admin}`).expect(200);
   expect(small.body.data.attribution.links).toEqual([expect.objectContaining({name: "Other link", introduced: null, touches: null})]);
 });

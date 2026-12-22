@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import { connectTestDb, clearTestDb, disconnectTestDb } from "@/__tests__/helpers/mongo";
 import { GrowthAward } from "@models/growthWallet.model";
 import { GrowthAudienceService } from "../audience.service";
-import { GrowthLink, GrowthOrigin, GrowthSettlement } from "@models/growthContribution.model";
+import { GrowthContribution, GrowthLink, GrowthOrigin, GrowthSettlement } from "@models/growthContribution.model";
 import { TicketSale } from "@models/ticketSale.model";
 import { Event } from "@models/event.model";
 import { Buyer } from "@models/buyer.model";
@@ -199,4 +199,25 @@ it("filters the combined audience and spending by local dates without mixing eve
   const selected = await GrowthAudienceService.reportScope([String(vendor)], "Africa/Mbabane", now, String(event), true, range);
   expect(all).toMatchObject({uniqueAudience: 5, spending: [{month: "2026-12", currency: "SZL", category: "ticketing", cents: 45000, count: 6}]});
   expect(selected).toMatchObject({uniqueAudience: 5, spending: [{month: "2026-12", currency: "SZL", category: "ticketing", cents: 37500, count: 5}]});
+});
+
+it("scopes active audience and reward assets to the selected currency in event and all-event reports", async () => {
+  await Event.updateOne({_id: event}, {$set: {vendorId: vendor}});
+  const people = [buyer, oid(), oid(), oid(), oid()];
+  await Buyer.collection.insertMany(people.map(_id => ({_id, createdAt: now, updatedAt: now})));
+  for (const person of people) await sale({buyerId: person, currency: "SZL"});
+  await sale({buyerId: people[1], currency: "ZAR"});
+  await GrowthAward.collection.insertMany([
+    {saleId: oid(), vendorId: vendor, eventId: event, buyerId: buyer, earnedAt: new Date("2026-12-05"), currency: "SZL", currentPoints: 10},
+    {saleId: oid(), vendorId: vendor, eventId: event, buyerId: people[1], earnedAt: new Date("2026-12-05"), currency: "ZAR", currentPoints: 99},
+  ]);
+  await GrowthContribution.collection.insertMany([
+    {vendorId: vendor, eventId: event, buyerId: buyer, earnedAt: new Date("2026-12-05"), currency: "SZL", grants: [{vendorId: vendor, asset: "points", current: 50}]},
+    {vendorId: vendor, eventId: event, buyerId: buyer, earnedAt: new Date("2026-12-05"), currency: "ZAR", grants: [{vendorId: vendor, asset: "points", current: 7}]},
+  ]);
+  for (const selected of [undefined, String(event)]) {
+    const result = await GrowthAudienceService.reportScope([String(vendor)], "Africa/Mbabane", now, selected, true, {from: "2026-12-05", to: "2026-12-05"}, "ZAR");
+    expect(result).toMatchObject({activeAudience: 1, rewardAssets: [{asset: "points", amount: 106}]});
+    expect(result.spending).toBeNull();
+  }
 });
