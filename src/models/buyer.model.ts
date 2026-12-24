@@ -1,4 +1,5 @@
 import { Schema, model, Document, Types } from 'mongoose';
+import { Performer, performerSchema } from '@/entertainers/profile';
 import bcrypt from 'bcrypt';
 
 /** Canonical username shape. Lives on the model so the schema validator and
@@ -38,6 +39,9 @@ export interface IBuyerLocation {
  * Passwords are bcrypt-hashed via the pre-save hook and are never returned by default (`select: false`).
  */
 export interface IBuyer extends Document {
+  // Account role is independent of the shared ticket-holder/social actor id.
+  accountRole: 'user' | 'entertainer';
+  performer?: Performer;
   /** Internal participant profile for a services brand; has no buyer login. */
   sourceVendorId?: Types.ObjectId;
   authVersion: number;
@@ -89,6 +93,11 @@ export interface IBuyer extends Document {
 
 const buyerSchema = new Schema<IBuyer>(
   {
+    accountRole: { type: String, enum: ['user', 'entertainer'], default: 'user', immutable: true },
+    performer: {
+      type: performerSchema,
+      required: function () { return this.accountRole === 'entertainer'; },
+    },
     // Uniqueness for phone/email is enforced by PARTIAL indexes declared below
     // (not inline `unique + sparse`). A sparse unique index still collides on an
     // explicit `null`, so with email-only buyers (phone absent) and phone-only
@@ -181,6 +190,8 @@ buyerSchema.index({ email: 1 }, { unique: true, partialFilterExpression: { email
 // Sparse by nature (docs missing `location` are excluded automatically) —
 // most buyers never opt in, and $geoNear can only run once this index exists.
 buyerSchema.index({ location: '2dsphere' });
+
+buyerSchema.index({ accountRole: 1, _id: -1 }, { partialFilterExpression: { accountRole: 'entertainer' } });
 
 // Recency index for the activity feed's "just joined" source: joinCandidates()
 // queries { createdAt: { $lt } } sorted newest-first. Must match the live DB

@@ -46,9 +46,9 @@ export class TicketsAuthService {
     if (!Number.isInteger(decoded.authVersion)) throw new SessionAuthError();
     if (decoded.userType === 'buyer') {
       if (!decoded.buyerId) throw new SessionAuthError();
-      const buyer = await Buyer.findById(decoded.buyerId).select('authVersion phone email canHideFeedPosts');
+      const buyer = await Buyer.findById(decoded.buyerId).select('authVersion phone email canHideFeedPosts accountRole');
       if (!buyer || buyer.authVersion !== decoded.authVersion) throw new SessionAuthError();
-      return { ...decoded, isSuperAdmin: false, permissions: buyer.canHideFeedPosts ? [TicketsPermission.HIDE_FEED_POSTS] : [], userPhone: buyer.phone, userEmail: buyer.email };
+      return { ...decoded, role: buyer.accountRole, isSuperAdmin: false, permissions: buyer.canHideFeedPosts ? [TicketsPermission.HIDE_FEED_POSTS] : [], userPhone: buyer.phone, userEmail: buyer.email };
     }
     if (decoded.userType !== 'vendor' && decoded.userType !== 'sub-user') throw new SessionAuthError();
     const vendor = await Vendor.findById(decoded.vendorId).select('authVersion isActive apps operatorType isSuperAdmin');

@@ -8,7 +8,7 @@ export type OtpChannel = 'sms' | 'email';
  * organizer on the same phone/email — so every issue/verify is scoped by
  * `audience` to keep the two flows from clobbering each other's live codes.
  */
-export type OtpAudience = 'buyer' | 'vendor';
+export type OtpAudience = 'buyer' | 'vendor' | 'entertainer';
 
 /**
  * One-time passcode used by two passwordless-proof flows:
@@ -33,7 +33,7 @@ export interface IBuyerOtp extends Document {
 
 const buyerOtpSchema = new Schema<IBuyerOtp>(
   {
-    audience: { type: String, enum: ['buyer', 'vendor'], required: true, index: true },
+    audience: { type: String, enum: ['buyer', 'vendor', 'entertainer'], required: true, index: true },
     channel: { type: String, enum: ['sms', 'email'], required: true },
     destination: { type: String, required: true, index: true },
     codeHash: { type: String, required: true },

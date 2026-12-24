@@ -19,7 +19,7 @@ export class ProfileVisitService {
     if (!['buyer', 'vendor'].includes(targetType) || !HEX24.test(targetId)) throw new HttpError(400, 'Invalid profile');
     targetId = targetId.toLowerCase();
     const target = targetType === 'buyer'
-      ? await Buyer.findById(targetId).select('createdAt').lean()
+      ? await Buyer.findById(targetId).select('createdAt accountRole').lean()
       : await Vendor.findOne({ _id: targetId, isActive: true, isSuperAdmin: { $ne: true } }).select('createdAt').lean();
     if (!target) throw new HttpError(404, 'Profile not found');
     if (visitId !== undefined) {
@@ -47,6 +47,6 @@ export class ProfileVisitService {
       ]),
       ProfileOpening.countDocuments({ targetType, targetId }),
     ]);
-    return { profileViewCount: profileBaseline(targetType, targetId, target.createdAt) + (old[0]?.count ?? 0) + openings };
+    return { profileViewCount: ('accountRole' in target && target.accountRole === 'entertainer' ? 0 : profileBaseline(targetType, targetId, target.createdAt)) + (old[0]?.count ?? 0) + openings };
   }
 }

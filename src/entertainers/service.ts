@@ -1,0 +1,201 @@
+import { nameChangeLockedUntil, formatNameChangeDate } from '@utils/profileName.util';
+import { Buyer, IBuyer } from '@models/buyer.model';
+import { Update } from '@models/update.model';
+import { Event } from '@models/event.model';
+import { EventStatus } from '@interfaces/event.interface';
+import { Follow } from '@models/follow.model';
+import { ProfileOpening } from '@models/profileVisit.model';
+import { FollowService } from '@services/follow.service';
+import { BlockService } from '@services/block.service';
+import { SocialActor } from '@utils/socialActor.util';
+import { HttpError } from '@utils/httpError.util';
+import { hasUploadedProfilePhoto } from '@utils/profilePhoto.util';
+import { Booking, today } from './bookings';
+import { calendar, details, parse } from './profile';
+
+const performers = {
+  accountRole: 'entertainer',
+  socialSuspendedAt: null,
+  'performer.categories.0': { $exists: true },
+};
+const events = { status: { $in: [EventStatus.PUBLISHED, EventStatus.ONGOING, EventStatus.COMPLETED] } };
+const media = (artist: string) => ({
+  authorType: 'buyer',
+  authorId: artist,
+  status: 'active',
+  'media.status': 'ready',
+});
+const photo = (b: IBuyer) => hasUploadedProfilePhoto('buyer', String(b._id), b.avatarUrl);
+function card(b: IBuyer) {
+  return {
+    id: String(b._id),
+    name: b.name,
+    avatarUrl: b.avatarUrl,
+    city: b.city,
+    country: b.performer!.country,
+    categories: b.performer!.categories,
+  };
+}
+
+export async function directory(before?: string) {
+  const rows = await Buyer.find({
+    ...performers,
+    avatarUrl: { $regex: /\S/ },
+    ...(before && { _id: { $lt: before } }),
+  })
+    .select('name city avatarUrl performer.country performer.categories')
+    .sort({ _id: -1 })
+    .limit(41);
+  return {
+    items: rows.slice(0, 40).filter(photo).map(card),
+    next: rows.length > 40 ? String(rows[39]!._id) : null,
+  };
+}
+
+export async function findArtist(id: string, viewer: SocialActor | null, privateView = false) {
+  const b = await Buyer.findOne({ ...performers, _id: id });
+  if (
+    !b ||
+    !b.performer ||
+    (!privateView && !photo(b)) ||
+    (viewer && (await BlockService.isBlockedEitherWay(viewer.id, id)))
+  )
+    throw new HttpError(404, 'Entertainer unavailable');
+  return b;
+}
+
+export async function profile(b: IBuyer, actor: SocialActor | null, manage = false) {
+  const id = String(b._id),
+    p = b.performer!;
+  const owner = actor?.type === 'buyer' && actor.id === id;
+  if (manage && !owner) throw new HttpError(403, 'Entertainer account required');
+  const [followers, following, isFollowing, appearances, posts, reviews, reserved] = await Promise.all([
+    FollowService.followerCount('buyer', id),
+    FollowService.followingCount(id),
+    actor &&
+      Follow.exists({ followerType: actor.type, followerId: actor.id, targetType: 'buyer', targetId: id }),
+    Event.find({ ...events, _id: { $in: p.events } })
+      .select('name venue eventDate endTime')
+      .sort({ eventDate: 1 })
+      .lean(),
+    Update.find({ ...media(id), _id: { $in: [...p.portfolio, p.cover].filter(Boolean) } }).sort({ _id: -1 }),
+    Booking.find({ artist: id, rating: { $exists: true } })
+      .select('clientName rating review reply')
+      .sort({ updatedAt: -1 })
+      .lean(),
+    Booking.distinct('date', { artist: id, status: 'accepted', date: { $gte: today() } }),
+  ]);
+  const publicInfo = {
+    ...card(b),
+    owner,
+    followers,
+    following,
+    isFollowing: !!isFollowing,
+    bio: b.bio,
+    areas: p.areas,
+    links: p.links,
+    experience: p.experience,
+    accepting: p.accepting,
+    today: today(),
+    unavailable: [...new Set([...p.closedDates.filter((day) => day >= today()), ...reserved])],
+    appearances,
+    reviews,
+    coverUrl: posts.find((post) => post._id.equals(p.cover))?.media[0]?.image?.url,
+    portfolio: postCards(posts.filter((post) => p.portfolio.some((x) => x.equals(post._id)))),
+  };
+  if (!manage) return publicInfo;
+  const since = new Date(Date.now() - 30 * 86400000);
+  const [bookings, visits, newFollowers, brands] = await Promise.all([
+    Booking.find({ artist: id }).sort({ date: -1 }).lean(),
+    ProfileOpening.countDocuments({ targetId: id, targetType: 'buyer', createdAt: { $gte: since } }),
+    Follow.countDocuments({ targetType: 'buyer', targetId: id, createdAt: { $gte: since } }),
+    Follow.countDocuments({ targetType: 'buyer', targetId: id, followerType: 'vendor' }),
+  ]);
+  return {
+    ...publicInfo,
+    closedDates: p.closedDates,
+    bookings,
+    visits,
+    newFollowers,
+    brands,
+  };
+}
+
+function postCards(posts: import('@models/update.model').IUpdate[]) {
+  return posts
+    .map((post) => ({
+      id: String(post._id),
+      caption: post.caption,
+      items: post.media.flatMap((m) => {
+        if (m.status !== 'ready') return [];
+        const url = m.image?.url || m.video?.url;
+        return url ? [{ url, poster: m.video?.poster, kind: post.kind }] : [];
+      }),
+    }))
+    .filter((post) => post.items.length);
+}
+export async function library(id: string, before?: string) {
+  const posts = await Update.find({ ...media(id), ...(before && { _id: { $lt: before } }) })
+    .sort({ _id: -1 })
+    .limit(25);
+  return { items: postCards(posts.slice(0, 24)), next: posts.length > 24 ? String(posts[23]!._id) : null };
+}
+export async function saveDetails(id: string, input: unknown) {
+  const { name, city, bio, country, areas, links, experience, categories } = parse(details, input);
+  const current = await Buyer.findOne({ _id: id, ...performers })
+    .select('name nameChangedAt')
+    .orFail();
+  const changed = name !== current.name;
+  const until = nameChangeLockedUntil(current);
+  if (changed && until)
+    throw new HttpError(
+      409,
+      'You can change your profile name again on ' + formatNameChangeDate(until) + '.',
+    );
+  const result = await Buyer.updateOne(
+    { _id: id, ...performers, name: current.name },
+    {
+      $set: {
+        ...(changed && { name, nameChangedAt: new Date() }),
+        city,
+        bio,
+        'performer.country': country,
+        'performer.categories': categories,
+        'performer.links': links,
+        'performer.areas': areas,
+        'performer.experience': experience,
+      },
+    },
+    { runValidators: true },
+  );
+  if (!result.matchedCount) throw new HttpError(409, 'Profile changed. Reload and try again.');
+}
+export async function availability(id: string, input: unknown) {
+  const { accepting, closedDates } = parse(calendar, input);
+  await Buyer.updateOne(
+    { _id: id, ...performers },
+    { $set: { 'performer.accepting': accepting, 'performer.closedDates': closedDates } },
+  ).orFail();
+}
+export async function link(id: string, kind: string, target: string, remove: boolean) {
+  if (!['events', 'portfolio', 'cover'].includes(kind)) throw new HttpError(400, 'Invalid collection');
+  if (!remove) {
+    const found =
+      kind === 'events'
+        ? await Event.exists({ ...events, _id: target })
+        : await Update.exists({
+            ...media(id),
+            _id: target,
+            ...(kind === 'cover' && { kind: 'image', 'media.0.status': 'ready' }),
+          });
+    if (!found) throw new HttpError(404, 'Choose a public event or one of your own published posts');
+  }
+  const value = { ['performer.' + kind]: target };
+  const mutation =
+    kind === 'cover'
+      ? { $set: { 'performer.cover': remove ? null : target } }
+      : remove
+        ? { $pull: value }
+        : { $addToSet: value };
+  await Buyer.updateOne({ _id: id, ...performers }, mutation).orFail();
+}

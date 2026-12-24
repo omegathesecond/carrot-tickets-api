@@ -8,6 +8,7 @@ import { isBuyerOnline } from '@utils/buyerOnline.util';
 export const PREF_BY_TYPE: Record<NotificationType, keyof NotificationPrefs> = {
   dashboard_viewer_invite: 'social',
   dashboard_viewer_accepted: 'social',
+  entertainer_booking: 'social',
   guarantee_status: 'social',
   payout_status: 'social',
   market_application: 'social',

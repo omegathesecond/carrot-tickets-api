@@ -11,6 +11,7 @@ import { getExperiencePhotos } from '@services/experiencePhotos.service';
 
 /** The one public shape for "a buyer's profile page", shared by every viewer type. */
 export interface PublicBuyerProfile {
+  accountRole?: 'entertainer';
   id: string;
   username: string | null;
   name: string | null;
@@ -81,6 +82,7 @@ export class SocialProfileViewService {
 
     return {
       id: targetId,
+      ...(buyer.accountRole === 'entertainer' && { accountRole: buyer.accountRole }),
       username: buyer.username ?? null,
       name: buyer.name ?? null,
       avatarUrl: buyer.avatarUrl ?? null,

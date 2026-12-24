@@ -38,6 +38,7 @@ import { migrateWeekendIndexes } from '@/scripts/migrate-weekend-indexes';
 // Import routes
 import ticketsRoutes from '@routes/tickets.route';
 import mediaRoutes from '@routes/media.route';
+import entertainerRoutes from '@/entertainers/routes';
 import publicRoutes from '@routes/public.route';
 import marketplaceRoutes from './marketplace/routes';
 import momoRoutes from '@routes/momo.route';
@@ -215,6 +216,7 @@ app.use('/api/media', mediaRoutes);
 app.use('/api/public/updates', updateRoutes);          // Buyer updates (Discover feed) - mounted before the broader /api/public below
 app.use('/api/public/whats-hot', whatsHotRoutes);      // What's Hot This Weekend See All page - mounted before the broader /api/public below
 app.use('/api/public/tag-withdrawals', publicTagWithdrawalRoutes);
+app.use('/api/entertainers', entertainerRoutes);
 app.use('/api/public', publicRoutes);                  // Public routes - no auth required
 app.use('/api/public/purchase/peach-card', cardRoutes);      // Peach card webhook (unauthenticated)
 app.use('/api/public/purchase/deltapay', deltapayRoutes);    // DeltaPay return + session callback (unauthenticated)

@@ -949,7 +949,7 @@ export class PublicController {
         return ApiResponseUtil.error(res, 'Email or phone and password are required', 400);
       }
 
-      const result = await BuyerAuthService.login(identifier, password, typeof growthCode==='string'?growthCode:undefined);
+      const result = await BuyerAuthService.login(identifier, password, typeof growthCode==='string'?growthCode:undefined, req.body.accountRole === 'entertainer');
       if (result.requiresRegistration) {
         return ApiResponseUtil.success(
           res,
@@ -975,7 +975,7 @@ export class PublicController {
         return ApiResponseUtil.error(res, 'Email or phone is required', 400);
       }
 
-      const result = await BuyerAuthService.requestRegistrationOtp(identifier);
+      const result = await BuyerAuthService.requestRegistrationOtp(identifier, req.body.accountRole === 'entertainer');
       return ApiResponseUtil.success(res, result, 'We sent a code to your email or phone');
     } catch (error: any) {
       console.error('Request buyer registration OTP error:', error);
@@ -1014,7 +1014,7 @@ export class PublicController {
         return ApiResponseUtil.error(res, 'Email or phone is required', 400);
       }
 
-      const result = await BuyerAuthService.requestPasswordResetOtp(identifier);
+      const result = await BuyerAuthService.requestPasswordResetOtp(identifier, req.body.accountRole === 'entertainer');
       return ApiResponseUtil.success(res, result, 'We sent a reset code to your email or phone');
     } catch (error: any) {
       console.error('Forgot password buyer error:', error);
@@ -1033,7 +1033,7 @@ export class PublicController {
         return ApiResponseUtil.error(res, 'Email or phone, code and new password are required', 400);
       }
 
-      const result = await BuyerAuthService.resetPassword(identifier, code, password);
+      const result = await BuyerAuthService.resetPassword(identifier, code, password, req.body.accountRole === 'entertainer');
       return ApiResponseUtil.success(res, result, 'Password reset — you are signed in');
     } catch (error: any) {
       console.error('Reset password buyer error:', error);
