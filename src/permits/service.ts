@@ -330,6 +330,8 @@ export async function change(a: Actor, id: string, x: Change) {
           throw deny();
         if (c.training && !x.reference.startsWith('TEST-'))
           throw new HttpError(400, 'Use a reference beginning with TEST-.');
+        if (!c.training && x.reference.startsWith('TEST-'))
+          throw new HttpError(400, 'Training references cannot be recorded on official cases.');
         c.reference = x.reference;
         c.state = 'Issued';
         break;

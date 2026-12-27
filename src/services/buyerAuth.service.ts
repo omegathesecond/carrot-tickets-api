@@ -50,6 +50,15 @@ export class BuyerAuthService {
    * along only when the buyer has that verified handle.
    */
   static signToken(buyer: IBuyer): string {
+    if (buyer.permitTrainingUntil) {
+      const expires = Math.floor((buyer.permitTrainingUntil.getTime() - Date.now()) / 1000);
+      if (expires < 1) throw new HttpError(403, 'This permit exercise has ended.');
+      // A purpose-bound token carries no usable ticket, social or vendor identity.
+      return jwt.sign({
+        app: 'tickets', purpose: 'permit-training', trainingId: String(buyer._id),
+        authVersion: buyer.authVersion,
+      }, JWT_SECRET, { expiresIn: Math.min(expires, 3600) });
+    }
     const payload: Record<string, unknown> = {
       userType: 'buyer', // ticket and social principal
       role: buyer.accountRole,
@@ -110,7 +119,7 @@ export class BuyerAuthService {
     existing.lastLoginAt = new Date();
     await existing.save();
 
-    if(growthCode)await GrowthAttributionService.capture(String(existing._id),growthCode,false);
+    if(growthCode && !existing.permitTrainingUntil)await GrowthAttributionService.capture(String(existing._id),growthCode,false);
     return { requiresRegistration: false, accessToken: this.signToken(existing), identity: this.identityOf(existing) };
   }
 

@@ -13,11 +13,11 @@ import { hasUploadedProfilePhoto } from '@utils/profilePhoto.util';
 import { Booking, today } from './bookings';
 import { calendar, details, parse } from './profile';
 
-const performers = {
+const artistFilter = {
   accountRole: 'entertainer',
-  socialSuspendedAt: null,
   'performer.categories.0': { $exists: true },
 };
+const performers = { ...artistFilter, socialSuspendedAt: null, permitTrainingUntil: { $exists: false } };
 const events = { status: { $in: [EventStatus.PUBLISHED, EventStatus.ONGOING, EventStatus.COMPLETED] } };
 const media = (artist: string) => ({
   authorType: 'buyer',
@@ -53,7 +53,12 @@ export async function directory(before?: string) {
 }
 
 export async function findArtist(id: string, viewer: SocialActor | null, privateView = false) {
-  const b = await Buyer.findOne({ ...performers, _id: id });
+  const b = await Buyer.findOne({
+    _id: id,
+    ...(privateView && viewer?.type === 'buyer' && viewer.id === id
+      ? { $or: [performers, { ...artistFilter, permitTrainingUntil: { $gt: new Date() } }] }
+      : performers),
+  });
   if (
     !b ||
     !b.performer ||

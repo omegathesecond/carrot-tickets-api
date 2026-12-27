@@ -10,6 +10,6 @@ Intake opens only with active verification and decision staff. Confirm the check
 
 ## Testing
 
-In development only, bind two short-lived grants to a fictional Entertainer by setting trainingArtist to its buyer ID. These require normal Carrot sign-in and can only access that artist’s training cases. Only server-generated images and TEST- references are accepted. Never share real documents or personal information during training.
+Create three private fictional accounts with an immutable permitTrainingUntil date, reserved example.test addresses, socialSuspendedAt set and no real contact details. Use unique random passwords. Bind two short-lived grants to the fictional Entertainer by setting trainingArtist to its buyer ID. Grant expiry must be no later than account expiry. These use normal Carrot password authentication, but their tokens only authorize the permit API and the artist’s read-only workspace. Sessions expire after one hour or at the account deadline, whichever comes first. Staff must sign in again after 15 minutes. Training users cannot use live grants or access live records. Only server-generated images and TEST- references are accepted. Never share real documents or personal information during training.
 
 Applications and encrypted documents expire after 30 days. Withdrawal, decline or recording issuance deletes file bytes immediately. Audit events expire after 90 days. Keep documents out of public media, notifications, telemetry and chat. Check the TTL and unique indexes before enabling real intake.

@@ -42,6 +42,8 @@ export interface IBuyer extends Document {
   // Account role is independent of the shared ticket-holder/social actor id.
   accountRole: 'user' | 'entertainer';
   performer?: Performer;
+  /** Provisioned internally. These accounts can only run permit exercises. */
+  permitTrainingUntil?: Date;
   /** Internal participant profile for a services brand; has no buyer login. */
   sourceVendorId?: Types.ObjectId;
   authVersion: number;
@@ -94,6 +96,7 @@ export interface IBuyer extends Document {
 const buyerSchema = new Schema<IBuyer>(
   {
     accountRole: { type: String, enum: ['user', 'entertainer'], default: 'user', immutable: true },
+    permitTrainingUntil: { type: Date, immutable: true },
     performer: {
       type: performerSchema,
       required: function () { return this.accountRole === 'entertainer'; },

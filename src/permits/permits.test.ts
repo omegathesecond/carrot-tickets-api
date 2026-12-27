@@ -208,15 +208,39 @@ it('lets the applicant withdraw and prevents reopening', async () => {
 });
 
 it('keeps training cases scoped to one artist and rejects file uploads and access from live reviewers', async () => {
-  const applicant = await Buyer.findOne({ email: 'artist2@example.test' }).orFail();
+  const exercise = {
+    permitTrainingUntil: new Date(Date.now() + 120000),
+    socialSuspendedAt: new Date(),
+    password: 'testpassword',
+  };
+  const applicant = await Buyer.create({
+    ...exercise,
+    email: 'practice@example.test',
+    name: 'Training only',
+    accountRole: 'entertainer',
+    performer: { categories: ['DJ'], country: 'South Africa' },
+  });
+  const login = await request(app)
+    .post('/api/public/auth/login')
+    .send({ identifier: applicant.email, password: exercise.password, accountRole: 'entertainer' })
+    .expect(200);
+  const other = 'Bearer ' + login.body.data.accessToken;
+  await get('/api/entertainers/me', other).expect(200);
+  await get('/api/entertainers/me/library', other).expect(401);
+  await get('/api/public/my-tickets', other).expect(401);
+  await request(app)
+    .get('/api/entertainers/profile/' + applicant._id)
+    .expect(404);
+  await get(cases, other).expect(403);
+  await post(base + '/staff/code', other, { role: 'officer' }).expect(403);
   const trainingArtist = String(applicant._id);
-  await Staff.updateOne({email:'office2@example.test'},{active:false});
+  await Staff.updateOne({ email: 'office2@example.test' }, { active: false });
   expect((await get(mine, other)).body.data.accepting).toBe(false);
   await post(mine, other, data).expect(409);
   const accounts = [];
   for (const role of ['verifier', 'officer']) {
     const email = role + '@example.test';
-    const user = await Buyer.create({ email, emailVerifiedAt: new Date(), password: 'testpassword' });
+    const user = await Buyer.create({ ...exercise, email });
     const jwt = 'Bearer ' + BuyerAuthService.signToken(user);
     await Staff.create({
       buyerId: String(user._id),
@@ -230,6 +254,9 @@ it('keeps training cases scoped to one artist and rejects file uploads and acces
     await post(base + '/staff/code', jwt, { role }).expect(200);
     accounts.push(jwt);
   }
+  await get(mine, accounts[0]!).expect(403);
+  await post(base + '/staff/code', accounts[0]!, { role: 'officer' }).expect(403);
+  expect((await get(mine, token)).body.data.accepting).toBe(false);
   const row = (await post(mine, other, data).expect(200)).body.data;
   expect(row.training).toBe(true);
   const m = mine + '/' + row.id;
@@ -252,4 +279,10 @@ it('keeps training cases scoped to one artist and rejects file uploads and acces
   await get(cases, accounts[0]!).expect(401);
   await Staff.updateOne({ email: 'officer@example.test' }, { validUntil: new Date(0) });
   await get(cases, accounts[1]!).expect(403);
-});
+  await Buyer.collection.updateOne({ _id: applicant._id }, { $set: { permitTrainingUntil: new Date(0) } });
+  await get(mine, other).expect(401);
+  await request(app)
+    .post('/api/public/auth/login')
+    .send({ identifier: applicant.email, password: exercise.password })
+    .expect(403);
+}, 30000);

@@ -11,14 +11,16 @@ import { Staff, Actor } from './models';
 export const deny = () => new HttpError(403, 'Permit access denied.');
 const hash = (req: Request) => createHash('sha256').update(req.headers.authorization!).digest('hex');
 const active = () => ({ active: true, validUntil: { $gt: new Date() } });
-const trainingEnabled = () => ['development', 'test'].includes(process.env.NODE_ENV || '');
+// Only internally provisioned exercise accounts may use production training grants.
+function trainingAccount(req: Request, until?: Date) {
+  return !!until && until > new Date() && (req as any).ticketsUser.permitTraining === true;
+}
 export async function artist(req: Request): Promise<Actor> {
   const b = await resolveBuyerFromRequest(req);
-  if (!b || b.accountRole !== 'entertainer' || !b.performer || !b.emailVerifiedAt || !b.name) throw deny();
+  if (!b || b.accountRole !== 'entertainer' || !b.performer || !b.name) throw deny();
   const id = String(b._id);
-  const trainingArtist =
-    trainingEnabled() && (await Staff.exists({ ...active(), trainingArtist: id })) ? id : undefined;
-  if (!trainingArtist && !b.phoneVerifiedAt) throw deny();
+  const trainingArtist = trainingAccount(req, b.permitTrainingUntil) ? id : undefined;
+  if (!trainingArtist && (b.permitTrainingUntil || !b.emailVerifiedAt || !b.phoneVerifiedAt)) throw deny();
   return {
     role: 'artist',
     id,
@@ -40,13 +42,20 @@ export async function accepting(a: Actor) {
 }
 async function grant(req: Request) {
   const b = await resolveBuyerFromRequest(req);
-  if (!b?.email || !b.emailVerifiedAt || b.accountRole !== 'user') throw deny();
+  if (!b?.email || b.accountRole !== 'user') throw deny();
   const person = await Staff.findOne({ ...active(), buyerId: String(b._id), email: b.email });
-  if (
-    !person ||
-    (person.trainingArtist ? !trainingEnabled() : !b.phoneVerifiedAt || !b.phone || person.phone !== b.phone)
-  )
+  if (!person) throw deny();
+  if (person.trainingArtist) {
+    if (!trainingAccount(req, b.permitTrainingUntil)) throw deny();
+  } else if (
+    b.permitTrainingUntil ||
+    !b.emailVerifiedAt ||
+    !b.phoneVerifiedAt ||
+    !b.phone ||
+    person.phone !== b.phone
+  ) {
     throw deny();
+  }
   return { person, b };
 }
 export async function staff(req: Request): Promise<Actor> {
