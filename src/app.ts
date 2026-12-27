@@ -38,6 +38,7 @@ import { migrateWeekendIndexes } from '@/scripts/migrate-weekend-indexes';
 // Import routes
 import ticketsRoutes from '@routes/tickets.route';
 import mediaRoutes from '@routes/media.route';
+import permitRoutes from '@/permits/routes';
 import entertainerRoutes from '@/entertainers/routes';
 import publicRoutes from '@routes/public.route';
 import marketplaceRoutes from './marketplace/routes';
@@ -199,6 +200,7 @@ if (process.env['API_DOCS_ENABLED'] === 'true') {
 }
 
 // API Routes
+app.use('/api/permits', permitRoutes);
 app.use(enforceOnboarding);
 app.use('/api/tickets/updates', vendorUpdateRoutes);   // Vendor-authored updates (organizer dashboard) - mounted before the broader /api/tickets below so this specific path isn't shadowed
 app.use('/api/tickets/transport', transportRoutes);    // Vendor bus/shuttle inventory - before the broad /api/tickets
