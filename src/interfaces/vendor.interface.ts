@@ -80,6 +80,7 @@ export interface IVendor extends Document {
     tickets: {
       enabled: boolean;
       activatedAt?: Date;
+      reportingPreferences?: { currency: "SZL" | "ZAR"; timeZone: string };
     };
   };
 

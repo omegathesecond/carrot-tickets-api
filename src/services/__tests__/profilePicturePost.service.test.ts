@@ -1,3 +1,4 @@
+import * as multipart from '@services/multipartImage.service';
 import { connectLedgerTestDb, clearTestDb, disconnectTestDb } from '../../__tests__/helpers/mongo';
 import { Buyer } from '@models/buyer.model';
 import { Update } from '@models/update.model';
@@ -59,17 +60,19 @@ describe('profile picture posts', () => {
 
   it('publishes each upload and keeps previous post images when changing or removing the avatar', async () => {
     const buyer = await seed();
-    jest.spyOn(R2Service, 'uploadBufferToR2').mockResolvedValue(undefined as any);
-    jest.spyOn(R2Service, 'getPublicUrl').mockImplementation(key => `https://cdn.example.com/${key}`);
     const del = jest.spyOn(R2Service, 'deleteEventMediaByUrl').mockResolvedValue(undefined as any);
-    const req: any = { ticketsUser: { buyerId: String(buyer._id) },
+    const req: any = { ticketsUser: { buyerId: String(buyer._id) }, body: { avatarCrops: '[{"left":0,"top":0,"width":40,"height":30}]' },
       file: { originalname: 'photo.jpg', buffer: Buffer.from('photo'), mimetype: 'image/jpeg' } };
-    for (const key of ['buyers/test/avatar/1700000000000-avatar.jpg', 'buyers/test/avatar/1700000000001-avatar.jpg']) {
-      jest.spyOn(R2Service, 'generateMediaKey').mockReturnValue(key);
+    for (const id of ['one', 'two']) {
+      const asset: any = { key: `buyers/test/avatar/${id}/high.webp`, url: `https://cdn.example.com/buyers/test/avatar/${id}/high.webp`, width: 40, height: 30, contentType: 'image/webp', bytes: 42 };
+      jest.spyOn(multipart, 'uploadMultipartImage').mockResolvedValueOnce({ original: { ...asset, key: `private/${id}` }, high: asset, display: asset, thumbnail: asset });
       const response = res();
       await BuyerProfileController.uploadAvatar(req, response);
       expect(response.status).toHaveBeenCalledWith(200);
     }
+    const posts = await Update.find({ authorId: buyer._id });
+    expect(posts.every(post => post.media[0]?.image?.width === 40 && post.media[0]?.image?.height === 30)).toBe(true);
+    expect(posts.every(post => post.media[0]?.rawKey.startsWith('private/'))).toBe(true);
     expect(await Update.countDocuments({ authorId: buyer._id })).toBe(2);
     await BuyerProfileController.deleteAvatar(req, res());
     expect((await Buyer.findById(buyer._id))?.avatarUrl).toBeUndefined();
@@ -79,8 +82,7 @@ describe('profile picture posts', () => {
 
   it('reports publication failure and rolls back the avatar change', async () => {
     const buyer = await seed(avatar());
-    jest.spyOn(R2Service, 'uploadBufferToR2').mockResolvedValue(undefined as any);
-    jest.spyOn(R2Service, 'getPublicUrl').mockReturnValue('not-a-url');
+    jest.spyOn(multipart, 'uploadMultipartImage').mockRejectedValue(new Error('storage unavailable'));
     jest.spyOn(console, 'error').mockImplementation(() => {});
     const response = res();
     await BuyerProfileController.uploadAvatar({ ticketsUser: { buyerId: String(buyer._id) },

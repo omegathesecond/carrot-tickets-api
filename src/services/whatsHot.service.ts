@@ -1,3 +1,4 @@
+import { publicMedia } from '@utils/publicMedia.util';
 import { Types } from 'mongoose';
 import { Update, IUpdate } from '@models/update.model';
 import { Event } from '@models/event.model';
@@ -149,7 +150,7 @@ async function hydrate(updates: any[], now: Date): Promise<WhatsHotCard[]> {
       id: String(u._id),
       kind: u.kind,
       caption: u.caption,
-      media: u.media,
+      media: u.media.map(publicMedia),
       mediaCount: u.media?.length ?? 0,
       author,
       venue: u.venue ?? null,

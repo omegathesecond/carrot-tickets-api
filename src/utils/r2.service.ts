@@ -112,6 +112,15 @@ export class R2Service {
     return response;
   }
 
+  static async putImmutableBuffer(key: string, buffer: Buffer, contentType: string): Promise<void> {
+    await getR2Client().send(new PutObjectCommand({ Bucket: process.env['R2_BUCKET_NAME']!, Key: key, Body: buffer, ContentType: contentType, IfNoneMatch: '*' }));
+  }
+
+  static publicUrl(key: string): string {
+    if (!process.env['R2_PUBLIC_URL']) throw new Error('R2_PUBLIC_URL is not configured');
+    return this.getPublicUrl(key);
+  }
+
   /**
    * List all media files in a folder
    * Useful for getting all images for an event

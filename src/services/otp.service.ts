@@ -5,7 +5,7 @@ import { BuyerOtp, OtpAudience } from '@models/buyerOtp.model';
 import { SmsService } from '@services/sms.service';
 import { EmailService } from '@services/email.service';
 import { Identifier } from '@utils/identifier.util';
-import { OtpCooldownError } from '@utils/httpError.util';
+import { HttpError, OtpCooldownError } from '@utils/httpError.util';
 
 /**
  * Shared one-time-passcode engine.
@@ -83,8 +83,38 @@ export class OtpService {
     code: string,
     action: (session: ClientSession) => Promise<T>
   ): Promise<T> {
+    return this.withVerifiedContacts(audience, [{id, code}], action);
+  }
+
+  // Reserve attempts outside the transaction. Consume all proofs and create
+  // the account together, so a wrong second code never burns the first.
+  static async withVerifiedContacts<T>(
+    audience: OtpAudience, contacts: {id: Identifier; code:string}[],
+    action: (session: ClientSession) => Promise<T>
+  ): Promise<T> {
+    if (!contacts.length) throw new Error('Contact verification required');
+    const proofs = await Promise.all(contacts.map(({id, code}) => this.reserve(audience, id, code)));
+    const session = await mongoose.startSession();
+    try {
+      let result!: T;
+      await session.withTransaction(async () => {
+        for (const proof of proofs) {
+          const claimed = await BuyerOtp.findOneAndUpdate({
+            ...proof, consumed: false, expiresAt: { $gt: new Date() },
+          }, { $set: { consumed: true } }, { new: true, session });
+          if (!claimed) throw new HttpError(400, 'That code has expired or was already used. Request a new one.');
+        }
+        result = await action(session);
+      });
+      return result;
+    } finally {
+      await session.endSession();
+    }
+  }
+
+  private static async reserve(audience: OtpAudience, id: Identifier, code: string) {
     if (!code || !/^\d{6}$/.test(code)) {
-      throw new Error('Enter the 6-digit code we sent you');
+      throw new HttpError(400, 'Enter the 6-digit code we sent you');
     }
 
     const otp = await BuyerOtp.findOne({
@@ -96,7 +126,7 @@ export class OtpService {
     }).sort({ createdAt: -1 });
 
     if (!otp) {
-      throw new Error('That code has expired. Request a new one.');
+      throw new HttpError(400, 'That code has expired. Request a new one.');
     }
 
     // Reserve a guess atomically before comparing: parallel requests cannot
@@ -105,30 +135,17 @@ export class OtpService {
       _id: otp._id, consumed: false, expiresAt: { $gt: new Date() },
       attempts: { $lt: MAX_ATTEMPTS },
     }, { $inc: { attempts: 1 } }, { new: true });
-    if (!reserved) throw new Error('Too many attempts or code already used. Request a new code.');
+    if (!reserved) throw new HttpError(400, 'Too many attempts or code already used. Request a new code.');
 
     const codeHash = crypto.createHash('sha256').update(code).digest('hex');
     // Constant-time compare to avoid leaking match progress via timing.
     const matches = reserved.codeHash.length === codeHash.length &&
       crypto.timingSafeEqual(Buffer.from(reserved.codeHash), Buffer.from(codeHash));
 
-    if (!matches) throw new Error('That code is incorrect. Please try again.');
+    if (!matches) throw new HttpError(400, 'That code is incorrect. Please try again.');
 
     // Claim and account mutation commit together. A failed save rolls back
     // the claim; simultaneous valid requests cannot both run the action.
-    const session = await mongoose.startSession();
-    try {
-      let result!: T;
-      await session.withTransaction(async () => {
-        const claimed = await BuyerOtp.findOneAndUpdate({
-          _id: reserved._id, consumed: false, expiresAt: { $gt: new Date() }, codeHash,
-        }, { $set: { consumed: true } }, { new: true, session });
-        if (!claimed) throw new Error('That code has expired or was already used. Request a new one.');
-        result = await action(session);
-      });
-      return result;
-    } finally {
-      await session.endSession();
-    }
+    return { _id: reserved._id, codeHash };
   }
 }

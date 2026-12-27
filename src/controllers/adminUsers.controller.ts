@@ -37,7 +37,7 @@ export class AdminUsersController {
           .sort({ createdAt: -1 })
           .skip((page - 1) * limit)
           .limit(limit)
-          .select('name phone email createdAt lastLoginAt')
+          .select('name phone email createdAt lastLoginAt accountRole')
           .lean(),
         Buyer.countDocuments(filter),
       ]);
@@ -68,6 +68,7 @@ export class AdminUsersController {
         const s = b.phone ? statsByPhone.get(b.phone) : undefined;
         return {
           id: String(b._id),
+          ...(b.accountRole === 'entertainer' && {accountRole:b.accountRole}),
           name: b.name ?? null,
           phone: b.phone ?? null,
           email: b.email ?? null,

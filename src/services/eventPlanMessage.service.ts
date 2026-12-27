@@ -9,10 +9,13 @@ import { triggerTranscode } from '@services/transcode.client';
 import { HttpError } from '@utils/httpError.util';
 import { HEX24 } from '@utils/controllerHelpers.util';
 import type { UpdateKind } from '@interfaces/update.interface';
+import { validateCreateItems } from '@utils/updateCreate.util';
+import { finalizeImage } from '@services/imageFinalize.service';
+import { publicMedia } from '@utils/publicMedia.util';
+import type { ImageCrop } from '@services/imageRenditions.service';
 
 const displayName = (b: IBuyer): string => b.username ?? b.name ?? 'Someone';
 
-const MAX_MEDIA_ITEMS = 5;
 
 export class EventPlanMessageService {
   /** Public plans: readable by anyone who can view the plan (spec §9 — "Public
@@ -23,7 +26,10 @@ export class EventPlanMessageService {
     const { canView } = await EventPlanService.accessFor(plan, viewerId);
     if (!canView) throw new HttpError(404, 'Plan not found');
 
-    const filter: any = { planId, deletedAt: { $exists: false } };
+    const filter: any = { planId, deletedAt: { $exists: false }, $or: [
+      { kind: { $ne: 'image' } },
+      { media: { $not: { $elemMatch: { status: { $ne: 'ready' } } } } },
+    ] };
     if (before) {
       if (!HEX24.test(before)) throw new HttpError(400, 'Invalid cursor');
       filter._id = { $lt: before };
@@ -56,7 +62,11 @@ export class EventPlanMessageService {
         id: String(r._id),
         kind: r.kind,
         body: r.body,
-        media: r.media ?? [],
+        media: (r.media ?? []).map((item) => {
+          if (r.kind !== 'image') return item;
+          if (item.image) return publicMedia(item);
+          return { status: item.status, ...(item.error && { error: item.error }) };
+        }),
         replyTo: r.replyTo ? String(r.replyTo) : null,
         sender: sender
           ? { id: String(sender._id), name: sender.name ?? null, username: sender.username ?? null, avatarUrl: sender.avatarUrl ?? null }
@@ -131,7 +141,7 @@ export class EventPlanMessageService {
   static async createPost(
     sender: IBuyer,
     planId: string,
-    input: { kind: UpdateKind; body?: string; replyTo?: string; items: { ext: string; contentType: string }[]; clientToken?: string }
+    input: { kind: UpdateKind; body?: string; replyTo?: string; items: { ext: string; contentType: string; crop?: ImageCrop }[]; clientToken?: string }
   ): Promise<{ message: any; uploads: { index: number; uploadUrl: string }[] }> {
     const plan = await EventPlanService.loadForAccess(planId);
     const senderId = String(sender._id);
@@ -144,9 +154,8 @@ export class EventPlanMessageService {
       if (existing) return { message: (await EventPlanMessageService.hydrate([existing]))[0], uploads: [] };
     }
 
-    if (!Array.isArray(input.items) || input.items.length === 0) throw new HttpError(400, 'At least one photo or video is required');
-    const maxItems = input.kind === 'video' ? 1 : MAX_MEDIA_ITEMS;
-    if (input.items.length > maxItems) throw new HttpError(400, `A ${input.kind} post supports at most ${maxItems} file(s)`);
+    const validated = validateCreateItems(input.kind, input.items);
+    if (!validated.ok) throw new HttpError(400, validated.message);
 
     const body = (input.body || '').trim();
     if (body.length > 2000) throw new HttpError(400, 'Caption is too long');
@@ -156,10 +165,10 @@ export class EventPlanMessageService {
     }
 
     const prepared = await Promise.all(
-      input.items.map(async (it, index) => {
+      validated.items.map(async (it, index) => {
         const rawKey = updatesR2.rawKey(it.ext);
         const uploadUrl = await updatesR2.presignPut(rawKey, it.contentType);
-        return { index, rawKey, uploadUrl };
+        return { index, rawKey, uploadUrl, crop: it.crop };
       })
     );
 
@@ -170,7 +179,7 @@ export class EventPlanMessageService {
         senderId: sender._id,
         kind: input.kind,
         body,
-        media: prepared.map((p) => ({ rawKey: p.rawKey, status: 'processing' })),
+        media: prepared.map((p) => ({ rawKey: p.rawKey, status: 'processing', ...(p.crop && { crop: p.crop }) })),
         replyTo: input.replyTo || undefined,
         clientToken: input.clientToken || undefined,
       });
@@ -201,11 +210,12 @@ export class EventPlanMessageService {
     if (String(message.senderId) !== String(sender._id)) throw new HttpError(403, 'Only the author can finalize this post');
 
     if (message.kind === 'image') {
-      for (const item of message.media) {
-        item.image = { url: updatesR2.publicUrl(item.rawKey), width: 0, height: 0 };
-        item.status = 'ready';
+      for (const [index, item] of message.media.entries()) {
+        if (item.status !== 'ready') await finalizeImage(EventPlanMessage, message._id, `media.${index}`, item.rawKey, item.crop);
       }
-      await message.save();
+      const refreshed = await EventPlanMessage.findById(message._id);
+      if (!refreshed) throw new HttpError(404, 'Post not found');
+      message.media = refreshed.media;
     } else if (message.kind === 'video') {
       const video = message.media[0];
       if (!video) throw new HttpError(400, 'Post has no media');

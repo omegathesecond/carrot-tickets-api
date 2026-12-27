@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import mongoose from 'mongoose';
 import { TagWithdrawalRequest } from '@models/tagWithdrawalRequest.model';
 import { Event } from '@models/event.model';
-import { Wallet } from '@models/wallet.model';
+import { Wallet, withdrawalAllowed } from '@models/wallet.model';
 import { YeboPayClient, WITHDRAWAL_CHANNEL, YeboPayDisbursement } from '@services/payments/yebopay.client';
 import { decryptOperatorPin } from '@utils/operatorPinEncryption.util';
 import { centsToMajorUnits } from '@utils/menuServiceFee.util';
@@ -54,7 +54,7 @@ export class TagWithdrawalPayoutService {
       if (!result) {
         const [event, wallet] = await Promise.all([
           Event.exists({ _id: row.eventId, cashless: true, tagWithdrawalsEnabled: true, endTime: { $lt: now } }),
-          Wallet.exists({ _id: row.walletId, eventId: row.eventId, balance: row.amount, status: 'frozen', currency: row.currency }),
+          Wallet.exists({ ...withdrawalAllowed, _id: row.walletId, eventId: row.eventId, balance: row.amount, status: 'frozen', currency: row.currency }),
         ]);
         if (!event || !wallet) throw new Error('Event or reserved wallet changed; support must reconcile this withdrawal');
         await client.assertWithdrawalsReady(details.mobileNumber);

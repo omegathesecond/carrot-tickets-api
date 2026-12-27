@@ -1,3 +1,8 @@
+import { uploadMultipartImage } from '@services/multipartImage.service';
+jest.mock('@services/multipartImage.service', () => ({
+  ...jest.requireActual('@services/multipartImage.service'),
+  uploadMultipartImage: jest.fn(async (_file: unknown, folder: string) => ({ high: { key: `${folder}/high.webp`, url: `https://cdn.test/${folder}/high.webp` } })),
+}));
 import request from 'supertest';
 import app from '@/app';
 import { connectTestDb, clearTestDb, disconnectTestDb } from '../../__tests__/helpers/mongo';
@@ -10,6 +15,7 @@ import { R2Service } from '@utils/r2.service';
 // Never hit real R2 — return a deterministic URL per upload.
 jest.mock('@utils/r2.service', () => ({
   R2Service: {
+    getEventMediaFolder: jest.fn((eventId: string, type: string) => `events/${eventId}/${type}`),
     uploadEventMedia: jest.fn(async (eventId: string, type: string, name: string) => ({
       key: `events/${eventId}/${type}/${name}`,
       url: `https://cdn.test/${eventId}/${type}/${name}`,
@@ -57,6 +63,7 @@ describe('POST /api/public/events/submit (community self-listing)', () => {
       .post('/api/public/events/submit')
       .set('Authorization', `Bearer ${await signBuyerSessionToken(PHONE)}`);
     Object.entries(fields({ eventLocation: JSON.stringify({ lat: -26.3, lng: 31.1 }) })).forEach(([k, v]) => req.field(k, v));
+    req.field('posterCrops', JSON.stringify([{ left: 0, top: 0, width: 10, height: 10 }]));
     req.attach('poster', Buffer.from('fake-jpeg'), { filename: 'poster.jpg', contentType: 'image/jpeg' });
     req.attach('media', Buffer.from('fake-jpeg-2'), { filename: 'crowd.jpg', contentType: 'image/jpeg' });
 
@@ -67,7 +74,8 @@ describe('POST /api/public/events/submit (community self-listing)', () => {
     expect(res.body.data.vendorId).toBeFalsy();
     expect(res.body.data.posterUrl).toContain('/poster/');
     expect(res.body.data.galleryImages).toHaveLength(1);
-    expect(R2Service.uploadEventMedia).toHaveBeenCalledTimes(2); // poster + 1 media
+    expect(uploadMultipartImage).toHaveBeenCalledTimes(2);
+    expect(uploadMultipartImage).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('/poster'), { left: 0, top: 0, width: 10, height: 10 }); // poster + 1 media
 
     // Live on the public listing right away — no approval step, and a
     // vendor-less event must survive the organizer hydration there.
@@ -83,7 +91,7 @@ describe('POST /api/public/events/submit (community self-listing)', () => {
   // upload fails. It must stay an invisible draft instead.
   it('leaves nothing published when the poster upload fails', async () => {
     await Buyer.create({ phone: PHONE, password: 'secret1', avatarUrl: 'https://cdn.carrottickets.com/test/avatar.jpg', name: 'Lister' });
-    (R2Service.uploadEventMedia as jest.Mock).mockRejectedValueOnce(new Error('R2 down'));
+    (uploadMultipartImage as jest.Mock).mockRejectedValueOnce(new Error('R2 down'));
     const req = request(app)
       .post('/api/public/events/submit')
       .set('Authorization', `Bearer ${await signBuyerSessionToken(PHONE)}`);

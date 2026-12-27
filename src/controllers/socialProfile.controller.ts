@@ -23,21 +23,8 @@ import { DmEligibilityService } from '@services/dmEligibility.service';
 import { vapidConfigured, VAPID_PUBLIC_KEY } from '@config/vapid.config';
 import { totalStoryPoints } from '@services/storyPoints.service';
 import { totalShareEarnPoints } from '@services/shareEarn.service';
-import { NAME_CHANGE_COOLDOWN_MS } from '@models/buyer.model';
+import { nameChangeLockedUntil, formatNameChangeDate } from '@utils/profileName.util';
 import { getExperiencePhotos } from '@services/experiencePhotos.service';
-
-/** Human-readable form of the message the spec requires verbatim:
- *  "You can change your profile name again on [date]." */
-function formatNameChangeDate(date: Date): string {
-  return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
-}
-
-/** When a buyer may next change `name`, or null if unrestricted right now. */
-function nameChangeLockedUntil(buyer: IBuyer): Date | null {
-  if (!buyer.nameChangedAt) return null;
-  const unlocksAt = new Date(buyer.nameChangedAt.getTime() + NAME_CHANGE_COOLDOWN_MS);
-  return unlocksAt.getTime() > Date.now() ? unlocksAt : null;
-}
 
 export class SocialProfileController {
   /** Own-profile payload. NEVER include the phone — usernames are the public identity. */

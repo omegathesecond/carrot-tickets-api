@@ -1,4 +1,5 @@
 import { partnerController } from '@controllers/partnerSite.controller';
+import { admitMultipartImages, finishMultipartImages } from '@middleware/media.middleware';
 import { GrowthWalletController } from '@controllers/growthWallet.controller';
 import { OrganizerViewerGrantController } from '@controllers/organizerViewerGrant.controller';
 import { AttendeeExportController } from '@controllers/attendeeExport.controller';
@@ -15,6 +16,7 @@ import { Merchant } from '@models/merchant.model';
 import { deleteEventResource, revealEventOperatorPin } from '@controllers/eventResourceDelete.controller';
 import { CashCollectionController } from '@controllers/cashCollection.controller';
 import { Router } from 'express';
+import { ApiResponseUtil } from '@utils/apiResponse.util';
 import { TicketsController } from '@controllers/tickets.controller';
 import { SalesStatementController } from '@controllers/salesStatement.controller';
 import { TicketPdfController } from '@controllers/ticketPdf.controller';
@@ -100,18 +102,35 @@ router.use('/partner-site', partnerRoutes);
 
 router.use(dualAuth);
 router.get('/growth-wallet', GrowthWalletController.handle('dashboard'));
+router.get('/growth-wallet/reporting-preferences', GrowthWalletController.handle('preferences-get'));
+router.patch('/growth-wallet/reporting-preferences', GrowthWalletController.handle('preferences-save'));
+router.get('/growth-wallet/audience', GrowthWalletController.handle('audience'));
 router.get('/growth-wallet/activity', GrowthWalletController.handle('activity'));
 router.get('/growth-wallet/activity/export', GrowthWalletController.handle('export'));
 router.post('/growth-wallet/sync', GrowthWalletController.handle('sync'));
 router.post('/growth-wallet/links', GrowthWalletController.handle('link'));
 router.patch('/growth-wallet/links/:id', GrowthWalletController.handle('link-status'));
 router.post('/growth-wallet/partnerships', GrowthWalletController.handle('partnership'));
-router.get('/growth-wallet/admin', requireSuperAdmin, GrowthWalletController.admin('dashboard'));
-router.post('/growth-wallet/admin/settlements', requireSuperAdmin, GrowthWalletController.admin('settle'));
-router.post('/growth-wallet/admin/settlements/:id/refund', requireSuperAdmin, GrowthWalletController.admin('refund'));
-router.post('/growth-wallet/admin/activation', requireSuperAdmin, GrowthWalletController.admin('activation'));
-router.post('/growth-wallet/admin/rates', requireSuperAdmin, GrowthWalletController.admin('rates'));
-router.post('/growth-wallet/admin/partnerships/:id/review', requireSuperAdmin, GrowthWalletController.admin('review'));
+router.use('/growth-wallet/admin', requireSuperAdmin, (req, res, next) => {
+  const user = (req as typeof req & {ticketsUser?: {userType?: string; authenticatedVia?: string}}).ticketsUser;
+  if (user?.userType !== 'vendor' || user.authenticatedVia === 'service') { ApiResponseUtil.forbidden(res, 'A Super Admin owner session is required'); return; }
+  next();
+});
+router.get('/growth-wallet/admin', GrowthWalletController.admin('dashboard'));
+router.get('/growth-wallet/admin/audit', GrowthWalletController.adminAudit);
+router.get('/growth-wallet/admin/redemptions', GrowthWalletController.adminRedemptions);
+router.get('/growth-wallet/admin/audience', GrowthWalletController.adminAudience);
+router.get('/growth-wallet/admin/events', GrowthWalletController.searchEvents);
+router.get('/growth-wallet/admin/levels', GrowthWalletController.levels);
+router.get('/growth-wallet/admin/earnings', GrowthWalletController.adminEarnings);
+router.get('/growth-wallet/admin/activity', GrowthWalletController.adminActivity(false));
+router.get('/growth-wallet/admin/activity/export', GrowthWalletController.adminActivity(true));
+router.get('/growth-wallet/admin/settlements', GrowthWalletController.adminSettlements);
+router.post('/growth-wallet/admin/settlements', GrowthWalletController.admin('settle'));
+router.post('/growth-wallet/admin/settlements/:id/refund', GrowthWalletController.admin('refund'));
+router.post('/growth-wallet/admin/activation', GrowthWalletController.admin('activation'));
+router.post('/growth-wallet/admin/rates', GrowthWalletController.admin('rates'));
+router.post('/growth-wallet/admin/partnerships/:id/review', GrowthWalletController.admin('review'));
 router.post('/growth-wallet/redemptions', GrowthWalletController.handle('reserve'));
 router.post('/growth-wallet/redemptions/:id/cancel', GrowthWalletController.handle('cancel'));
 router.post('/growth-wallet/owners/:vendorId/redemptions/:id/fulfil', requireSuperAdmin, GrowthWalletController.fulfil);
@@ -326,10 +345,11 @@ router.patch(
 router.post(
   '/organizer/profile/logo',
   requireTicketsPermission(TicketsPermission.EDIT_BRAND),
+  admitMultipartImages,
   avatarUpload.single('logo'),
   handleMulterError,
   validateFileUpload,
-  OrganizerProfileController.uploadLogo,
+  finishMultipartImages(OrganizerProfileController.uploadLogo),
 );
 
 /**

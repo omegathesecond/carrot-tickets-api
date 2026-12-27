@@ -8,7 +8,7 @@ import { bindBandSchema } from '@validators/tickets.validator';
 import { Event } from '@models/event.model';
 import { EventTag } from '@models/eventTag.model';
 import { EventStatus } from '@interfaces/event.interface';
-import { Wallet, IWallet } from '@models/wallet.model';
+import { Wallet, IWallet, withdrawalBlockedMessage } from '@models/wallet.model';
 import { WalletService, WalletIdempotencyMismatchError } from '@services/wallet.service';
 import { WalletDeclinedError } from '@services/merchant.service';
 import { CashierService } from '@services/cashier.service';
@@ -207,6 +207,7 @@ export class CashierController {
       if (!wallet) return ApiResponseUtil.notFound(res, 'No wallet for that band');
 
       if (value.quoteOnly) {
+        if (wallet.withdrawalBlockedAt) return ApiResponseUtil.error(res, withdrawalBlockedMessage, 409);
         const quote = withdrawalQuote(value.amount, event.withdrawalFee);
         if (quote.payoutAmount <= 0) return ApiResponseUtil.error(res, 'The amount must exceed the withdrawal fee', 400);
         return ApiResponseUtil.success(res, quote);

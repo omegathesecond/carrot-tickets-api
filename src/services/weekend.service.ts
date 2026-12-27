@@ -1,3 +1,7 @@
+import { WeekendUpload } from '@models/weekendUpload.model';
+import { finalizeImage } from '@services/imageFinalize.service';
+import { validateImageCrop, type ImageCrop } from '@services/imageRenditions.service';
+import { publicImage } from '@utils/publicMedia.util';
 import { validateUploadedVideo } from '@services/transcode.client';
 import { WeekendReaction } from '@models/weekendEngagement.model';
 import { Types } from 'mongoose';
@@ -80,6 +84,7 @@ export interface WeekendMediaSummary {
   url: string;
   width: number;
   height: number;
+  image?: any;
 }
 
 export interface WeekendPlanMediaItemDto {
@@ -88,6 +93,7 @@ export interface WeekendPlanMediaItemDto {
   width: number;
   height: number;
   type: WeekendPlanMediaType;
+  image?: any;
 }
 
 export interface WeekendStatusDto {
@@ -128,11 +134,11 @@ export interface WeekendPlanDto {
 }
 
 function mediaSummary(media: IWeekendStatusMedia | undefined): WeekendMediaSummary | null {
-  return media ? { url: media.url, width: media.width ?? 0, height: media.height ?? 0 } : null;
+  return media ? { url: media.url, width: media.width ?? 0, height: media.height ?? 0, ...(media.image ? { image: publicImage(media.image) } : {}) } : null;
 }
 
 function planMediaItemDto(item: IWeekendPlanMediaItem): WeekendPlanMediaItemDto {
-  return { id: String(item._id), url: item.url, width: item.width ?? 0, height: item.height ?? 0, type: item.type };
+  return { id: String(item._id), url: item.url, width: item.width ?? 0, height: item.height ?? 0, type: item.type, ...(item.image ? { image: publicImage(item.image) } : {}) };
 }
 
 /** Unifies a doc's media into one array regardless of which flow created it
@@ -141,7 +147,7 @@ function planMediaItemDto(item: IWeekendPlanMediaItem): WeekendPlanMediaItemDto 
  *  row's single legacy `media` attachment wrapped as a one-item array. */
 function combinedMediaItems(doc: IWeekendStatus): WeekendPlanMediaItemDto[] {
   if (doc.source === 'plan_post') return doc.planMedia.map(planMediaItemDto);
-  return doc.media ? [{ id: 'legacy', url: doc.media.url, width: doc.media.width ?? 0, height: doc.media.height ?? 0, type: 'image' }] : [];
+  return doc.media ? [{ id: 'legacy', url: doc.media.url, width: doc.media.width ?? 0, height: doc.media.height ?? 0, type: 'image', ...(doc.media.image ? { image: publicImage(doc.media.image) } : {}) }] : [];
 }
 
 async function toStatusDto(doc: IWeekendStatus): Promise<WeekendStatusDto> {
@@ -349,9 +355,8 @@ export class WeekendService {
       clearMedia = true;
     } else if (input.media) {
       const url = String(input.media.url || '');
-      const publicBase = process.env['UPDATES_R2_PUBLIC_URL'];
-      if (!publicBase || !url.startsWith(publicBase)) throw new HttpError(400, 'Invalid photo — upload it through the weekend media endpoint first');
-      media = { url, width: Number(input.media.width) || 0, height: Number(input.media.height) || 0 };
+      const existing = await WeekendStatus.findOne({ buyerId: buyer._id, ...PROFILE_WIDGET_FILTER });
+      media = existing?.media?.url === url ? existing.media : await WeekendService.resolveImage(buyer, url);
     }
 
     const doc = await WeekendStatus.findOneAndUpdate(
@@ -404,12 +409,15 @@ export class WeekendService {
    * the client renders its own play-icon overlay over the raw file, same as
    * every other local preview in this app already does.
    */
-  static async presignPlanMediaUpload(contentType: string): Promise<{ uploadUrl: string; publicUrl: string; type: WeekendPlanMediaType }> {
+  static async presignPlanMediaUpload(contentType: string, buyer: IBuyer, crop?: ImageCrop): Promise<{ uploadUrl: string; publicUrl: string; type: WeekendPlanMediaType }> {
     const allowed = WeekendService.ALLOWED_PLAN_MEDIA_TYPES[contentType];
     if (!allowed) throw new HttpError(400, 'Only JPEG/PNG/WEBP photos or MP4/MOV/WEBM videos are supported');
     const key = updatesR2.rawKey(allowed.ext);
+    if (crop !== undefined && !validateImageCrop(crop)) throw new HttpError(400, 'Invalid image crop');
     const uploadUrl = await updatesR2.presignPut(key, contentType);
-    return { uploadUrl, publicUrl: updatesR2.publicUrl(key), type: allowed.type };
+    const publicUrl = updatesR2.publicUrl(key);
+    if (allowed.type === 'image') await WeekendUpload.create({ buyerId: buyer._id, rawUrl: publicUrl, media: { rawKey: key, crop, status: 'processing' } });
+    return { uploadUrl, publicUrl, type: allowed.type };
   }
 
   /**
@@ -433,7 +441,7 @@ export class WeekendService {
     }
 
     const common = await WeekendService.buildCommonFields(input);
-    const media = await WeekendService.validatePlanMedia(input.media);
+    const media = await WeekendService.validatePlanMedia(buyer, input.media);
 
     try {
       const doc = await WeekendStatus.create({
@@ -490,7 +498,7 @@ export class WeekendService {
   static async updatePlan(buyer: IBuyer, id: string, input: CreatePlanInput): Promise<WeekendPlanDto> {
     const doc = await WeekendService.loadOwnPlan(buyer, id);
     const common = await WeekendService.buildCommonFields(input);
-    const media = await WeekendService.validatePlanMedia(input.media);
+    const media = await WeekendService.validatePlanMedia(buyer, input.media, doc.planMedia);
 
     doc.statusType = common.statusType;
     doc.message = common.message;
@@ -513,7 +521,7 @@ export class WeekendService {
     await WeekendStatus.deleteOne({ _id: id, buyerId: buyer._id, source: 'plan_post' });
   }
 
-  private static async validatePlanMedia(media: { url: string; width?: number; height?: number; type: string }[] | undefined): Promise<IWeekendPlanMediaItem[]> {
+  private static async validatePlanMedia(buyer: IBuyer, media: { url: string; width?: number; height?: number; type: string }[] | undefined, existing: IWeekendPlanMediaItem[] = []): Promise<IWeekendPlanMediaItem[]> {
     const items = media ?? [];
     if (items.length === 0) throw new HttpError(400, 'Attach at least one picture or video');
     if (items.length > WEEKEND_PLAN_MEDIA_MAX) throw new HttpError(400, `Attach at most ${WEEKEND_PLAN_MEDIA_MAX} pictures or videos`);
@@ -524,6 +532,13 @@ export class WeekendService {
       const prefix = publicBase?.replace(/\/$/, '') + '/';
       if (!publicBase || !url.startsWith(prefix)) throw new HttpError(400, 'Invalid media — upload it through the plan media endpoint first');
       if (!WEEKEND_PLAN_MEDIA_TYPES.includes(item.type as WeekendPlanMediaType)) throw new HttpError(400, 'Invalid media type');
+      const previous = existing.find(entry => entry.url === url && entry.type === item.type);
+      if (previous) { validated.push(previous); continue; }
+      if (item.type === 'image') {
+        const image = await WeekendService.resolveImage(buyer, url);
+        validated.push({ _id: new Types.ObjectId(), ...image, type: 'image' } as IWeekendPlanMediaItem);
+        continue;
+      }
       if (item.type === 'video') await validateUploadedVideo(url.slice(prefix.length));
       validated.push({
         _id: new Types.ObjectId(),
@@ -545,12 +560,25 @@ export class WeekendService {
     'image/webp': 'webp',
   };
 
-  static async presignMediaUpload(contentType: string): Promise<{ uploadUrl: string; publicUrl: string }> {
+  static async presignMediaUpload(contentType: string, buyer: IBuyer, crop?: ImageCrop): Promise<{ uploadUrl: string; publicUrl: string }> {
     const ext = WeekendService.ALLOWED_MEDIA_TYPES[contentType];
     if (!ext) throw new HttpError(400, 'Only JPEG, PNG or WEBP photos are supported right now');
+    if (crop !== undefined && !validateImageCrop(crop)) throw new HttpError(400, 'Invalid image crop');
     const key = updatesR2.rawKey(ext);
     const uploadUrl = await updatesR2.presignPut(key, contentType);
-    return { uploadUrl, publicUrl: updatesR2.publicUrl(key) };
+    const publicUrl = updatesR2.publicUrl(key);
+    await WeekendUpload.create({ buyerId: buyer._id, rawUrl: publicUrl, media: { rawKey: key, crop, status: 'processing' } });
+    return { uploadUrl, publicUrl };
+  }
+
+  private static async resolveImage(buyer: IBuyer, url: string): Promise<IWeekendStatusMedia> {
+    const upload = await WeekendUpload.findOne({ buyerId: buyer._id, rawUrl: url });
+    if (!upload) throw new HttpError(400, 'Invalid photo upload reference');
+    await finalizeImage(WeekendUpload, upload._id, 'media', upload.media.rawKey, upload.media.crop as ImageCrop | undefined);
+    const ready = await WeekendUpload.findById(upload._id);
+    if (!ready?.media?.image || ready.media.status !== 'ready') throw new HttpError(503, 'Image processing failed. Please retry.');
+    const image = ready.toObject().media.image!;
+    return { url: image.url, width: image.width, height: image.height, image };
   }
 
   /** Shared access check for detail links and every engagement operation. */

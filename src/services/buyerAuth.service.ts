@@ -1,4 +1,6 @@
 import { GrowthAttributionService } from '@services/growthWallet/attribution.service';
+import { HttpError } from '@utils/httpError.util';
+import { parse, signup } from '@/entertainers/profile';
 import jwt, { SignOptions } from 'jsonwebtoken';
 import { Buyer, IBuyer } from '@models/buyer.model';
 import { OtpService } from '@services/otp.service';
@@ -27,7 +29,7 @@ import { SecurityRateLimitService } from '@services/securityRateLimit.service';
  *   - Returning buyers sign in with identifier + password only (login). No
  *     OTP, so the per-message cost is paid at most once per buyer lifetime.
  *
- * Every issued token carries { app: 'tickets', userType: 'buyer', buyerId,
+ * Every issued token carries { app: 'tickets', userType: 'buyer', role, buyerId,
  * userPhone?, userEmail? }. buyerId rides the SAME secret and app claim
  * TicketsAuthService.verifyToken already accepts; userPhone/userEmail are
  * included only when the buyer has that verified handle, for callers that
@@ -36,7 +38,7 @@ import { SecurityRateLimitService } from '@services/securityRateLimit.service';
 const BUYER_JWT_EXPIRY: string = process.env['BUYER_JWT_EXPIRY'] || '30d';
 const MIN_PASSWORD_LENGTH = 6;
 
-export type BuyerIdentity = { phone?: string; email?: string };
+export type BuyerIdentity = { accountRole?: 'entertainer'; phone?: string; email?: string };
 
 export type LoginResult =
   | { requiresRegistration: true; channel: 'sms' | 'email'; identifier: string }
@@ -49,7 +51,8 @@ export class BuyerAuthService {
    */
   static signToken(buyer: IBuyer): string {
     const payload: Record<string, unknown> = {
-      userType: 'buyer',
+      userType: 'buyer', // ticket and social principal
+      role: buyer.accountRole,
       app: 'tickets',
       buyerId: String(buyer._id),
       authVersion: buyer.authVersion,
@@ -61,6 +64,7 @@ export class BuyerAuthService {
 
   private static identityOf(buyer: IBuyer): BuyerIdentity {
     return {
+      ...(buyer.accountRole === 'entertainer' ? { accountRole: buyer.accountRole } : {}),
       ...(buyer.phone ? { phone: buyer.phone } : {}),
       ...(buyer.email ? { email: buyer.email } : {}),
     };
@@ -80,7 +84,7 @@ export class BuyerAuthService {
    * through OTP-gated registration. Returning buyers get their token straight
    * away with no OTP cost.
    */
-  static async login(rawIdentifier: string, password: string, growthCode?: string): Promise<LoginResult> {
+  static async login(rawIdentifier: string, password: string, growthCode?: string, entertainer = false): Promise<LoginResult> {
     const id = classifyIdentifier(rawIdentifier);
     if (!password || password.length < MIN_PASSWORD_LENGTH) {
       throw new Error(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
@@ -95,6 +99,9 @@ export class BuyerAuthService {
     }
 
     const matches = await existing.comparePassword(password);
+    if (matches && entertainer && existing.accountRole !== 'entertainer') {
+      throw new HttpError(403, 'This is a My Tickets account. Use an Entertainer account to manage a stage profile.');
+    }
     if (!matches) {
       throw new Error('Incorrect password. Please try again.');
     }
@@ -117,7 +124,7 @@ export class BuyerAuthService {
    * Throws if the send gateway rejects the send (caller must surface the
    * failure — no silent fallback).
    */
-  static async requestRegistrationOtp(rawIdentifier: string): Promise<{ channel: 'sms' | 'email'; identifier: string }> {
+  static async requestRegistrationOtp(rawIdentifier: string, entertainer = false): Promise<{ channel: 'sms' | 'email'; identifier: string }> {
     const id = classifyIdentifier(rawIdentifier);
 
     const existing = await this.findByIdentifier(id);
@@ -125,7 +132,7 @@ export class BuyerAuthService {
       throw new Error('This account already exists. Please sign in with your password.');
     }
 
-    await OtpService.issue('buyer', id, 'We could not send your verification code right now. Please try again.');
+    await OtpService.issue(entertainer ? 'entertainer' : 'buyer', id, 'We could not send your verification code right now. Please try again.');
     return { channel: id.channel, identifier: id.value };
   }
 
@@ -173,6 +180,32 @@ export class BuyerAuthService {
     return { accessToken: this.signToken(buyer), identity: this.identityOf(buyer) };
   }
 
+  static async registerEntertainer(input: unknown) {
+    const fields = parse(signup, input);
+    let email: Identifier, phone: Identifier;
+    try {
+      email = classifyIdentifier(fields.email);
+      phone = classifyIdentifier(fields.phone);
+    } catch {
+      throw new HttpError(400, 'Enter a valid email and mobile number');
+    }
+    if (email.channel !== 'email' || phone.channel !== 'sms') throw new HttpError(400, 'Enter a valid email and mobile number');
+    if (await Buyer.exists({$or:[{phone:phone.value},{email:email.value}]})) throw new HttpError(409, 'Email or mobile number already registered.');
+    const performer = await OtpService.withVerifiedContacts('entertainer', [
+      {id:email,code:fields.emailCode},{id:phone,code:fields.phoneCode}
+    ], async session => {
+      const now = new Date();
+      const [account] = await Buyer.create([{
+        accountRole:'entertainer', name:fields.name, city:fields.city, password:fields.password,
+        email:email.value, phone:phone.value, emailVerifiedAt:now, phoneVerifiedAt:now, lastLoginAt:now,
+        performer:{country:fields.country,categories:fields.categories}
+      }],{session});
+      if (!account) throw new Error('Account creation failed');
+      return account;
+    });
+    return {accessToken:this.signToken(performer),identity:this.identityOf(performer)};
+  }
+
   /**
    * Step 1 of password reset: send a one-time code to an identifier that
    * DOES have an account. The mirror image of requestRegistrationOtp — that
@@ -184,11 +217,11 @@ export class BuyerAuthService {
    * send gateway rejects the send (caller must surface the failure — no
    * silent fallback).
    */
-  static async requestPasswordResetOtp(rawIdentifier: string): Promise<{ channel: 'sms' | 'email'; identifier: string }> {
+  static async requestPasswordResetOtp(rawIdentifier: string, entertainer = false): Promise<{ channel: 'sms' | 'email'; identifier: string }> {
     const id = classifyIdentifier(rawIdentifier);
 
     const existing = await this.findByIdentifier(id);
-    if (!existing) {
+    if (!existing || (entertainer && existing.accountRole !== 'entertainer')) {
       throw new Error("We couldn't find an account for this identifier. Please sign up instead.");
     }
 
@@ -205,7 +238,7 @@ export class BuyerAuthService {
   static async resetPassword(
     rawIdentifier: string,
     code: string,
-    newPassword: string
+    newPassword: string, entertainer = false
   ): Promise<{ accessToken: string; identity: BuyerIdentity }> {
     const id = classifyIdentifier(rawIdentifier);
     if (!newPassword || newPassword.length < MIN_PASSWORD_LENGTH) {
@@ -213,7 +246,7 @@ export class BuyerAuthService {
     }
 
     const buyer = await this.findByIdentifier(id).select('+password');
-    if (!buyer) {
+    if (!buyer || (entertainer && buyer.accountRole !== 'entertainer')) {
       throw new Error("We couldn't find an account for this identifier. Please sign up instead.");
     }
 

@@ -17,20 +17,20 @@ beforeAll(async () => { process.env.R2_PUBLIC_URL = 'https://cdn.example.test'; 
 afterEach(clearTestDb);
 afterAll(async () => { await disconnectTestDb(); if (previous === undefined) delete process.env.R2_PUBLIC_URL; else process.env.R2_PUBLIC_URL = previous; });
 
-it('checks persisted buyer upload ownership through the authenticated own-profile route', async () => {
+it.each(['1796814207471-avatar.jpg', '12345678-1234-4234-8234-123456789abc/high.webp'])('checks persisted buyer upload ownership for %s through the authenticated own-profile route', async (filename) => {
   const buyer = await Buyer.create({ phone: '+26878000123', password: 'secret123', name: 'Buyer' });
   const token = await signBuyerSessionToken(buyer.phone!);
   const get = () => request(app).get('/api/social/me').set('Authorization', `Bearer ${token}`);
   expect((await get()).body.data.hasUploadedProfilePhoto).toBe(false);
   buyer.avatarUrl = 'https://working-external.test/generated.png'; await buyer.save();
   expect((await get()).body.data.hasUploadedProfilePhoto).toBe(false);
-  buyer.avatarUrl = `https://cdn.example.test/buyers/${buyer.id}/avatar/1796814207471-avatar.jpg`; await buyer.save();
+  buyer.avatarUrl = `https://cdn.example.test/buyers/${buyer.id}/avatar/${filename}`; await buyer.save();
   const uploaded = await get(); expect(uploaded.status).toBe(200);
   expect(uploaded.body.data.hasUploadedProfilePhoto).toBe(true);
 });
-it('uses the organizer owner upload namespace for the brand profile', async () => {
+it.each(['1796814207471-logo.png', '12345678-1234-4234-8234-123456789abc/high.webp'])('uses the organizer owner upload namespace for brand photo %s', async (filename) => {
   const vendor = await Vendor.create({ businessName: 'Brand', password: 'secret123' });
-  vendor.logoUrl = `https://cdn.example.test/vendors/${vendor.id}/logo/1796814207471-logo.png`; await vendor.save();
+  vendor.logoUrl = `https://cdn.example.test/vendors/${vendor.id}/logo/${filename}`; await vendor.save();
   const token = await signStaffSessionToken(vendor.id, [TicketsPermission.EDIT_BRAND]);
   const res = await request(app).get('/api/tickets/social/me').set('Authorization', `Bearer ${token}`);
   expect(res.status).toBe(200); expect(res.body.data.hasUploadedProfilePhoto).toBe(true);

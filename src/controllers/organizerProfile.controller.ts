@@ -1,3 +1,4 @@
+import { multipartCrops, uploadMultipartImage } from '@services/multipartImage.service';
 import { Request, Response } from 'express';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
 import { failWithHttpError, HEX24 } from '@utils/controllerHelpers.util';
@@ -7,7 +8,6 @@ import { FollowService } from '@services/follow.service';
 import { ReviewService } from '@services/review.service';
 import { Event } from '@models/event.model';
 import { EventStatus } from '@interfaces/event.interface';
-import { R2Service } from '@utils/r2.service';
 import { notEndedFilter, endedFilter } from '@utils/eventVisibility.util';
 
 export class OrganizerProfileController {
@@ -50,20 +50,10 @@ export class OrganizerProfileController {
       const vendor = await Vendor.findById(vendorId);
       if (!vendor) return ApiResponseUtil.error(res, 'Organizer not found', 404);
 
-      const ext = (file.originalname.split('.').pop() || 'jpg').toLowerCase();
-      const key = R2Service.generateMediaKey(`vendors/${vendor._id}/logo`, `logo.${ext}`);
-      await R2Service.uploadBufferToR2(key, file.buffer, file.mimetype);
-      const url = R2Service.getPublicUrl(key);
-
-      const previous = vendor.logoUrl;
+      const asset = await uploadMultipartImage(file, `vendors/${vendor._id}/logo`, multipartCrops(req.body, 'logo', 1)[0]);
+      const url = asset.high.url;
       vendor.logoUrl = url;
       await vendor.save();
-
-      if (previous) {
-        R2Service.deleteEventMediaByUrl(previous).catch((err) =>
-          console.warn('Failed to delete previous logo (non-fatal):', err?.message),
-        );
-      }
 
       return ApiResponseUtil.success(res, { logoUrl: url }, 'Logo updated');
     } catch (error: any) {

@@ -16,6 +16,9 @@ export function hasUploadedProfilePhoto(type: 'buyer' | 'vendor', id: string, va
   const folder = base.pathname;
   if (!url.pathname.startsWith(folder)) return false;
   const filename = url.pathname.slice(folder.length);
+  // The image pipeline saves high.webp below a fresh UUID, rather than a
+  // timestamped filename. Keep the same origin and account namespace checks.
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/high\.webp$/.test(filename)) return true;
   const match = /^\d{13}-(avatar|logo)\.(?:jpe?g|jfif|png|webp|gif|avif|heic|heif)$/i.exec(filename);
   return match?.[1] === (type === 'buyer' ? 'avatar' : 'logo');
 }

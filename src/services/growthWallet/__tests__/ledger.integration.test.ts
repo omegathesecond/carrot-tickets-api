@@ -1,3 +1,5 @@
+import { GrowthContribution } from "@models/growthContribution.model";
+import { withGrowthAccount, postGrowthJournal } from "../journal.service";
 import { ContributionRewardsService } from "../contribution.service";
 import mongoose from "mongoose";
 import {
@@ -393,4 +395,97 @@ it("never awards real ticket sales made while the programme is deactivated", asy
   const onSale = await sell(2);
   await clearSale(String(onSale.sale._id));
   expect((await GrowthAward.findOne({saleId:onSale.sale._id}).lean())?.grossPoints).toBe(20);
+});
+
+it("keeps source/status filters, deterministic sorting and CSV on the same earnings set", async () => {
+  const first = await sell(2);
+  const second = await sell(5);
+  await TicketRewardsService.processSale(String(first.sale._id));
+  await TicketRewardsService.processSale(String(second.sale._id));
+  const filters = { page: 1, limit: 1, source: "tickets" as const, asset: "points" as const, status: "pending", sort: "highest" as const, timeZone: "Africa/Mbabane" };
+  const result = await GrowthWalletQueryService.activity(vendorId, filters);
+  expect(result.total).toBe(2);
+  expect(result.entries).toHaveLength(1);
+  expect(result.entries[0]).toMatchObject({ kind: "award", source: "ticket", amount: 50 });
+  const next = await GrowthWalletQueryService.activity(vendorId, {...filters, page: 2});
+  expect(next.entries[0]).toMatchObject({ amount: 20 });
+  const csv = await GrowthWalletQueryService.exportActivity(vendorId, filters);
+  expect(csv).toContain("Date (Africa/Mbabane)");
+  expect(csv).toContain(result.entries[0]!.id);
+  expect(csv).toContain(next.entries[0]!.id);
+  expect(csv).not.toContain("clearing hold completed");
+  expect((await GrowthWalletQueryService.activity(vendorId, {...filters, source: "accommodation"})).total).toBe(0);
+  expect((await GrowthWalletQueryService.activity(String(new mongoose.Types.ObjectId()), filters)).total).toBe(0);
+});
+
+
+it("reports current award status consistently in history, filters and CSV", async () => {
+  const { sale } = await sell();
+  await TicketRewardsService.processSale(String(sale._id));
+  const input = { page: 1, limit: 20, timeZone: "Africa/Mbabane" };
+  let pending = await GrowthWalletQueryService.activity(vendorId, { ...input, status: "pending" });
+  expect(pending.entries.some(e => e.kind === "award" && e.status === "pending")).toBe(true);
+  await clearSale(String(sale._id));
+  pending = await GrowthWalletQueryService.activity(vendorId, { ...input, status: "pending" });
+  expect(pending.entries.some(e => e.kind === "award")).toBe(false);
+  const cleared = await GrowthWalletQueryService.activity(vendorId, { ...input, status: "cleared" });
+  expect(cleared.entries.some(e => e.kind === "award" && e.status === "cleared")).toBe(true);
+  const csv = await GrowthWalletQueryService.exportActivity(vendorId, { ...input, status: "cleared" });
+  expect(csv).toContain("cleared");
+  expect(csv).toContain(",award,cleared,ticket,");
+});
+
+
+it("filters current credit reward status without splitting colon-delimited source or asset identifiers", async () => {
+  const sourceKey = `settlement:${new mongoose.Types.ObjectId()}`;
+  const policy = await growthPolicyAt();
+  const now = new Date();
+  await GrowthContribution.create({sourceKey, triggerKey: sourceKey, category: "accommodation", eventId, eventName: "Accommodation", policyKey: policy.key, earnedAt: now, clearAt: now, currency: "SZL", grossSpendCents: 1000, netSpendCents: 1000, grossPoolCents: 20, netPoolCents: 20, roles: [{role: "originator", vendorId, bps: 10000}], grants: [{vendorId, asset: "marketing:SZL", roles: ["originator"], gross: 20, current: 20, cleared: true}], sourceUpdatedAt: now, processedAt: now, cancelled: false});
+  await withGrowthAccount(vendorId, "marketing:SZL", async (account, session) => {
+    await postGrowthJournal(account, session, {operationKey: `award:${sourceKey}`, sourceKey, roles: ["originator"], kind: "award", amount: 20, policyKey: policy.key, eventId: new mongoose.Types.ObjectId(eventId), eventName: "Accommodation", note: "Verified accommodation reward", postings: [{account: "programme", delta: -20}, {account: "available", delta: 20}]});
+  });
+  const input = {page: 1, limit: 10, source: "accommodation" as const, asset: "marketing:SZL" as const, status: "cleared"};
+  const result = await GrowthWalletQueryService.activity(vendorId, input);
+  expect(result.total).toBe(1);
+  expect(result.entries[0]).toMatchObject({source: "accommodation", status: "cleared", asset: "marketing:SZL"});
+  expect((await GrowthWalletQueryService.activity(vendorId, {...input, status: "pending"})).total).toBe(0);
+  const csv = await GrowthWalletQueryService.exportActivity(vendorId, input);
+  expect(csv).toContain(result.entries[0]!.id);
+  expect(csv).toContain("cleared");
+});
+
+it("uses only pending point grants for the points card clearing date", async () => {
+  const policy = await growthPolicyAt();
+  const now = new Date();
+  const creditDate = new Date(now.getTime() + 86400000);
+  const pointDate = new Date(now.getTime() + 3 * 86400000);
+  for (const [asset, clearAt] of [["marketing:SZL", creditDate], ["points", pointDate]] as const) {
+    const sourceKey = `settlement:${new mongoose.Types.ObjectId()}`;
+    await GrowthContribution.create({sourceKey, triggerKey: sourceKey, category: "accommodation", eventId, eventName: "Accommodation", policyKey: policy.key, earnedAt: now, clearAt, currency: "SZL", grossSpendCents: 1000, netSpendCents: 1000, grossPoolCents: 20, netPoolCents: 20, roles: [{role: "originator", vendorId, bps: 10000}], grants: [{vendorId, asset, roles: ["originator"], gross: 20, current: 20, cleared: false}], sourceUpdatedAt: now, processedAt: now, cancelled: false});
+    await withGrowthAccount(vendorId, asset, async (account, session) => {
+      await postGrowthJournal(account, session, {operationKey: `award:${sourceKey}`, sourceKey, roles: ["originator"], kind: "award", amount: 20, policyKey: policy.key, eventId: new mongoose.Types.ObjectId(eventId), eventName: "Accommodation", note: "Verified accommodation reward", postings: [{account: "programme", delta: -20}, {account: "pending", delta: 20}]});
+    });
+  }
+  const data = await GrowthWalletQueryService.dashboard(vendorId, "Africa/Mbabane");
+  expect(data.balance.pending).toBe(20);
+  expect(data.nextClearAt).toEqual(pointDate);
+  expect(data.contributionSources.find(source => source.asset === "points")).toMatchObject({net: 20, introducedNet: 20});
+});
+
+it("isolates introduced-spending subtotals by organiser and uses current net rewards", async () => {
+  const policy = await growthPolicyAt();
+  const now = new Date();
+  const other = new mongoose.Types.ObjectId();
+  for (const [originVendor, current, gross] of [[vendorId, 12, 20], [String(other), 7, 7]] as const) {
+    const sourceKey = `settlement:${new mongoose.Types.ObjectId()}`;
+    const roles = [{role: "originator", vendorId: originVendor, bps: 4000}, {role: "event", vendorId, bps: 6000}];
+    await GrowthContribution.create({sourceKey, triggerKey: sourceKey, category: "accommodation", eventId, eventName: "Accommodation", policyKey: policy.key, earnedAt: now, clearAt: now, currency: "SZL", grossSpendCents: 1000, netSpendCents: 600, grossPoolCents: gross, netPoolCents: current, roles, grants: [{vendorId, asset: "points", roles: originVendor === vendorId ? ["originator", "event"] : ["event"], gross, current, cleared: false}], sourceUpdatedAt: now, processedAt: now, cancelled: false});
+    await withGrowthAccount(vendorId, "points", async (account, session) => {
+      await postGrowthJournal(account, session, {operationKey: `award:${sourceKey}`, sourceKey, roles: ["event"], kind: "award", amount: current, policyKey: policy.key, eventId: new mongoose.Types.ObjectId(eventId), eventName: "Accommodation", note: "Current net accommodation reward", postings: [{account: "programme", delta: -current}, {account: "pending", delta: current}]});
+    });
+  }
+  const data = await GrowthWalletQueryService.dashboard(vendorId, "Africa/Mbabane");
+  expect(data.stats.netPoints).toBe(19);
+  expect(data.contributionSources).toContainEqual({category: "accommodation", asset: "points", gross: 27, net: 19, introducedNet: 12});
+  expect((await GrowthWalletQueryService.dashboard(String(other), "Africa/Mbabane")).contributionSources).toEqual([]);
 });

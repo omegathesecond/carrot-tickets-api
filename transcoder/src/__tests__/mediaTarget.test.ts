@@ -43,3 +43,11 @@ describe('downloadable Update keys', () => {
   it.each([`updates/ready/${id}/720.mp4`, `updates/ready/${id}/${attempt}/720.mp4`, 'updates/raw/abc-123.mp4'])('accepts an actual stored media key %s', key => expect(isDownloadableUpdateKey(key)).toBe(true));
   it.each([`stories/ready/${id}/${attempt}/720.mp4`, `updates/ready/${id}/${attempt}/../720.mp4`, `updates/ready/${id}/${attempt}/480.mp4`, 'updates/raw/a/b'])('denies other objects %s', key => expect(isDownloadableUpdateKey(key)).toBe(false));
 });
+
+it('allows the published high image but refuses originals and other variant paths', () => {
+ const prefix = 'updates/images/12345678-1234-1234-1234-123456789abc/';
+ expect(isDownloadableUpdateKey(prefix + 'high.webp')).toBe(true);
+ expect(isDownloadableUpdateKey(prefix + 'original.jpg')).toBe(false);
+ expect(isDownloadableUpdateKey(prefix + '../high.webp')).toBe(false);
+ expect(isDownloadableUpdateKey('updates/images/originals/private.jpg')).toBe(false);
+});

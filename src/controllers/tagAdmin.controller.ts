@@ -4,7 +4,7 @@ import { Request, Response } from 'express';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
 import { loadOwnedCashlessEvent } from '@controllers/organizerCashless.controller';
 import { WalletService, WalletIdempotencyMismatchError } from '@services/wallet.service';
-import { Wallet } from '@models/wallet.model';
+import { Wallet, withdrawalBlockedMessage } from '@models/wallet.model';
 import { FloatTag } from '@interfaces/ledger.interface';
 import { assertValidBandUid } from '@utils/bandUid.util';
 
@@ -109,10 +109,11 @@ export class TagAdminController {
       if (!Number.isInteger(amount) || amount <= 0) {
         return ApiResponseUtil.badRequest(res, 'amount must be a positive whole number of cents');
       }
-      const owned = await Wallet.exists({ _id: walletId, eventId });
+      const owned = await Wallet.findOne({ _id: walletId, eventId }).select('withdrawalBlockedAt').lean();
       if (!owned) return ApiResponseUtil.error(res, 'Tag not found', 404);
       const quote = withdrawalQuote(amount, event.withdrawalFee);
       if (req.body?.quoteOnly === true) {
+        if (owned.withdrawalBlockedAt) return ApiResponseUtil.error(res, withdrawalBlockedMessage, 409);
         if (quote.payoutAmount <= 0) return ApiResponseUtil.error(res, 'The amount must exceed the withdrawal fee', 400);
         return ApiResponseUtil.success(res, quote);
       }

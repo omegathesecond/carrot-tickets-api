@@ -4,7 +4,7 @@ import { HttpError } from '@utils/httpError.util';
 import { mapConcurrent } from '@utils/mapConcurrent.util';
 import { CashDeskService } from '@services/cashDesk.service';
 import mongoose from 'mongoose';
-import { Wallet, IWallet } from '@models/wallet.model';
+import { Wallet, IWallet, withdrawalAllowed, withdrawalBlockedMessage } from '@models/wallet.model';
 import { BandBinding } from '@models/bandBinding.model';
 import { EventTagService } from '@services/eventTag.service';
 import { WalletTopup, IWalletTopup, TopupRecordedByType, TopupMethod, TOPUP_METHODS } from '@models/walletTopup.model';
@@ -590,7 +590,7 @@ export class WalletService {
     const payoutAmount = amount - feeAmount;
     if (!Number.isSafeInteger(feeAmount) || feeAmount < 0 || payoutAmount <= 0) throw new HttpError(400, 'Withdrawal fee must be less than the withdrawal amount');
     const wallet = await Wallet.findOneAndUpdate(
-      { _id: walletId, eventId, status: requiredStatus, balance: { $gte: amount } },
+      { _id: walletId, eventId, status: requiredStatus, ...withdrawalAllowed, balance: { $gte: amount } },
       [
         {
           $set: {
@@ -607,6 +607,7 @@ export class WalletService {
       // DECLINE — nothing written yet; re-read only to report a true reason.
       const fresh = await Wallet.findOne({ _id: walletId, eventId }).session(session);
       if (!fresh) throw new WalletDeclinedError('wallet_not_found', 'wallet not found', null);
+      if (fresh.withdrawalBlockedAt) throw new HttpError(409, withdrawalBlockedMessage);
       if (fresh.status !== requiredStatus) {
         throw new WalletDeclinedError('wallet_not_active', 'wallet is not active', fresh.balance);
       }

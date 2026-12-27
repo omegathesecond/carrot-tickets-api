@@ -28,13 +28,16 @@ export interface UpdateVideoMedia {
   height: number;
   durationSec: number;
 }
+import type { ImageAsset, ImageCrop } from '@services/imageRenditions.service';
 export interface UpdateImageMedia {
   url: string;
   width: number;
   height: number;
+  original?: ImageAsset; high?: ImageAsset; display?: ImageAsset; thumbnail?: ImageAsset;
 }
 export interface UpdateMedia {
   rawKey: string;
+  crop?: ImageCrop;
   status: UpdateMediaStatus;
   video?: UpdateVideoMedia;
   image?: UpdateImageMedia;

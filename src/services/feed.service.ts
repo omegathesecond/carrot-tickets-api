@@ -1,3 +1,4 @@
+import { publicMedia } from '@utils/publicMedia.util';
 import { BlockService } from '@services/block.service';
 import { Types } from 'mongoose';
 import { MarketProfile } from '../marketplace/models';
@@ -374,7 +375,7 @@ export async function getFeed(opts: FeedOpts): Promise<{ items: FeedSlide[]; nex
       const target = vendorMap.get(id);
       return target ? { name: target.businessName, imageUrl: target.logoUrl ?? null, href: `/o/${id}` } : null;
     })() : null, category: u.category ?? 'general', caption: u.caption, location: u.location ?? null,
-    editedAt: u.editedAt ? new Date(u.editedAt).toISOString() : null, media: u.media,
+    editedAt: u.editedAt ? new Date(u.editedAt).toISOString() : null, media: u.media.map(publicMedia),
     likeCount: u.likeCount, saveCount: u.saveCount, shareCount: u.shareCount, viewCount: u.viewCount ?? 0,
     // `?? 0`: posts created before the counter existed have no stored field,
     // and `undefined + 1` would render NaN on the rail after the first comment.

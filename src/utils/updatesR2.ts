@@ -38,10 +38,19 @@ export const updatesR2 = {
   async putBuffer(key: string, buffer: Buffer, contentType: string): Promise<void> {
     await getClient().send(new PutObjectCommand({ Bucket: bucket(), Key: key, Body: buffer, ContentType: contentType }));
   },
-  async getObjectBuffer(key: string): Promise<Buffer> {
+  async putImmutableBuffer(key: string, buffer: Buffer, contentType: string): Promise<void> {
+    await getClient().send(new PutObjectCommand({ Bucket: bucket(), Key: key, Body: buffer, ContentType: contentType, IfNoneMatch: '*' }));
+  },
+  async getObjectBuffer(key: string, maxBytes = 40 * 1024 * 1024): Promise<Buffer> {
     const res = await getClient().send(new GetObjectCommand({ Bucket: bucket(), Key: key }));
+    if (res.ContentLength !== undefined && res.ContentLength > maxBytes) { (res.Body as any)?.destroy?.(); throw new Error("Image exceeds size limit"); }
     const chunks: Buffer[] = [];
-    for await (const c of res.Body as any) chunks.push(Buffer.from(c));
+    let size = 0;
+    for await (const c of res.Body as any) {
+      const chunk = Buffer.from(c); size += chunk.length;
+      if (size > maxBytes) { (res.Body as any)?.destroy?.(); throw new Error("Image exceeds size limit"); }
+      chunks.push(chunk);
+    }
     return Buffer.concat(chunks);
   },
 };

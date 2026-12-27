@@ -22,6 +22,7 @@ import {
   GrowthDelivery,
   GrowthPartnership,
 } from "@models/growthContribution.model";
+import { GrowthAdminAudit } from "@models/growthAdminAudit.model";
 import { GrowthAttributionService } from "../attribution.service";
 import {
   ContributionRewardsService,
@@ -375,11 +376,17 @@ it("records admin settlement evidence idempotently and refunds monotonically thr
       marginCents: 20000,
     }),
   ).rejects.toThrow(/different content/);
-  await GrowthAdminService.refund(String(s._id), 25000);
-  await expect(GrowthAdminService.refund(String(s._id), 10000)).rejects.toThrow(
+  await GrowthAdminService.refund(String(s._id), 25000, String(owners[0]));
+  await GrowthAdminService.refund(String(s._id), 25000, String(owners[0]));
+  expect(await GrowthAdminAudit.countDocuments({targetId: s._id})).toBe(1);
+  await expect(GrowthAdminService.refund(String(s._id), 10000, String(owners[0]))).rejects.toThrow(
     /decreasing refund/,
   );
-  await GrowthAdminService.refund(String(s._id), 50000);
+  await GrowthAdminService.refund(String(s._id), 50000, String(owners[0]));
+  expect(await GrowthAdminAudit.find({targetId: s._id}).sort({createdAt: 1}).lean()).toEqual(expect.arrayContaining([
+    expect.objectContaining({actorId: owners[0], action: "settlement-refund", previousAmount: 0, amount: 25000}),
+    expect.objectContaining({actorId: owners[0], action: "settlement-refund", previousAmount: 25000, amount: 50000}),
+  ]));
   expect(
     (
       await GrowthContribution.findOne({

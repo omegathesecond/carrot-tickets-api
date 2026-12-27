@@ -21,7 +21,7 @@ app.post('/download-copy', async (req, res) => {
   const secret = process.env.TRANSCODER_SHARED_SECRET;
   if (!secret || req.header('x-transcoder-secret') !== secret) return res.status(401).json({ error: 'unauthorized' });
   const { key, kind, avatar } = req.body || {};
-  const validAvatar = kind === 'image' && typeof key === 'string' && /^buyers\/[a-f0-9]{24}\/avatar\/\d{13}-avatar\.[a-zA-Z0-9_]+$/.test(key) && typeof avatar === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(avatar) && Buffer.byteLength(avatar, 'base64') <= 5 * 1024 * 1024;
+  const validAvatar = kind === 'image' && typeof key === 'string' && /^buyers\/[a-f0-9]{24}\/avatar\/(?:\d{13}-avatar\.[a-zA-Z0-9_]+|[a-f0-9-]{36}\/high\.webp)$/.test(key) && typeof avatar === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(avatar) && Buffer.byteLength(avatar, 'base64') <= 5 * 1024 * 1024;
   if (!validAvatar && (!isDownloadableUpdateKey(key) || !['image', 'video'].includes(kind) || avatar !== undefined)) {
     return res.status(400).json({ error: 'invalid media' });
   }

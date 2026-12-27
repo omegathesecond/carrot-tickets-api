@@ -20,3 +20,26 @@ it('surfaces missing storage configuration rather than accepting an unverified u
   delete process.env.R2_PUBLIC_URL;
   expect(() => hasUploadedProfilePhoto('buyer', id, photo)).toThrow('R2_PUBLIC_URL');
 });
+
+describe('processed profile photos', () => {
+  const rendition = `${base}/buyers/${id}/avatar/12345678-1234-4234-8234-123456789abc/high.webp`;
+  it('accepts the saved rendition under a configured CDN path prefix', () => {
+    process.env.R2_PUBLIC_URL = `${base}/tickets`;
+    expect(hasUploadedProfilePhoto('buyer', id, rendition.replace(base, `${base}/tickets`))).toBe(true);
+    expect(hasUploadedProfilePhoto('buyer', id, rendition)).toBe(false);
+  });
+  it.each([
+    rendition.replace(base, 'https://foreign.test'),
+    rendition.replace('/buyers/', '/vendors/'),
+    rendition.replace('/avatar/', '/logo/'),
+    rendition.replace('12345678-1234-4234-8234-123456789abc', 'not-an-upload'),
+    rendition.replace('/high.webp', '/originals/high.webp'),
+    rendition.replace('/high.webp', '/thumbnail.webp'),
+    rendition.replace('/high.webp', '/high.svg'),
+    rendition + '?placeholder=1',
+    rendition + '#avatar',
+    rendition.replace('https://', 'https://user:password@'),
+  ])('rejects an untrusted or non-profile rendition %s', (url) => {
+    expect(hasUploadedProfilePhoto('buyer', id, url)).toBe(false);
+  });
+});

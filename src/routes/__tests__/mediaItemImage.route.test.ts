@@ -1,3 +1,8 @@
+import { uploadMultipartImage } from '@services/multipartImage.service';
+jest.mock('@services/multipartImage.service', () => ({
+  ...jest.requireActual('@services/multipartImage.service'),
+  uploadMultipartImage: jest.fn(async (_file: unknown, folder: string) => ({ high: { key: `${folder}/high.webp`, url: `https://cdn.test/${folder}/high.webp` } })),
+}));
 import request from 'supertest';
 import app from '@/app';
 import { connectTestDb, clearTestDb, disconnectTestDb } from '@/__tests__/helpers/mongo';
@@ -18,6 +23,7 @@ jest.mock('@utils/r2.service', () => {
     ...actual,
     R2Service: {
       ...actual.R2Service,
+      getEventMediaFolder: actual.R2Service.getEventMediaFolder,
       uploadEventMedia: jest.fn().mockResolvedValue({
         key: 'events/e1/menu-item/123-burger.jpg',
         url: 'https://cdn.example/events/e1/menu-item/123-burger.jpg',
@@ -48,9 +54,7 @@ describe.each([
     expect(res.status).toBe(200);
     expect(res.body.data.media.url).toMatch(/^https?:\/\//);
     // The media type is what keeps a product photo out of the menu folder.
-    expect(R2Service.uploadEventMedia).toHaveBeenCalledWith(
-      String(eventId), mediaType, 'burger.png', expect.any(Buffer), 'image/png',
-    );
+    expect(uploadMultipartImage).toHaveBeenCalledWith(expect.objectContaining({ originalname: 'burger.png' }), `events/${eventId}/${mediaType}`, undefined);
   });
 
   it('never writes the url onto a document — it only returns it', async () => {

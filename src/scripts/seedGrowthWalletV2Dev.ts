@@ -195,7 +195,7 @@ async function main() {
       record.settlements.push(String(s._id));
       save();
       if (category === "accommodation")
-        await GrowthAdminService.refund(String(s._id), 50000);
+        await GrowthAdminService.refund(String(s._id), 50000, initial.ownerId);
     }
     await GrowthAttributionService.apply(
       initial.ownerId,

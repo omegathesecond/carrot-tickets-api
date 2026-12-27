@@ -1,3 +1,5 @@
+import { failWithHttpError } from '@utils/controllerHelpers.util';
+import { multipartCrops, uploadMultipartImage } from '@services/multipartImage.service';
 import { Request, Response } from 'express';
 import { EventService } from '@services/event.service';
 import { CommunityService } from '@services/community.service';
@@ -53,6 +55,8 @@ export class CommunityEventSubmitController {
       delete body['posterUrl'];
       delete body['galleryImages'];
       delete body['thumbnailUrl'];
+      delete body['posterCrops'];
+      delete body['mediaCrops'];
 
       const { error, value } = createEventSchema.validate(body);
       if (error) {
@@ -75,20 +79,16 @@ export class CommunityEventSubmitController {
         status: EventStatus.DRAFT,
       });
 
-      const poster = await R2Service.uploadEventMedia(
-        String(event._id), 'poster', posterFile.originalname, posterFile.buffer, posterFile.mimetype,
-      );
-      event.posterUrl = poster.url;
-
+      const poster = await uploadMultipartImage(posterFile, R2Service.getEventMediaFolder(String(event._id), 'poster'), multipartCrops(req.body, 'poster', 1)[0]);
+      event.posterUrl = poster.high.url;
       const mediaFiles = files.media ?? [];
-      if (mediaFiles.length) {
-        const uploaded = await Promise.all(
-          mediaFiles.map((f) =>
-            R2Service.uploadEventMedia(String(event._id), 'gallery', f.originalname, f.buffer, f.mimetype),
-          ),
-        );
-        event.galleryImages = uploaded.map((u) => u.url);
+      const crops = multipartCrops(req.body, 'media', mediaFiles.length);
+      const urls: string[] = [];
+      for (const [index, file] of mediaFiles.entries()) {
+        const asset = await uploadMultipartImage(file, R2Service.getEventMediaFolder(String(event._id), 'gallery'), crops[index]);
+        urls.push(asset.high.url);
       }
+      event.galleryImages = urls;
       // The Community tab is the event page's default tab, so the community
       // must exist the moment the event goes live — same rule as the admin
       // publish path in EventService, and the reason it runs BEFORE the status
@@ -102,7 +102,7 @@ export class CommunityEventSubmitController {
       return ApiResponseUtil.created(res, event, 'Your event is live.');
     } catch (error: any) {
       console.error('Community event submit error:', error);
-      return ApiResponseUtil.error(res, error.message || 'Failed to submit event');
+      return failWithHttpError(res, error, 'Failed to submit event');
     }
   }
 }

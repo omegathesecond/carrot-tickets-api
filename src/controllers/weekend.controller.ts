@@ -83,7 +83,7 @@ export class WeekendController {
       const buyer = await resolveBuyerFromRequest(req);
       if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in first');
       const contentType = String(req.body?.contentType || '');
-      const result = await WeekendService.presignMediaUpload(contentType);
+      const result = await WeekendService.presignMediaUpload(contentType, buyer, req.body?.crop);
       return ApiResponseUtil.success(res, result);
     } catch (error: any) {
       return failWithHttpError(res, error, 'Failed to prepare photo upload');
@@ -109,7 +109,7 @@ export class WeekendController {
       const buyer = await resolveWeekendParticipant(req);
       if (!buyer) return ApiResponseUtil.unauthorized(res, 'Please sign in first');
       const contentType = String(req.body?.contentType || '');
-      const result = await WeekendService.presignPlanMediaUpload(contentType);
+      const result = await WeekendService.presignPlanMediaUpload(contentType, buyer, req.body?.crop);
       return ApiResponseUtil.success(res, result);
     } catch (error: any) {
       return failWithHttpError(res, error, 'Failed to prepare media upload');

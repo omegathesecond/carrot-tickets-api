@@ -17,14 +17,16 @@ export async function resolveDownloadMedia(id: string, index: number, surface: D
   }
   const item = post.media[index];
   if (!item || item.status !== 'ready') throw new HttpError(404, 'Media unavailable');
-  // Read the stored upload directly; playback URLs can expire or be lower quality.
-  const key = (post.kind === 'image' && item.image?.url) ||
-    (post.kind === 'video' && item.video) ? item.rawKey : null;
-  if (!key) throw new HttpError(404, 'Media unavailable');
+  // Download the published high-quality crop; uncropped originals stay private.
+  // Legacy media without variants keeps its existing stored-source contract.
   const avatarPrefix = `buyers/${String(post.authorId)}/avatar/`;
+  const imageHigh = post.kind === 'image' ? item.image?.high?.key : undefined;
+  const key = imageHigh || (((post.kind === 'image' && item.image?.url) ||
+    (post.kind === 'video' && item.video)) ? item.rawKey : null);
+  if (!key) throw new HttpError(404, 'Media unavailable');
   const isAvatar = post.kind === 'image' && post.authorType === 'buyer' &&
-    key.startsWith(avatarPrefix) && /^\d{13}-avatar\.[a-zA-Z0-9_]+$/.test(key.slice(avatarPrefix.length));
-  if (!isAvatar && !/^updates\/(raw\/[a-zA-Z0-9.-]+|ready\/[a-f0-9]{24}\/720\.mp4)$/.test(key)) {
+    key.startsWith(avatarPrefix) && /^(?:\d{13}-avatar\.[a-zA-Z0-9_]+|[a-f0-9-]{36}\/high\.webp)$/.test(key.slice(avatarPrefix.length));
+  if (!isAvatar && !/^updates\/(raw\/[a-zA-Z0-9.-]+|images\/[a-f0-9-]{36}\/high\.webp|ready\/[a-f0-9]{24}\/720\.mp4)$/.test(key)) {
     throw new HttpError(404, 'Media unavailable');
   }
   return { key, kind: post.kind, source: isAvatar ? 'avatar' as const : 'updates' as const };

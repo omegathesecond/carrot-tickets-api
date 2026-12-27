@@ -1,3 +1,6 @@
+import { publicMedia } from '@utils/publicMedia.util';
+import { type ImageCrop } from '@services/imageRenditions.service';
+import { finalizeImage } from '@services/imageFinalize.service';
 import { publishLikeActivity, removeActivity } from '@services/activityPost.service';
 import { Update, IUpdate } from '@models/update.model';
 import { UpdateReaction } from '@models/updateReaction.model';
@@ -20,7 +23,7 @@ interface CreateInput {
   caption: string;
   location?: string;
   eventId?: string;
-  items: { ext: string; contentType: string }[];
+  items: { ext: string; contentType: string; crop?: ImageCrop }[];
   feature?: UpdateFeature;
   hotCategory?: WhatsHotCategory;
   venue?: string;
@@ -46,7 +49,7 @@ export async function createUpdate(input: CreateInput): Promise<{ update: IUpdat
     location: input.location || null,
     hashtags: extractHashtags(input.caption),
     eventId: input.eventId,
-    media: prepared.map((p) => ({ rawKey: p.rawKey, status: 'processing' })),
+    media: prepared.map((p) => ({ rawKey: p.rawKey, status: 'processing', crop: input.items[p.index]?.crop })),
     feature: input.feature ?? null,
     hotCategory: input.hotCategory ?? null,
     venue: input.venue ?? null,
@@ -55,7 +58,7 @@ export async function createUpdate(input: CreateInput): Promise<{ update: IUpdat
   } catch (error: any) {
     if (!input.draftId || error?.code !== 11000) throw error;
     const existing = await Update.findById(input.draftId);
-    if (!existing || existing.status !== 'active' || existing.authorType !== input.authorType || String(existing.authorId) !== input.authorId || existing.kind !== input.kind || existing.caption !== input.caption || existing.media.length !== input.items.length || existing.media.some((m) => m.status !== 'processing' || m.processingStartedAt)) {
+    if (!existing || existing.status !== 'active' || existing.authorType !== input.authorType || String(existing.authorId) !== input.authorId || existing.kind !== input.kind || existing.caption !== input.caption || existing.media.length !== input.items.length || existing.media.some((m, index) => m.status !== 'processing' || m.processingStartedAt || JSON.stringify(m.crop ? { left: m.crop.left, top: m.crop.top, width: m.crop.width, height: m.crop.height } : null) !== JSON.stringify(input.items[index]?.crop ?? null))) {
       throw new Error('Draft cannot be reused');
     }
     // Revalidate ownership and the unpublished state before renewing a URL.
@@ -106,12 +109,13 @@ export async function finalizeUpdate(id: string): Promise<IUpdate> {
   const update = await Update.findById(id);
   if (!update) throw new Error('Update not found');
   if (update.kind === 'image') {
-    for (const item of update.media) {
-      item.image = { url: updatesR2.publicUrl(item.rawKey), width: 0, height: 0 };
-      item.status = 'ready';
+    for (let index = 0; index < update.media.length; index++) {
+      const item = update.media[index]!;
+      if (item.status !== 'ready') await finalizeImage(Update, id, `media.${index}`, item.rawKey, item.crop);
     }
-    await update.save();
-    return update;
+    const refreshed = await Update.findById(id);
+    if (!refreshed) throw new Error('Update not found');
+    return refreshed;
   }
   // Claim the initial dispatch atomically. An uncertain HTTP response can be
   // retried without dispatching the same post twice.
@@ -217,7 +221,7 @@ export class UpdateService {
       return {
         type: 'update', id: String(u._id), sortAt: u.createdAt.toISOString(),
         kind: u.kind, category: u.category ?? 'general', caption: u.caption, location: u.location ?? null,
-        editedAt: u.editedAt ? u.editedAt.toISOString() : null, media: u.media,
+        editedAt: u.editedAt ? u.editedAt.toISOString() : null, media: u.media.map(publicMedia),
         likeCount: u.likeCount, saveCount: u.saveCount, shareCount: u.shareCount, viewCount: u.viewCount ?? 0,
         eventId: u.eventId ? String(u.eventId) : null, author,
         viewerReactions: reactions[String(u._id)] ?? { liked: false, saved: false },
