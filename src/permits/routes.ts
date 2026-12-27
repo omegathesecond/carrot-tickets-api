@@ -7,12 +7,13 @@ import { HttpError } from '@utils/httpError.util';
 import { authenticateBuyer } from '@middleware/ticketsAuth.middleware';
 import { SecurityRateLimitService } from '@services/securityRateLimit.service';
 import { parse } from '@/entertainers/profile';
-import { Actor, Staff } from './models';
-import { signIn, staff, artist } from './access';
+import sharp from 'sharp';
+import { Actor, kinds, Kind } from './models';
+import { signIn, staff, artist, signOut } from './access';
 import { start, queue, actionRule, change, detail, key, normalize, kindRule, view } from './service';
 
 const router = Router();
-// Local pilot only. A public deployment requires a separate authority integration.
+router.use(authenticateBuyer);
 router.use((_req, res, next) => {
   res.set({
     'Cache-Control': 'private, no-store, max-age=0',
@@ -20,10 +21,6 @@ router.use((_req, res, next) => {
     'Referrer-Policy': 'no-referrer',
     'X-Robots-Tag': 'noindex, noarchive',
   });
-  if (!['development', 'test'].includes(process.env.NODE_ENV ?? '') || process.env['PERMIT_PILOT'] !== '1') {
-    ApiResponseUtil.error(res, 'Permit applications are unavailable.', 404);
-    return;
-  }
   try {
     key();
     next();
@@ -62,15 +59,7 @@ router.post(
   '/staff/session',
   route((r) => signIn(r, true)),
 );
-router.delete(
-  '/staff/session',
-  route(async (r) => {
-    const a = await staff(r);
-    await Staff.updateOne({ _id: a.id }, { $unset: { expires: 1, sessionHash: 1 } });
-    return {};
-  }),
-);
-router.use('/mine', authenticateBuyer);
+router.delete('/staff/session', route(signOut));
 router.post(
   '/mine',
   route(async (r) => {
@@ -87,15 +76,31 @@ router.post(
   '/mine/:id/files/:kind',
   route(async (r) => {
     const a = await artist(r);
-    const kind = parse(kindRule, r.params['kind']);
+    const kind: Kind = parse(kindRule, r.params['kind']);
     await SecurityRateLimitService.consume('permit-upload', a.id, 30, 600000);
+    if (a.trainingArtist) {
+      if (!r.is('application/json')) throw new HttpError(400, 'Training accepts generated samples only.');
+      const { revision } = parse(Joi.object({ revision: Joi.number().integer().min(0).required() }), r.body);
+      const svg =
+        '<svg width="820" height="480" xmlns="http://www.w3.org/2000/svg"><rect width="100%" height="100%" fill="#fff5ea"/><text x="52" y="100" font-size="26" fill="#a34000">CARROT TICKETS / TRAINING</text><text x="52" y="235" font-size="48">' +
+        kinds[kind] +
+        '</text><text x="52" y="336" font-size="24">SAMPLE ONLY · No legal validity · Revision ' +
+        revision +
+        '</text></svg>';
+      return change(a, id(r), {
+        action: 'upload',
+        kind,
+        revision,
+        bytes: await sharp(Buffer.from(svg)).jpeg().toBuffer(),
+      });
+    }
     await new Promise<void>((resolve, reject) =>
       upload(r, r.res!, (err) =>
         err ? reject(new HttpError(400, 'Upload one image up to 6 MB.')) : resolve(),
       ),
     );
     if (!r.file) throw new HttpError(400, 'Choose a document.');
-    const revision = parse(Joi.number().integer().min(0), r.body.revision);
+    const revision = parse(Joi.number().integer().min(0).required(), r.body.revision);
     return change(a, id(r), { action: 'upload', kind, revision, bytes: await normalize(r.file.buffer) });
   }),
 );

@@ -16,18 +16,20 @@ export type Actor = {
   decide: boolean;
   name: string;
   categories?: string[];
-  excludedArtists?: string[];
+  trainingArtist?: string;
 };
 export const Staff = model(
-  'PermitStaff',
+  'PermitStaffGrant',
   new Schema({
-    name: { type: String, required: true },
+    buyerId: { type: String, required: true, unique: true },
+    validUntil: { type: Date, required: true },
+    trainingArtist: { type: String, match: /^[a-f0-9]{24}$/ },
     email: { type: String, required: true, unique: true, lowercase: true },
-    phone: { type: String, required: true, unique: true },
+    phone: { type: String, unique: true, sparse: true },
     active: { type: Boolean, default: false },
     role: { type: String, enum: ['verifier', 'officer'], required: true },
     decide: { type: Boolean, default: false },
-    sessionHash: { type: String, select: false, unique: true, sparse: true },
+    sessionHash: { type: String, unique: true, sparse: true },
     expires: Date,
   }),
 );
@@ -49,6 +51,7 @@ export type Slot = {
   reason?: string;
 };
 interface CaseData {
+  training: boolean;
   artist: string;
   stage: string;
   category: string;
@@ -72,6 +75,7 @@ interface CaseData {
 const required = { type: String, required: true };
 const schema = new Schema<CaseData>(
   {
+    training: { type: Boolean, required: true },
     artist: required,
     stage: required,
     category: required,

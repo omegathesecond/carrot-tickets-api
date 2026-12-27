@@ -9,7 +9,7 @@ import { today } from '@/entertainers/bookings';
 import { HttpError } from '@utils/httpError.util';
 import { seal, openValue, secretKey } from '@utils/privateValue.util';
 import { Actor, Application, Case, Kind, kinds, Log, Slot, Vault } from './models';
-import { deny } from './access';
+import { deny, accepting } from './access';
 
 // This driver's transaction promise resolves to the commit response.
 async function transact<T>(fn: (session: ClientSession) => Promise<T>): Promise<T> {
@@ -33,8 +33,9 @@ const review = (c: Case, a: Actor) =>
   ((a.role === 'verifier' && c.state === 'Verifying') ||
     (a.role === 'officer' && c.state === 'Under review'));
 function scope(a: Actor) {
-  if (a.role === 'artist') return { artist: a.id };
-  const independent = { artist: { $nin: a.excludedArtists ?? [] } };
+  const training = !!a.trainingArtist;
+  if (a.role === 'artist') return { artist: a.id, training };
+  const independent = { training, artist: a.trainingArtist ?? { $ne: a.id } };
   if (a.role === 'verifier')
     return {
       ...independent,
@@ -56,6 +57,7 @@ async function log(c: Case, a: Actor, action: string, session: ClientSession, sl
 function summary(c: Case, a: Actor) {
   const mine = assigned(c, a);
   return {
+    training: c.training,
     id: String(c._id),
     code: c.code,
     state: c.state,
@@ -75,7 +77,12 @@ export async function queue(a: Actor) {
   const cases = await Application.find({ ...scope(a), expires: { $gt: new Date() } })
     .select('-legal -slots -decision -reference')
     .sort({ updatedAt: -1 });
-  return { items: cases.map((c) => summary(c, a)), kinds };
+  return {
+    accepting: a.role === 'artist' ? await accepting(a) : undefined,
+    training: !!a.trainingArtist,
+    items: cases.map((c) => summary(c, a)),
+    kinds,
+  };
 }
 const requested = (kind: Kind): Slot => ({ kind, status: 'Requested', version: 0 });
 const creation = Joi.object({
@@ -88,6 +95,7 @@ const creation = Joi.object({
   consent: Joi.boolean().strict().valid(true).required(),
 }).xor('event', 'eventId');
 export async function start(a: Actor, input: unknown) {
+  if (!(await accepting(a))) throw new HttpError(409, 'Applications are not open for this review team.');
   const body = parse(creation, input);
   if (!a.categories?.includes(body.category)) throw new HttpError(400, 'Select a category on your profile.');
   if (body.arrival < today() || body.departure < body.arrival)
@@ -106,6 +114,7 @@ export async function start(a: Actor, input: unknown) {
   }
   return transact(async (session) => {
     const c = new Application({
+      training: !!a.trainingArtist,
       artist: a.id,
       stage: a.name,
       category: body.category,
@@ -116,7 +125,7 @@ export async function start(a: Actor, input: unknown) {
       slots: [requested('passport'), requested('photo'), requested('clearance')],
       expires: new Date(Date.now() + 30 * 86400000),
     });
-    c.legal = encrypt(body.legal, c.id + ':legal');
+    c.legal = encrypt(a.trainingArtist ? 'Sample Artist' : body.legal, c.id + ':legal');
     await c.save({ session });
     await log(c, a, 'Created with consent', session);
     return summary(c, a);
@@ -319,6 +328,8 @@ export async function change(a: Actor, id: string, x: Change) {
       case 'issue':
         if (a.role !== 'officer' || !a.decide || !assigned(c, a) || c.state !== 'Approved' || !x.reference)
           throw deny();
+        if (c.training && !x.reference.startsWith('TEST-'))
+          throw new HttpError(400, 'Use a reference beginning with TEST-.');
         c.reference = x.reference;
         c.state = 'Issued';
         break;

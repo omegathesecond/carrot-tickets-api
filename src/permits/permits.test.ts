@@ -46,8 +46,19 @@ async function artist(n: number, entertainer = true) {
 }
 async function staff(n: number) {
   const email = 'office' + n + '@example.test';
-  await Staff.create({
+  const person = await Buyer.create({
+    email,
+    phone: '+2687900000' + n,
+    emailVerifiedAt: new Date(),
+    phoneVerifiedAt: new Date(),
     name: 'Officer ' + n,
+    password: 'testpassword',
+  });
+  const jwt = 'Bearer ' + BuyerAuthService.signToken(person);
+  const role = n === 1 ? 'verifier' : 'officer';
+  await Staff.create({
+    buyerId: String(person._id),
+    validUntil: new Date(Date.now() + 60000),
     email,
     phone: '+2687900000' + n,
     active: true,
@@ -58,25 +69,29 @@ async function staff(n: number) {
   const sms = jest.spyOn(SmsService, 'sendOtp').mockResolvedValue(true);
   await request(app)
     .post(base + '/staff/code')
-    .send({ email })
+    .set('Authorization', jwt)
+    .send({ role })
     .expect(200);
-  const proof = { email, emailCode: mail.mock.calls.at(-1)![1], smsCode: sms.mock.calls.at(-1)![1] };
+  const proof = { role, emailCode: mail.mock.calls.at(-1)![1], smsCode: sms.mock.calls.at(-1)![1] };
   await request(app)
     .post(base + '/staff/session')
-    .send({ email, emailCode: proof.emailCode })
+    .set('Authorization', jwt)
+    .send({ role, emailCode: proof.emailCode })
     .expect(400);
   const res = await request(app)
     .post(base + '/staff/session')
+    .set('Authorization', jwt)
     .send(proof)
     .expect(200);
   await request(app)
     .post(base + '/staff/session')
+    .set('Authorization', jwt)
     .send(proof)
     .expect(400);
-  return 'Bearer ' + res.body.data.token;
+  expect(res.body.data.role).toBe(role);
+  return jwt;
 }
 beforeAll(async () => {
-  process.env.PERMIT_PILOT = '1';
   process.env.PERMIT_DOCUMENT_KEY = randomBytes(32).toString('base64');
   await connectLedgerTestDb();
   token = await artist(1);
@@ -94,16 +109,14 @@ afterAll(async () => {
   await disconnectTestDb();
 });
 it('is closed by default, requires an entertainer, valid dates and consent, and isolates staff credentials', async () => {
-  delete process.env.PERMIT_PILOT;
-  await get(mine, token).expect(404);
-  process.env.PERMIT_PILOT = '1';
+  await request(app).get(mine).expect(401);
   await get(mine, standard).expect(403);
   await post(mine, token, { ...data, category: 'Comedian' }).expect(400);
   const key = process.env.PERMIT_DOCUMENT_KEY;
   delete process.env.PERMIT_DOCUMENT_KEY;
   await get(mine, token).expect(503);
   process.env.PERMIT_DOCUMENT_KEY = key;
-  await get(cases, token).expect(401);
+  await get(cases, token).expect(403);
   await post(mine, token, { ...data, consent: false }).expect(400);
   await post(mine, token, { ...data, departure: '2099-03-09' }).expect(400);
 });
@@ -140,7 +153,7 @@ it('enforces assignment, version review, correction, separate decisions, revocat
   await get(s + file, officer).expect(404);
   expect((await get(cases, reviewer)).body.data.items[0]).not.toHaveProperty('arrival');
   await Staff.updateOne({ email: 'office1@example.test' }, { email: 'artist1@example.test' });
-  await get(s, reviewer).expect(404);
+  await get(s, reviewer).expect(403);
   await Staff.updateOne({ email: 'artist1@example.test' }, { email: 'office1@example.test' });
   await update(reviewer, 'claim');
   await post(s, reviewer, { revision: 0, action: 'forward' }).expect(409);
@@ -185,10 +198,58 @@ it('enforces assignment, version review, correction, separate decisions, revocat
   expect((await get(m, token)).body.data.reference).toBe('PILOT-001');
   expect(JSON.stringify(await Notification.find())).not.toMatch(/Unclear portrait|Demo Legal Name|PILOT-001/);
   await Staff.updateOne({ email: 'office2@example.test' }, { active: false });
-  await get(s, officer).expect(401);
+  await get(s, officer).expect(403);
+  await Staff.updateOne({ email: 'office2@example.test' }, { active: true });
 }, 60000);
 it('lets the applicant withdraw and prevents reopening', async () => {
   const c = (await post(mine, token, data)).body.data;
   await post(mine + '/' + c.id, token, { revision: 0, action: 'withdraw' }).expect(200);
   await post(mine + '/' + c.id, token, { revision: 1, action: 'submit' }).expect(409);
+});
+
+it('keeps training cases scoped to one artist and rejects file uploads and access from live reviewers', async () => {
+  const applicant = await Buyer.findOne({ email: 'artist2@example.test' }).orFail();
+  const trainingArtist = String(applicant._id);
+  await Staff.updateOne({email:'office2@example.test'},{active:false});
+  expect((await get(mine, other)).body.data.accepting).toBe(false);
+  await post(mine, other, data).expect(409);
+  const accounts = [];
+  for (const role of ['verifier', 'officer']) {
+    const email = role + '@example.test';
+    const user = await Buyer.create({ email, emailVerifiedAt: new Date(), password: 'testpassword' });
+    const jwt = 'Bearer ' + BuyerAuthService.signToken(user);
+    await Staff.create({
+      buyerId: String(user._id),
+      email,
+      trainingArtist,
+      validUntil: new Date(Date.now() + 60000),
+      active: true,
+      role,
+      decide: role === 'officer',
+    });
+    await post(base + '/staff/code', jwt, { role }).expect(200);
+    accounts.push(jwt);
+  }
+  const row = (await post(mine, other, data).expect(200)).body.data;
+  expect(row.training).toBe(true);
+  const m = mine + '/' + row.id;
+  await request(app)
+    .post(m + '/files/passport')
+    .set('Authorization', other)
+    .field('revision', 0)
+    .attach('document', pic, 'a.png')
+    .expect(400);
+  let revision = 0;
+  for (const kind of ['passport', 'photo', 'clearance'])
+    await post(m + '/files/' + kind, other, { revision: revision++ }).expect(200);
+  await post(m, other, { revision, action: 'submit' }).expect(200);
+  expect((await get(cases, accounts[0]!)).body.data.items.map((v: any) => v.id)).toEqual([row.id]);
+  expect((await get(cases, reviewer)).body.data.items.map((v: any) => v.id)).not.toContain(row.id);
+  await request(app)
+    .delete(base + '/staff/session')
+    .set('Authorization', accounts[0]!)
+    .expect(200);
+  await get(cases, accounts[0]!).expect(401);
+  await Staff.updateOne({ email: 'officer@example.test' }, { validUntil: new Date(0) });
+  await get(cases, accounts[1]!).expect(403);
 });
