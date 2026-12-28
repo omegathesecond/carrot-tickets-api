@@ -442,7 +442,7 @@ export interface StoryGroupDto {
   // lives on the shared shape like the other author DTOs above (StoryViewerDto,
   // StoryLikerDto) so the client can build a profile link straight off the
   // author it already has, without a second round-trip.
-  author: { type: 'buyer' | 'organizer'; id: string; name: string | null; username: string | null; avatarUrl: string | null; hasUploadedProfilePhoto: boolean };
+  author: { type: 'buyer' | 'organizer'; accountRole?: 'user' | 'entertainer'; id: string; name: string | null; username: string | null; avatarUrl: string | null; hasUploadedProfilePhoto: boolean };
   items: StoryItemDto[];
   seen: boolean;
   isOwn: boolean;
@@ -485,7 +485,7 @@ export async function listForViewer(actor: SocialActor | null): Promise<StoryGro
   const buyerIds = [...new Set(stories.filter((s) => s.authorType === 'buyer').map((s) => String(s.authorId)))];
   const [vendors, buyers, seenRows, likedRows] = await Promise.all([
     vendorIds.length ? Vendor.find({ _id: { $in: vendorIds } }).select('businessName logoUrl') : [],
-    buyerIds.length ? Buyer.find({ _id: { $in: buyerIds } }).select('name username avatarUrl') : [],
+    buyerIds.length ? Buyer.find({ _id: { $in: buyerIds } }).select('name username avatarUrl accountRole') : [],
     actor ? StorySeen.find({ actorType: actor.type, buyerId: actor.id, storyId: { $in: stories.map((s) => s._id) } }).select('storyId') : [],
     actor ? StoryLike.find({ actorType: actor.type, buyerId: actor.id, storyId: { $in: stories.map((s) => s._id) } }).select('storyId') : [],
   ]);
@@ -556,7 +556,7 @@ export async function listForViewer(actor: SocialActor | null): Promise<StoryGro
       const isOwn = isOwnStory;
       const author = s.authorType === 'vendor'
         ? { type: 'organizer' as const, id: String(s.authorId), name: vMap.get(String(s.authorId))?.businessName ?? 'Organizer', username: null, avatarUrl: vMap.get(String(s.authorId))?.logoUrl ?? null, hasUploadedProfilePhoto: hasUploadedProfilePhoto('vendor', String(s.authorId), vMap.get(String(s.authorId))?.logoUrl) }
-        : { type: 'buyer' as const, id: String(s.authorId), name: bMap.get(String(s.authorId))?.name ?? bMap.get(String(s.authorId))?.username ?? null, username: bMap.get(String(s.authorId))?.username ?? null, avatarUrl: bMap.get(String(s.authorId))?.avatarUrl ?? null, hasUploadedProfilePhoto: hasUploadedProfilePhoto('buyer', String(s.authorId), bMap.get(String(s.authorId))?.avatarUrl) };
+        : { type: 'buyer' as const, accountRole: bMap.get(String(s.authorId))?.accountRole, id: String(s.authorId), name: bMap.get(String(s.authorId))?.name ?? bMap.get(String(s.authorId))?.username ?? null, username: bMap.get(String(s.authorId))?.username ?? null, avatarUrl: bMap.get(String(s.authorId))?.avatarUrl ?? null, hasUploadedProfilePhoto: hasUploadedProfilePhoto('buyer', String(s.authorId), bMap.get(String(s.authorId))?.avatarUrl) };
       group = { author, items: [], seen: true, isOwn, latestCreatedAt: 0 };
       groups.set(key, group);
     }
