@@ -75,6 +75,11 @@ interface CaseData {
   revision: number;
 }
 const required = { type: String, required: true };
+export const permitCode = {
+  ...required,
+  unique: true,
+  default: () => 'CT-AP-' + randomBytes(5).toString('hex').toUpperCase(),
+};
 const schema = new Schema<CaseData>(
   {
     training: { type: Boolean, required: true },
@@ -88,11 +93,7 @@ const schema = new Schema<CaseData>(
     arrival: required,
     departure: required,
     legal: required,
-    code: {
-      ...required,
-      unique: true,
-      default: () => 'CT-AP-' + randomBytes(5).toString('hex').toUpperCase(),
-    },
+    code: permitCode,
     state: { ...required, default: 'Draft' },
     verifier: String,
     officer: String,

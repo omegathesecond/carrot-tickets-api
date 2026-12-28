@@ -226,7 +226,12 @@ it('limits requests to the event owner and requires artist consent and verificat
   const { date } = listing.events[0];
   await post(path, org, { eventId }).expect(200);
   await post(path, org, { eventId }).expect(409);
-  const incoming = (await get(mine, token)).body.data.requests[0];
+  const queue = (await get(mine, token)).body.data;
+  const incoming = queue.requests[0];
+  expect(queue.items.map((c: any) => c.id)).not.toContain(incoming._id);
+  await get(mine + '/' + incoming._id, token).expect(404);
+  await get(cases + '/' + incoming._id, officer).expect(404);
+  await get(cases + '/' + incoming._id, reviewer).expect(404);
   expect(incoming.organization).toBe('Fixture ' + vendorId);
   expect((await get(mine, other)).body.data.requests).toEqual([]);
   const decline = base + '/requests/' + incoming._id + '/decline';
