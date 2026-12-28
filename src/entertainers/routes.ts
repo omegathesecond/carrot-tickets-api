@@ -69,7 +69,12 @@ router.post(
 );
 router.get(
   '/',
-  action((req) => directory(cursor(req))),
+  action((req) => {
+    const category = req.query['category'];
+    if (category !== undefined && (typeof category !== 'string' || !categories.includes(category as typeof categories[number])))
+      throw new HttpError(400, 'Invalid category');
+    return directory(cursor(req), category as string | undefined);
+  }),
 );
 router.get(
   '/profile/:id',
@@ -95,7 +100,8 @@ router.get(
   '/requests',
   member(async (_req, actor) => ({
     today: today(),
-    bookings: await Booking.find(clientScope(actor)).populate('artist', 'name').sort({ date: -1 }).lean(),
+    sent: await Booking.find(clientScope(actor)).populate('artist', 'name').sort({ date: -1 }).lean(),
+    received: actor.type === 'buyer' ? await Booking.find({ artist: actor.id }).sort({ date: -1 }).lean() : [],
   })),
 );
 router.patch(

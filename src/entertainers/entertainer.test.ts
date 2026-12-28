@@ -118,6 +118,9 @@ it('keeps incomplete profiles private and exposes only selected posts and real a
     .get(base + '/profile/' + id)
     .expect(404);
   await setPhoto();
+  expect((await request(app).get(base + '?category=DJ').expect(200)).body.data.items.map((row: any) => row.id)).toContain(id);
+  expect((await request(app).get(base + '?category=Poet').expect(200)).body.data.items.map((row: any) => row.id)).not.toContain(id);
+  await request(app).get(base + '?category=invalid').expect(400);
   expect((await request(app).get(base).expect(200)).body.data.items[0].categories).toEqual([
     'DJ',
     'Musician',
@@ -191,7 +194,7 @@ it('keeps incomplete profiles private and exposes only selected posts and real a
       .get(base + '/profile/' + id)
       .expect(200)
   ).body.data;
-  expect(withVideo.portfolio.some((p: any) => p.items[0].kind === 'video')).toBe(true);
+  expect(withVideo.portfolio.some((p: any) => p.kind === 'video')).toBe(true);
   expect(JSON.stringify(withVideo)).not.toContain('rawKey');
   await request(app)
     .delete(base + '/me/portfolio/' + clip.id)
@@ -209,7 +212,7 @@ it('enforces availability, booking ownership, single acceptance and completed bo
     request(app)
       .post(base + '/profile/' + id + '/requests')
       .set('Authorization', token)
-      .send({ date, message: 'Play at our party' });
+      .send({ date, bookingName: 'Our party', message: 'Play at our party' });
   await request(app)
     .patch(base + '/me/availability')
     .set('Authorization', auth)
@@ -219,6 +222,14 @@ it('enforces availability, booking ownership, single acceptance and completed bo
   await book(auth, '2099-01-03').expect(400);
   await book(client, '2099-01-03').expect(200);
   await book(other, '2099-01-03').expect(200);
+  const sent = (await request(app).get(base + '/requests').set('Authorization', client).expect(200)).body.data;
+  expect(sent.sent).toHaveLength(1);
+  expect(sent.sent[0].bookingName).toBe('Our party');
+  expect(sent.received).toHaveLength(0);
+  const inbox = (await request(app).get(base + '/requests').set('Authorization', auth).expect(200)).body.data;
+  expect(inbox.received).toHaveLength(2);
+  expect(inbox.sent).toHaveLength(0);
+  await request(app).get(base + '/requests').expect(401);
   const [one, two] = await Booking.find().sort({ _id: 1 });
   expect(await Notification.countDocuments({ recipientId: id, type: 'entertainer_booking' })).toBe(2);
   const respond = (token: string, key: string) =>
