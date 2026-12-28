@@ -1,6 +1,7 @@
 import { nameChangeLockedUntil, formatNameChangeDate } from '@utils/profileName.util';
 import { Buyer, IBuyer } from '@models/buyer.model';
 import { Update } from '@models/update.model';
+import { UpdateController } from '@controllers/update.controller';
 import { Event } from '@models/event.model';
 import { EventStatus } from '@interfaces/event.interface';
 import { Follow } from '@models/follow.model';
@@ -37,9 +38,10 @@ function card(b: IBuyer) {
   };
 }
 
-export async function directory(before?: string) {
+export async function directory(before?: string, category?: string) {
   const rows = await Buyer.find({
     ...performers,
+    ...(category && { 'performer.categories': category }),
     avatarUrl: { $regex: /\S/ },
     ...(before && { _id: { $lt: before } }),
   })
@@ -127,17 +129,13 @@ export async function profile(b: IBuyer, actor: SocialActor | null, manage = fal
 }
 
 function postCards(posts: import('@models/update.model').IUpdate[]) {
-  return posts
-    .map((post) => ({
-      id: String(post._id),
-      caption: post.caption,
-      items: post.media.flatMap((m) => {
-        if (m.status !== 'ready') return [];
-        const url = m.image?.url || m.video?.url;
-        return url ? [{ url, poster: m.video?.poster, kind: post.kind }] : [];
-      }),
-    }))
-    .filter((post) => post.items.length);
+  return posts.map((post) => {
+    const dto = UpdateController.dto(post);
+    return { ...dto, media: dto.media.filter((item: any) => item.status === 'ready').map((item: any) => {
+      const plain = typeof item.toObject === 'function' ? item.toObject() : item;
+      return { status: plain.status, ...(plain.image && { image: plain.image }), ...(plain.video && { video: plain.video }) };
+    }) };
+  }).filter((post) => post.media.length > 0);
 }
 export async function library(id: string, before?: string) {
   const posts = await Update.find({ ...media(id), ...(before && { _id: { $lt: before } }) })
