@@ -37,8 +37,9 @@ RUN addgroup -g 1001 -S nodejs && \
     adduser -S nodeuser -u 1001
 RUN chown -R nodeuser:nodejs /app
 
-# Render readable labels on server-generated training documents in dev.
+# Render readable labels on server-generated training documents.
 RUN apk add --no-cache font-dejavu
+
 USER nodeuser
 
 # Cloud Run will automatically bind to the PORT environment variable

@@ -20,8 +20,9 @@ import { SecurityRateLimitService } from '@services/securityRateLimit.service';
 import { HttpError } from '@utils/httpError.util';
 
 export class SessionAuthError extends HttpError {
-  readonly code = 'SESSION_INVALID';
-  constructor(message = 'Session revoked. Please sign in again.') { super(401, message); }
+  constructor(message = 'Session revoked. Please sign in again.', readonly code = 'SESSION_INVALID') {
+    super(401, message);
+  }
 }
 
 const JWT_EXPIRY: string = process.env['JWT_EXPIRY'] || '15m';
@@ -66,10 +67,20 @@ export class TicketsAuthService {
       permissions: scopePermissionsToType(access.permissions as any, vendor.operatorType) };
   }
 
-  static async verifyAndResolveSession(token: string): Promise<any> {
+  static async verifyAndResolveSession(token: string, allowPermitTraining = false): Promise<any> {
     let decoded;
-    try { decoded = this.verifyToken(token); }
-    catch (error: any) { throw new SessionAuthError(error.message); }
+    try { decoded = this.verifyToken(token, allowPermitTraining); }
+    catch (error: any) {
+      if (error instanceof SessionAuthError) throw error;
+      throw new SessionAuthError(error.message);
+    }
+    if (decoded.purpose === 'permit-training') {
+      const buyer = await Buyer.findOne({
+        _id: decoded.trainingId, authVersion: decoded.authVersion, permitTrainingUntil: { $gt: new Date() },
+      }).select('accountRole');
+      if (!buyer) throw new SessionAuthError();
+      return { userType: 'buyer', buyerId: String(buyer._id), role: buyer.accountRole, permitTraining: true };
+    }
     return this.validateSession(decoded);
   }
   /**
@@ -584,10 +595,16 @@ export class TicketsAuthService {
   /**
    * Verify Tickets token
    */
-  static verifyToken(token: string): any {
+  static verifyToken(token: string, allowPermitTraining = false): any {
     try {
       const decoded = jwt.verify(token, JWT_SECRET);
 
+      if (typeof decoded !== 'string' && decoded.app === 'tickets' && decoded.purpose === 'permit-training') {
+        if (!allowPermitTraining) {
+          throw new SessionAuthError('This login is restricted to permit training.', 'SESSION_SCOPE');
+        }
+        return decoded;
+      }
       // Verify it's a Tickets token
       if ((decoded as any).app !== 'tickets' || (decoded as any).purpose) {
         console.error('[TicketsAuth] Token verification failed: Missing or invalid app claim');
@@ -596,6 +613,7 @@ export class TicketsAuthService {
 
       return decoded;
     } catch (error: any) {
+      if (error instanceof SessionAuthError) throw error;
       // Log the actual error for debugging
       console.error('[TicketsAuth] Token verification failed:', {
         error: error.message,

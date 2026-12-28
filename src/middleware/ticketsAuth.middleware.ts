@@ -204,7 +204,7 @@ export const authenticateBuyer = async (
       return;
     }
 
-    const decoded = await TicketsAuthService.verifyAndResolveSession(token);
+    const decoded = await TicketsAuthService.verifyAndResolveSession(token, req.baseUrl === '/api/permits');
     if ((decoded as any).userType !== 'buyer' || !((decoded as any).buyerId || (decoded as any).userPhone)) {
       ApiResponseUtil.unauthorized(res, 'Invalid buyer token');
       return;
@@ -288,7 +288,8 @@ export const authenticateBuyerOrOrganizer = async (
       ApiResponseUtil.unauthorized(res, 'No token provided');
       return;
     }
-    const decoded = await TicketsAuthService.verifyAndResolveSession(token) as any;
+    const decoded = await TicketsAuthService.verifyAndResolveSession(token, (req.baseUrl === '/api/entertainers' && req.method === 'GET' && req.path === '/me') ||
+      (req.baseUrl === '/api/permits' && req.path === '/organizer/training')) as any;
     const isBuyer = decoded.userType === 'buyer' && (decoded.buyerId || decoded.userPhone);
     const isOrganizer =
       (decoded.userType === 'vendor' || decoded.userType === 'sub-user') && decoded.vendorId;

@@ -1,4 +1,4 @@
-import { Schema, model, HydratedDocument, Types } from 'mongoose';
+import mongoose, { ClientSession, Schema, model, HydratedDocument, Types } from 'mongoose';
 import { randomBytes } from 'crypto';
 export const kinds = {
   passport: 'Passport',
@@ -57,6 +57,8 @@ interface CaseData {
   category: string;
   event: string;
   eventId?: string;
+  requestId?: string;
+  organization?: string;
   arrival: string;
   departure: string;
   legal: string;
@@ -81,6 +83,8 @@ const schema = new Schema<CaseData>(
     category: required,
     event: required,
     eventId: String,
+    requestId: { type: String, unique: true, sparse: true },
+    organization: String,
     arrival: required,
     departure: required,
     legal: required,
@@ -130,4 +134,12 @@ const logSchema = new Schema(
   },
   { versionKey: false },
 );
+// This driver's transaction promise resolves to the commit response.
+export async function transact<T>(fn: (session: ClientSession) => Promise<T>): Promise<T> {
+  let result!: T;
+  await mongoose.connection.transaction(async (session) => {
+    result = await fn(session);
+  });
+  return result;
+}
 export const Log = model('PermitAccess', logSchema);
