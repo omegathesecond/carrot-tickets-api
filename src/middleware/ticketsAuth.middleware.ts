@@ -288,7 +288,8 @@ export const authenticateBuyerOrOrganizer = async (
       ApiResponseUtil.unauthorized(res, 'No token provided');
       return;
     }
-    const decoded = await TicketsAuthService.verifyAndResolveSession(token, req.baseUrl === '/api/entertainers' && req.method === 'GET' && req.path === '/me') as any;
+    const decoded = await TicketsAuthService.verifyAndResolveSession(token, (req.baseUrl === '/api/entertainers' && req.method === 'GET' && req.path === '/me') ||
+      (req.baseUrl === '/api/permits' && req.path === '/organizer/training')) as any;
     const isBuyer = decoded.userType === 'buyer' && (decoded.buyerId || decoded.userPhone);
     const isOrganizer =
       (decoded.userType === 'vendor' || decoded.userType === 'sub-user') && decoded.vendorId;

@@ -1,3 +1,5 @@
+import { seedVendorSessionToken } from '@/__tests__/helpers/auth';
+import { seedPublishedEvent } from '@/__tests__/helpers/fixtures';
 import request from 'supertest';
 import { randomBytes } from 'crypto';
 import sharp from 'sharp';
@@ -58,7 +60,7 @@ async function staff(n: number) {
   const role = n === 1 ? 'verifier' : 'officer';
   await Staff.create({
     buyerId: String(person._id),
-    validUntil: new Date(Date.now() + 60000),
+    validUntil: new Date(Date.now() + 300000),
     email,
     phone: '+2687900000' + n,
     active: true,
@@ -207,6 +209,86 @@ it('lets the applicant withdraw and prevents reopening', async () => {
   await post(mine + '/' + c.id, token, { revision: 1, action: 'submit' }).expect(409);
 });
 
+it('limits requests to the event owner and requires artist consent and verification before releasing files', async () => {
+  process.env.R2_PUBLIC_URL = 'https://cdn.example.test';
+  const artist = await Buyer.findOne({ email: 'artist1@example.test' }).orFail();
+  const id = String(artist._id);
+  await Buyer.updateOne(
+    { _id: id },
+    { avatarUrl: 'https://cdn.example.test/buyers/' + id + '/avatar/1796814207471-avatar.jpg' },
+  );
+  const { vendorId, eventId } = await seedPublishedEvent();
+  const org = 'Bearer ' + (await seedVendorSessionToken(vendorId));
+  const path = base + '/organizer/' + id;
+  await get(path, standard).expect(403);
+  await post(path, 'Bearer ' + (await seedVendorSessionToken('another')), { eventId }).expect(403);
+  const listing = (await get(path, org).expect(200)).body.data;
+  const { date } = listing.events[0];
+  await post(path, org, { eventId }).expect(200);
+  await post(path, org, { eventId }).expect(409);
+  const incoming = (await get(mine, token)).body.data.requests[0];
+  expect(incoming.organization).toBe('Fixture ' + vendorId);
+  expect((await get(mine, other)).body.data.requests).toEqual([]);
+  const decline = base + '/requests/' + incoming._id + '/decline';
+  await post(decline, other, {}).expect(409);
+  const draft = { ...data, event: undefined, arrival: date, departure: date, requestId: incoming._id };
+  await post(mine, other, draft).expect(409);
+  const c = (await post(mine, token, draft).expect(200)).body.data;
+  await post(decline, token, {}).expect(409);
+  const m = mine + '/' + c.id,
+    s = cases + '/' + c.id;
+  let revision = 0;
+  const action = async (t: string, action: string, status = 200, kind?: string) => {
+    await post(t === token ? m : s, t, { revision, action, kind }).expect(status);
+    if (status === 200) revision++;
+  };
+  await action(token, 'approve-request', 400);
+  const kinds = ['passport', 'photo', 'clearance'];
+  for (const kind of kinds)
+    await request(app)
+      .post(m + '/files/' + kind)
+      .set('Authorization', token)
+      .field('revision', revision++)
+      .attach('document', pic, 'sample.png')
+      .expect(200);
+  await action(token, 'submit', 403);
+  await get(s, officer).expect(404);
+  await get(s, reviewer).expect(404);
+  await action(token, 'approve-request');
+  const row = (await get(cases, officer)).body.data.items.find((r: any) => r.id === c.id);
+  expect(row.state).toBe('Awaiting verification');
+  expect(row.arrival).toBeUndefined();
+  await action(officer, 'claim', 403);
+  await get(s + '/files/passport', officer).expect(403);
+  await action(reviewer, 'claim');
+  for (const kind of kinds) {
+    await get(s + '/files/' + kind, reviewer).expect(200);
+    await action(reviewer, 'verify', 200, kind);
+  }
+  await action(officer, 'claim');
+  await get(s + '/files/passport', officer).expect(200);
+  await get(m + '/files/passport', org).expect(401);
+  await get(s + '/files/passport', org).expect(401);
+  const statuses = async () => (await get(path, org)).body.data.requests;
+  expect(await statuses()).toEqual([{ eventId, event: incoming.event, date, status: 'Approved' }]);
+  await action(token, 'withdraw');
+  expect((await statuses())[0].status).toBe('Withdrawn');
+  expect(await Vault.countDocuments({ application: c.id })).toBe(0);
+  const another = await seedPublishedEvent();
+  const altOrg = 'Bearer ' + (await seedVendorSessionToken(another.vendorId));
+  await post(path, altOrg, { eventId: another.eventId }).expect(200);
+  const req = (await get(mine, token)).body.data.requests[0];
+  for (const eid of [eventId, another.eventId]) {
+    const existing = (await post(mine, token, { ...draft, eventId: eid, requestId: undefined }).expect(200))
+      .body.data;
+    await post(mine + '/' + existing.id, token, {
+      revision: 0,
+      action: 'link-request',
+      requestId: req._id,
+    }).expect(eid === eventId ? 409 : 200);
+  }
+  expect((await get(path, altOrg)).body.data.requests[0].status).toBe('Pending');
+}, 30000);
 it('keeps training cases scoped to one artist and rejects file uploads and access from live reviewers', async () => {
   const exercise = {
     permitTrainingUntil: new Date(Date.now() + 120000),
@@ -246,7 +328,7 @@ it('keeps training cases scoped to one artist and rejects file uploads and acces
       buyerId: String(user._id),
       email,
       trainingArtist,
-      validUntil: new Date(Date.now() + 60000),
+      validUntil: new Date(Date.now() + 300000),
       active: true,
       role,
       decide: role === 'officer',
@@ -254,6 +336,22 @@ it('keeps training cases scoped to one artist and rejects file uploads and acces
     await post(base + '/staff/code', jwt, { role }).expect(200);
     accounts.push(jwt);
   }
+  const trainer = await Buyer.create({
+    ...exercise,
+    email: 'org@example.test',
+    name: 'Training Events',
+    permitOrganizerTarget: trainingArtist,
+  });
+  const org = 'Bearer ' + BuyerAuthService.signToken(trainer);
+  const path = base + '/organizer/training';
+  await get(path, accounts[0]!).expect(403);
+  await get(path, org).expect(200);
+  await post(path, org, { event: 'Sample', date: data.arrival }).expect(200);
+  const pending = (await get(mine, other)).body.data.requests[0];
+  const decline = base + '/requests/' + pending._id + '/decline';
+  await post(decline, other, {}).expect(200);
+  await post(decline, other, {}).expect(409);
+  expect((await get(path, org)).body.data.requests[0].status).toBe('Declined');
   await get(mine, accounts[0]!).expect(403);
   await post(base + '/staff/code', accounts[0]!, { role: 'officer' }).expect(403);
   expect((await get(mine, token)).body.data.accepting).toBe(false);

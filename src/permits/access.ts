@@ -30,7 +30,7 @@ export async function artist(req: Request): Promise<Actor> {
     trainingArtist,
   };
 }
-export async function accepting(a: Actor) {
+export async function accepting(a: Pick<Actor, 'trainingArtist'>) {
   const group = a.trainingArtist
     ? { trainingArtist: a.trainingArtist }
     : { trainingArtist: { $exists: false } };

@@ -4,7 +4,8 @@ import Joi from 'joi';
 import { asyncHandler, hexId } from '@utils/controllerHelpers.util';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
 import { HttpError } from '@utils/httpError.util';
-import { authenticateBuyer } from '@middleware/ticketsAuth.middleware';
+import { invite, outgoing, declineRequest } from './invitations';
+import { authenticateBuyer, authenticateBuyerOrOrganizer } from '@middleware/ticketsAuth.middleware';
 import { SecurityRateLimitService } from '@services/securityRateLimit.service';
 import { parse } from '@/entertainers/profile';
 import sharp from 'sharp';
@@ -13,7 +14,7 @@ import { signIn, staff, artist, signOut } from './access';
 import { start, queue, actionRule, change, detail, key, normalize, kindRule, view } from './service';
 
 const router = Router();
-router.use(authenticateBuyer);
+
 router.use((_req, res, next) => {
   res.set({
     'Cache-Control': 'private, no-store, max-age=0',
@@ -36,6 +37,8 @@ const route = (f: (r: Request) => Promise<unknown>) =>
       return ApiResponseUtil.success(res, data);
     } catch (error: any) {
       if (error instanceof HttpError) return ApiResponseUtil.error(res, error.message, error.statusCode);
+      if (error?.code === 11000 && error?.keyPattern?.organizer)
+        return ApiResponseUtil.error(res, 'You have already requested documents for this event.', 409);
       if (error?.code === 11000 || error?.name === 'VersionError')
         return ApiResponseUtil.error(
           res,
@@ -51,6 +54,13 @@ const id = (r: Request) => {
   if (!value) throw new HttpError(400, 'Invalid application.');
   return value;
 };
+router.get('/organizer/:artist', authenticateBuyerOrOrganizer, route(outgoing));
+router.post('/organizer/:artist', authenticateBuyerOrOrganizer, route(invite));
+router.use(authenticateBuyer);
+router.post(
+  '/requests/:id/decline',
+  route(async (r) => declineRequest(await artist(r), id(r))),
+);
 router.post(
   '/staff/code',
   route((r) => signIn(r, false)),

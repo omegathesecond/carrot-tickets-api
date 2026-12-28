@@ -1,4 +1,5 @@
-import mongoose, { ClientSession } from 'mongoose';
+import { answer, attachRequest, incoming, localDay } from './invitations';
+import { ClientSession } from 'mongoose';
 import Joi from 'joi';
 import sharp from 'sharp';
 import { Event } from '@models/event.model';
@@ -8,17 +9,9 @@ import { day, parse, text } from '@/entertainers/profile';
 import { today } from '@/entertainers/bookings';
 import { HttpError } from '@utils/httpError.util';
 import { seal, openValue, secretKey } from '@utils/privateValue.util';
-import { Actor, Application, Case, Kind, kinds, Log, Slot, Vault } from './models';
+import { Actor, Application, Case, Kind, kinds, Log, Slot, Vault, transact } from './models';
 import { deny, accepting } from './access';
 
-// This driver's transaction promise resolves to the commit response.
-async function transact<T>(fn: (session: ClientSession) => Promise<T>): Promise<T> {
-  let result!: T;
-  await mongoose.connection.transaction(async (session) => {
-    result = await fn(session);
-  });
-  return result;
-}
 export const key = () => secretKey('PERMIT_DOCUMENT_KEY');
 const encrypt = (s: string, context: string) => seal(Buffer.from(s), context, key()).toString('base64');
 const decrypt = (s: string, context: string) =>
@@ -45,7 +38,11 @@ function scope(a: Actor) {
   return {
     ...independent,
     verifier: { $ne: a.id },
-    $or: [{ officer: a.id }, { state: 'Incoming', officer: null }],
+    $or: [
+      { officer: a.id },
+      { state: 'Incoming', officer: null },
+      { requestId: { $exists: true }, state: { $in: ['Submitted', 'Verifying'] }, officer: null },
+    ],
   };
 }
 async function log(c: Case, a: Actor, action: string, session: ClientSession, slot?: Slot) {
@@ -60,7 +57,10 @@ function summary(c: Case, a: Actor) {
     training: c.training,
     id: String(c._id),
     code: c.code,
-    state: c.state,
+    state: a.role === 'officer' && !mine && c.state !== 'Incoming' ? 'Awaiting verification' : c.state,
+    organization: c.organization,
+    requestId: a.role === 'artist' ? c.requestId : undefined,
+    eventId: a.role === 'artist' ? c.eventId : undefined,
     event: c.event,
     stage: c.stage,
     category: c.category,
@@ -80,6 +80,7 @@ export async function queue(a: Actor) {
   return {
     accepting: a.role === 'artist' ? await accepting(a) : undefined,
     training: !!a.trainingArtist,
+    requests: a.role === 'artist' ? await incoming(a) : undefined,
     items: cases.map((c) => summary(c, a)),
     kinds,
   };
@@ -90,10 +91,11 @@ const creation = Joi.object({
   category: text(100).required(),
   eventId: Joi.string().hex().length(24),
   event: text(140),
+  requestId: Joi.string().hex().length(24),
   arrival: day.required(),
   departure: day.required(),
   consent: Joi.boolean().strict().valid(true).required(),
-}).xor('event', 'eventId');
+}).xor('event', 'eventId', 'requestId');
 export async function start(a: Actor, input: unknown) {
   if (!(await accepting(a))) throw new HttpError(409, 'Applications are not open for this review team.');
   const body = parse(creation, input);
@@ -107,8 +109,7 @@ export async function start(a: Actor, input: unknown) {
       status: { $in: [EventStatus.PUBLISHED, EventStatus.ONGOING] },
     }).select('name eventDate endTime');
     if (!found) throw new HttpError(400, 'Select a published event.');
-    const local = (d: Date) => new Date(d.getTime() + 7200000).toISOString().slice(0, 10);
-    if (body.departure < local(found.eventDate) || body.arrival > local(found.endTime))
+    if (body.departure < localDay(found.eventDate) || body.arrival > localDay(found.endTime))
       throw new HttpError(400, 'Travel dates must overlap the event.');
     event = found.name;
   }
@@ -125,6 +126,7 @@ export async function start(a: Actor, input: unknown) {
       slots: [requested('passport'), requested('photo'), requested('clearance')],
       expires: new Date(Date.now() + 30 * 86400000),
     });
+    if (body.requestId) await attachRequest(a, body.requestId, c, session);
     c.legal = encrypt(a.trainingArtist ? 'Sample Artist' : body.legal, c.id + ':legal');
     await c.save({ session });
     await log(c, a, 'Created with consent', session);
@@ -212,6 +214,8 @@ export async function normalize(bytes: Buffer) {
 const actions = [
   'claim',
   'submit',
+  'link-request',
+  'approve-request',
   'withdraw',
   'verify',
   'request',
@@ -225,6 +229,11 @@ export const actionRule = Joi.object({
   action: Joi.string()
     .valid(...actions)
     .required(),
+  requestId: Joi.string()
+    .hex()
+    .length(24)
+    .lowercase()
+    .when('action', { is: 'link-request', then: Joi.required(), otherwise: Joi.forbidden() }),
   kind: kindRule.optional(),
   note: text(400),
   reference: text(64)
@@ -234,6 +243,7 @@ export const actionRule = Joi.object({
 type Change = {
   action: (typeof actions)[number] | 'upload';
   revision: number;
+  requestId?: string;
   kind?: Kind;
   note?: string;
   reference?: string;
@@ -283,21 +293,35 @@ export async function change(a: Actor, id: string, x: Change) {
           { upsert: true, session },
         );
         break;
-      case 'submit':
+      case 'link-request':
+        if (!owner || c.requestId || c.state !== 'Draft' || !c.eventId || !x.requestId) throw deny();
+        await attachRequest(a, x.requestId, c, session);
+        break;
+      case 'approve-request':
+      case 'submit': {
         if (!owner || !editable(c)) throw deny();
         if (c.slots.some((s) => s.status === 'Requested'))
           throw new HttpError(400, 'Upload all requested documents first.');
+        const requestedConsent = !!c.requestId && c.state === 'Draft';
+        if (requestedConsent !== (x.action === 'approve-request')) throw deny();
+        if (requestedConsent) await answer(a, c, true, session);
         c.submitted = new Date();
         c.state = c.verifier ? 'Verifying' : 'Submitted';
         break;
+      }
       case 'withdraw':
         if (!owner || c.state === 'Approved') throw deny();
+        await answer(a, c, false, session);
         c.state = 'Withdrawn';
         break;
       case 'verify':
         if (!verifier || !slot || slot.status !== 'Received') throw deny();
         if (!(await viewed(slot))) throw new HttpError(409, 'Open this version before verifying it.');
         slot.status = 'Verified';
+        if (c.requestId && c.slots.every((s) => s.status === 'Verified')) {
+          c.state = c.officer ? 'Under review' : 'Incoming';
+          await log(c, a, 'Forwarded to Home Affairs after verification', session);
+        }
         break;
       case 'request':
         if (!review(c, a) || !x.kind || !x.note) throw deny();
@@ -341,7 +365,8 @@ export async function change(a: Actor, id: string, x: Change) {
     if (closed(c)) await Vault.deleteMany({ application: c._id }, { session });
     await c.save({ session });
     await log(c, a, x.action, session, slot);
-    if (!owner && !['verify', 'claim'].includes(x.action))
+    const forwarded = x.action === 'verify' && !review(c, a);
+    if (!owner && (forwarded || !['verify', 'claim'].includes(x.action)))
       await NotificationService.create(
         'buyer',
         c.artist,

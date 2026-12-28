@@ -44,6 +44,7 @@ export interface IBuyer extends Document {
   performer?: Performer;
   /** Provisioned internally. These accounts can only run permit exercises. */
   permitTrainingUntil?: Date;
+  permitOrganizerTarget?: string;
   /** Internal participant profile for a services brand; has no buyer login. */
   sourceVendorId?: Types.ObjectId;
   authVersion: number;
@@ -96,6 +97,7 @@ export interface IBuyer extends Document {
 const buyerSchema = new Schema<IBuyer>(
   {
     accountRole: { type: String, enum: ['user', 'entertainer'], default: 'user', immutable: true },
+    permitOrganizerTarget: { type: String, immutable: true, match: /^[a-f0-9]{24}$/ },
     permitTrainingUntil: { type: Date, immutable: true },
     performer: {
       type: performerSchema,
