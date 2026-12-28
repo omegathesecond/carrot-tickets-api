@@ -350,7 +350,7 @@ export async function getFeed(opts: FeedOpts): Promise<{ items: FeedSlide[]; nex
     ...updates.filter((u) => u.authorType === 'buyer').map((u) => u.authorId),
     ...updates.filter((u) => u.activitySource?.type === 'follow' && u.activitySource.targetType === 'buyer').map((u) => u.activitySource!.targetId),
   ];
-  const buyers = await Buyer.find({ _id: { $in: buyerIds } }).select('username name avatarUrl').lean();
+  const buyers = await Buyer.find({ _id: { $in: buyerIds } }).select('username name avatarUrl accountRole').lean();
   const buyerMap = new Map(buyers.map((b) => [String(b._id), b]));
 
   const experienceProfiles = await MarketProfile.find({ ownerId: { $in: updates.map(u => u.authorId) }, 'experiencePhotos.0': { $exists: true } }).select('ownerId businessName experiencePhotos').lean();
@@ -383,7 +383,7 @@ export async function getFeed(opts: FeedOpts): Promise<{ items: FeedSlide[]; nex
     eventId: u.eventId ? String(u.eventId) : null,
     author: u.authorType === 'vendor'
       ? { type: 'organizer', id: String(u.authorId), name: vendorMap.get(String(u.authorId))?.businessName ?? 'Organizer', avatarUrl: vendorMap.get(String(u.authorId))?.logoUrl ?? null, slug: vendorMap.get(String(u.authorId))?.slug }
-      : { type: 'buyer', id: String(u.authorId), name: buyerMap.get(String(u.authorId))?.name ?? null, username: buyerMap.get(String(u.authorId))?.username ?? null, avatarUrl: buyerMap.get(String(u.authorId))?.avatarUrl ?? null },
+      : { type: 'buyer', accountRole: buyerMap.get(String(u.authorId))?.accountRole, id: String(u.authorId), name: buyerMap.get(String(u.authorId))?.name ?? null, username: buyerMap.get(String(u.authorId))?.username ?? null, avatarUrl: buyerMap.get(String(u.authorId))?.avatarUrl ?? null },
   }));
 
   const eventSlides: FeedSlide[] = events.map((e) => {
