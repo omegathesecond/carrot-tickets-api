@@ -9,6 +9,7 @@ import type { FollowPersonRow } from '@services/follow.service';
 import { OperatorType, VerificationStatus } from '@interfaces/vendor.interface';
 import { FollowService } from '@services/follow.service';
 import { BlockService } from '@services/block.service';
+import { suggestionMutuals } from '@services/suggestionMutuals.service';
 import { GoingService } from '@services/going.service';
 import { seededShuffle } from '@utils/seededShuffle.util';
 import type { SocialActor } from '@utils/socialActor.util';
@@ -157,6 +158,7 @@ export class SuggestionsService {
       actor ? FollowService.followingIds(actor.id, buyer ? 'buyer' : 'organizer', actor.type) : Promise.resolve([] as string[]),
       buyer ? onlineBuyerIds(pageIds) : VendorPresence.distinct('vendorId', { vendorId: { $in: pageIds }, lastSeenAt: { $gt: new Date(Date.now() - PRESENCE_STALE_MS) } }).then((ids) => ids.map(String)),
     ]);
+    const mutuals = await suggestionMutuals(actor, buyer ? 'buyer' : 'organizer', pageIds);
     const followed = new Set(following.map(String));
     const onlineSet = new Set(online);
     const mapped = new Map(rows.map((row: any) => {
@@ -164,7 +166,7 @@ export class SuggestionsService {
       return [id, { id, type: buyer ? 'buyer' : 'organizer', name: buyer ? row.name : row.businessName,
         username: buyer ? row.username : row.slug, avatarUrl: buyer ? row.avatarUrl : row.logoUrl,
         location: buyer ? row.city : row.address?.city, isFollowing: followed.has(id),
-        online: onlineSet.has(id), isNew: !!row.createdAt && Date.now() - new Date(row.createdAt).getTime() < 7 * 86400000 }];
+        mutualConnections: mutuals.get(id) ?? [], online: onlineSet.has(id), isNew: !!row.createdAt && Date.now() - new Date(row.createdAt).getTime() < 7 * 86400000 }];
     }));
     return { people: pageIds.flatMap((id) => mapped.has(id) ? [mapped.get(id)] : []), hasMore: offset + limit < ordered.length };
   }
