@@ -13,12 +13,16 @@ import { findArtist } from '@/entertainers/service';
 import { today } from '@/entertainers/bookings';
 import { parse, day, text } from '@/entertainers/profile';
 import { accepting, deny } from './access';
-import { Actor, Case, transact } from './models';
+import { Actor, Application, Case, permitCode, transact } from './models';
 
 const required = { type: String, required: true };
 const schema = new Schema(
   {
-    artist: required,
+    // Requests share the permit lifecycle and TTL but are never reviewable cases.
+    // The recipient field is distinct from the application's artist and staff assignments.
+    recipient: required,
+    code: permitCode,
+    state: { type: String, enum: ['Invitation'], default: 'Invitation', immutable: true },
     organizer: required,
     organization: required,
     training: { type: Boolean, required: true },
@@ -33,12 +37,15 @@ const schema = new Schema(
   },
   { timestamps: true },
 );
-schema.index({ artist: 1, organizer: 1, eventId: 1 }, { unique: true });
+schema.index(
+  { recipient: 1, organizer: 1, eventId: 1 },
+  { unique: true, partialFilterExpression: { state: 'Invitation' } },
+);
 schema.index({ expires: 1 }, { expireAfterSeconds: 0 });
-export const Invitation = model('PermitDocumentRequest', schema);
-const active = () => ({ expires: { $gt: new Date() } });
+export const Invitation = model('PermitDocumentRequest', schema, Application.collection.name);
+const active = () => ({ state: 'Invitation', expires: { $gt: new Date() } });
 const pending = (a: Actor) => ({
-  artist: a.id,
+  recipient: a.id,
   training: !!a.trainingArtist,
   status: 'Pending',
   ...active(),
@@ -101,7 +108,7 @@ export async function outgoing(req: Request) {
           .sort({ eventDate: 1 })
           .select('name eventDate endTime')
       ).map(eventFields);
-  const requests = await Invitation.find({ artist, organizer, training, ...active() })
+  const requests = await Invitation.find({ recipient: artist, organizer, training, ...active() })
     .select('event eventId date status -_id')
     .sort({ createdAt: -1 })
     .lean();
@@ -142,9 +149,12 @@ export async function invite(req: Request) {
     const expires = new Date(
       Math.min(Date.now() + 30 * 86400000, Date.parse(performance.end + 'T23:59:59+02:00')),
     );
-    await Invitation.create([{ artist, organizer, organization, training, ...performance, expires }], {
-      session,
-    });
+    await Invitation.create(
+      [{ recipient: artist, organizer, organization, training, ...performance, expires }],
+      {
+        session,
+      },
+    );
     await NotificationService.create(
       'buyer',
       artist,
@@ -247,7 +257,7 @@ export async function answer(a: Actor, c: Case, approved: boolean, session: Clie
     {
       _id: c.requestId,
       application: String(c._id),
-      artist: a.id,
+      recipient: a.id,
       training: !!a.trainingArtist,
       ...(approved ? { status: 'Pending', ...active() } : {}),
     },
