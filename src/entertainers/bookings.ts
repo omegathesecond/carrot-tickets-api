@@ -16,6 +16,7 @@ const bookingSchema = new Schema(
     clientName: { type: String, required: true },
     date: { type: String, required: true },
     message: { type: String, required: true },
+    bookingName: { type: String, required: true },
     status: { type: String, enum: ['pending', 'accepted', 'declined'], default: 'pending', required: true },
     response: String,
     rating: { type: Number, min: 1, max: 5 },
@@ -34,7 +35,7 @@ export const Booking = model('EntertainerBooking', bookingSchema);
 
 // Dates are calendar days in Carrot's local time zone (UTC+02:00).
 export const today = () => new Date(Date.now() + 7200000).toISOString().slice(0, 10);
-const requestSchema = Joi.object({ date: day.required(), message: text(1000).required() });
+const requestSchema = Joi.object({ date: day.required(), bookingName: text(150).required(), message: text(1000).required() });
 const responseSchema = Joi.object({
   status: Joi.string().valid('accepted', 'declined').required(),
   response: text(1000).allow('').required(),
@@ -45,7 +46,7 @@ const reviewSchema = Joi.object({
 });
 
 export async function requestBooking(artist: string, actor: SocialActor, input: unknown) {
-  const { date, message } = parse(requestSchema, input);
+  const { date, message, bookingName } = parse(requestSchema, input);
   if (actor.id === artist) throw new HttpError(400, 'You cannot book yourself');
   if (date < today()) throw new HttpError(400, 'Choose a current or future date');
   const person = actor.type === 'buyer' ? await Buyer.findById(actor.id) : null;
@@ -62,7 +63,7 @@ export async function requestBooking(artist: string, actor: SocialActor, input: 
     }).session(session);
     if (!open || (await Booking.exists({ artist, date, status: 'accepted' }).session(session)))
       throw new HttpError(409, 'This date is unavailable');
-    await Booking.create([{ artist, client: actor.id, clientType: actor.type, clientName, date, message }], {
+    await Booking.create([{ artist, client: actor.id, clientType: actor.type, clientName, date, message, bookingName }], {
       session,
     });
     await NotificationService.create(
