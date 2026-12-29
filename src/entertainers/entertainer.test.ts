@@ -1,4 +1,5 @@
 import request from 'supertest';
+import { Types } from 'mongoose';
 import app from '@/app';
 import { connectLedgerTestDb, disconnectTestDb } from '@/__tests__/helpers/mongo';
 import { seedPublishedEvent } from '@/__tests__/helpers/fixtures';
@@ -215,6 +216,29 @@ it('lists the owner’s text and ready media posts without other authors or unfi
   expect(result.body.data.items.some((post: any) => post.id === String(ownText.insertedId) && post.caption === 'My text post' && post.media.length === 0)).toBe(true);
   expect(result.body.data.items.some((post: any) => post.caption === 'Someone else' || post.caption === 'Uploading')).toBe(false);
   expect(result.body.data.items.some((post: any) => post.kind === 'video' && post.media.length > 0)).toBe(true);
+});
+it('orders and paginates a populated owner library by creation time with stable ties', async () => {
+  const authorId = (await Buyer.findById(id).orFail())._id;
+  const timestamp = new Date('2030-01-01T00:00:00.000Z');
+  const older = Array.from({ length: 30 }, (_, i) => ({
+    _id: new Types.ObjectId((1000 + i).toString(16).padStart(24, '0')),
+    authorType: 'buyer', authorId, kind: 'image', caption: `Older ${i}`,
+    media: [], status: 'active', createdAt: timestamp, updatedAt: timestamp,
+  }));
+  const newestId = new Types.ObjectId('000000000000000000000001');
+  await Update.collection.insertMany([...older, {
+    _id: newestId, authorType: 'buyer', authorId, kind: 'image', caption: 'New profile picture',
+    media: [], status: 'active', createdAt: new Date('2031-01-01T00:00:00.000Z'), updatedAt: timestamp,
+  }]);
+  const first = (await request(app).get(base + '/me/library').set('Authorization', auth).expect(200)).body.data;
+  expect(first.items[0].id).toBe(String(newestId));
+  expect(first.items).toHaveLength(24);
+  expect(first.next).toBeTruthy();
+  const second = (await request(app).get(base + '/me/library').query({ before: first.next }).set('Authorization', auth).expect(200)).body.data;
+  const allIds = [...first.items, ...second.items].map((post: any) => post.id);
+  expect(new Set(allIds).size).toBe(allIds.length);
+  expect(older.every((post) => allIds.includes(String(post._id)))).toBe(true);
+  await request(app).get(base + '/me/library').query({ before: 'invalid' }).set('Authorization', auth).expect(400);
 });
 it('enforces availability, booking ownership, single acceptance and completed booking reviews', async () => {
   await setPhoto();

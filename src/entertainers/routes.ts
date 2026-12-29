@@ -94,7 +94,7 @@ router.get(
 );
 router.get(
   '/me/library',
-  owner((req, artist) => library(artist, cursor(req))),
+  owner((req, artist) => library(artist, req.query['before'])),
 );
 router.get(
   '/requests',

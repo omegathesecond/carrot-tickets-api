@@ -11,6 +11,7 @@ import { BlockService } from '@services/block.service';
 import { SocialActor } from '@utils/socialActor.util';
 import { HttpError } from '@utils/httpError.util';
 import { hasUploadedProfilePhoto } from '@utils/profilePhoto.util';
+import { hexId } from '@utils/controllerHelpers.util';
 import { Booking, today } from './bookings';
 import { calendar, details, parse } from './profile';
 
@@ -137,15 +138,30 @@ function postCards(posts: import('@models/update.model').IUpdate[], includeText 
     }) };
   }).filter((post) => includeText || post.media.length > 0);
 }
-export async function library(id: string, before?: string) {
+export async function library(id: string, before?: unknown) {
+  let boundary: { createdAt: Date; id: string } | undefined;
+  if (before !== undefined) {
+    if (typeof before !== 'string') throw new HttpError(400, 'Invalid cursor');
+    const [date, postId, extra] = before.split('|');
+    const createdAt = new Date(date || '');
+    if (Number.isNaN(createdAt.getTime()) || !hexId(postId) || extra !== undefined)
+      throw new HttpError(400, 'Invalid cursor');
+    boundary = { createdAt, id: postId! };
+  }
   const posts = await Update.find({
     authorType: 'buyer', authorId: id, status: 'active', 'activitySource.id': { $exists: false },
-    $or: [{ 'media.status': 'ready' }, { 'media.0': { $exists: false } }],
-    ...(before && { _id: { $lt: before } }),
+    $and: [
+      { $or: [{ 'media.status': 'ready' }, { 'media.0': { $exists: false } }] },
+      ...(boundary ? [{ $or: [
+        { createdAt: { $lt: boundary.createdAt } },
+        { createdAt: boundary.createdAt, _id: { $lt: boundary.id } },
+      ] }] : []),
+    ],
   })
-    .sort({ _id: -1 })
+    .sort({ createdAt: -1, _id: -1 })
     .limit(25);
-  return { items: postCards(posts.slice(0, 24), true), next: posts.length > 24 ? String(posts[23]!._id) : null };
+  const last = posts[23];
+  return { items: postCards(posts.slice(0, 24), true), next: posts.length > 24 && last ? `${last.createdAt.toISOString()}|${last.id}` : null };
 }
 export async function saveDetails(id: string, input: unknown) {
   const { name, city, bio, country, areas, links, experience, categories } = parse(details, input);
