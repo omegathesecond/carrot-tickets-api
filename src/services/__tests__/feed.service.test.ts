@@ -76,8 +76,9 @@ describe('feed.service getFeed', () => {
       expect(index).toBeGreaterThanOrEqual(0);
       expect(post['caption']).toBe(`wide-${index}`);
       expect(post['media']).toEqual(expect.arrayContaining([expect.objectContaining({
-        rawKey: 'k', status: 'ready', image: expect.objectContaining({ url: 'u', width: 1, height: 1 }),
+        status: 'ready', image: expect.objectContaining({ url: 'u', width: 1, height: 1 }),
       })]));
+      expect((post['media'] as any[])[0]).not.toHaveProperty('rawKey');
     }
   });
 

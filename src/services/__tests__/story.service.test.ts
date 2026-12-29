@@ -16,6 +16,8 @@ jest.mock('@utils/updatesR2', () => ({
     rawKey: (ext: string) => `updates/raw/1-abc.${ext}`,
     presignPut: jest.fn().mockResolvedValue('https://r2.example/put?sig=1'),
     publicUrl: (k: string) => `https://cdn.carrottickets.com/${k}`,
+    getObjectBuffer: jest.fn().mockImplementation(() => require('sharp')({ create: { width: 2, height: 2, channels: 3, background: '#ff6600' } }).jpeg().toBuffer()),
+    putImmutableBuffer: jest.fn().mockResolvedValue(undefined),
   },
 }));
 const mockTriggerTranscode = jest.fn().mockResolvedValue(undefined);
@@ -52,7 +54,7 @@ describe('story.service', () => {
       const { story } = await createStory({ actor: { type: 'buyer', id: buyerId() }, kind: 'image', ext: 'jpg', contentType: 'image/jpeg' });
       const out = await finalizeStory(story.id);
       expect(out.media!.status).toBe('ready');
-      expect(out.media!.image?.url).toBe('https://cdn.carrottickets.com/updates/raw/1-abc.jpg');
+      expect(out.media!.image?.url).toMatch(/^https:\/\/cdn\.carrottickets\.com\/updates\/images\/.+\/high\.webp$/);
       expect(mockTriggerTranscode).not.toHaveBeenCalled();
     });
 
@@ -203,9 +205,17 @@ describe('story.service', () => {
       const g = groups[0]!;
       expect(g.isOwn).toBe(false);
       expect(g.seen).toBe(false);
-      expect(g.author).toEqual({ type: 'buyer', id: String(author._id), name: 'Author Buyer', username: null, hasUploadedProfilePhoto: false, avatarUrl: null });
+      expect(g.author).toEqual({ type: 'buyer', id: String(author._id), name: 'Author Buyer', username: null, accountRole: 'user', hasUploadedProfilePhoto: false, avatarUrl: null });
       expect(g.items).toHaveLength(1);
       expect(g.items[0]!.mediaUrl).toContain('.jpg');
+    });
+
+    it('exposes an entertainer account role for profile routing', async () => {
+      const viewer = await seedBuyer('+26878400105');
+      const author = await seedBuyer('+26878400106', { accountRole: 'entertainer', performer: { categories: ['DJ'], country: 'South Africa' } });
+      await seedReadyStory('buyer', String(author._id));
+      const groups = await listForViewer({ type: 'buyer', id: String(viewer._id) });
+      expect(groups.find(group => group.author.id === String(author._id))?.author.accountRole).toBe('entertainer');
     });
 
     it('carries the author\'s username so the client can link to their profile', async () => {
