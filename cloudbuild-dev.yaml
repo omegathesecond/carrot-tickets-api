@@ -15,7 +15,7 @@ steps:
       - carrot-tickets-api-dev
       - --platform=managed
       - --image=${_IMAGE}
-      - --update-env-vars=GROWTH_REWARDS_ENABLED=${_GROWTH_REWARDS_ENABLED}
+      - --update-env-vars=GROWTH_REWARDS_ENABLED=${_GROWTH_REWARDS_ENABLED},PARTNER_HOST=carrot-partners-dev.pages.dev,PARTNER_SUBDOMAIN_PREFIX=dev-p-,PARTNER_BUYER_HOST=dev.carrottickets.com
       - --region=europe-west1
       - --quiet
 substitutions:
