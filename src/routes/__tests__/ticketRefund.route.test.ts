@@ -301,12 +301,55 @@ it('checks cancellation again immediately before transfer', async () => {
   expect(await Ticket.findOne({ ticketId })).toMatchObject({ status: 'sold' });
 });
 
-it('does not disburse unremitted seller cash from Carrot’s account', async () => {
+it('pays a held mixed refund once on the next sweep without requiring seller remittance', async () => {
+  const original = await Ticket.findOne({ ticketId }).orFail();
+  const buyerId = original.buyerId;
+  await Ticket.updateOne({ ticketId }, { price: 20 });
+  await TicketSale.updateOne({ _id: original.saleId }, {
+    fundsCustody: 'vendor', paymentMethod: 'cash', totalAmount: 20, organizerProceeds: 20,
+  });
+  const ticketIds = [ticketId];
+  for (const [fundsCustody, paymentMethod, quantity, price] of [
+    ['reseller', 'cash', 1, 250], ['carrot', 'mtn_momo', 6, 6],
+  ] as const) {
+    const saleId = new mongoose.Types.ObjectId();
+    const tickets = await Ticket.create(Array.from({ length: quantity }, () => ({
+      eventId, vendorId, buyerId, saleId, ticketType: 'General', status: 'sold', price,
+    })));
+    ticketIds.push(...tickets.map(t => t.ticketId));
+    await TicketSale.create({ _id: saleId, eventId, vendorId, buyerId, ticketIds: tickets.map(t => t._id),
+      soldBy: vendorId, soldByType: fundsCustody === 'reseller' ? 'ResellerOperator' : 'Vendor',
+      paymentStatus: 'completed', quantity, paymentMethod, fundsCustody, totalAmount: quantity * price });
+  }
+  await Event.updateOne({ _id: eventId }, { totalRevenue: 306, totalTicketsSold: 8, 'ticketTypes.0.sold': 8 });
   await cancel().expect(200);
-  await TicketSale.updateOne({}, { fundsCustody: 'vendor', paymentMethod: 'cash' });
+  jest.spyOn(TagWithdrawalPayoutService, 'process').mockResolvedValueOnce(undefined);
+  const body = { ...input(), ticketIds, expectedAmount: 30600, expectedPayoutAmount: 30600 };
+  const { body: { data } } = await submit(body).expect(200);
+  await TicketRefundRequest.updateOne({ _id: data.id }, {
+    attempts: 37, nextCheckAt: new Date(0), processingError: 'Carrot has not received these sale funds.',
+  });
+  await TagWithdrawalPayoutService.sweep();
+  await TagWithdrawalPayoutService.sweep();
+  await submit(body).expect(200);
+  expect(YeboPayClient.prototype.sendWithdrawal).toHaveBeenCalledTimes(1);
+  expect(YeboPayClient.prototype.sendWithdrawal).toHaveBeenCalledWith(expect.objectContaining({
+    amount: 306, reference: 'carrot-ticket-refund:' + data.id, withdrawalId: data.id,
+  }));
+  const paid = await TicketRefundRequest.findById(data.id).orFail();
+  expect(paid).toMatchObject({ status: 'paid', providerStatus: 'SUCCEEDED', refundActive: false });
+  expect(paid.processingError).toBeUndefined();
+  expect(await Ticket.countDocuments({ status: 'refunded' })).toBe(8);
+  expect(await TicketSale.countDocuments({ resellerRemitted: true })).toBe(0);
+  expect(await Event.findById(eventId)).toMatchObject({ totalRevenue: 0, totalTicketsSold: 0 });
+});
+
+it('pays a new refund for an organizer POS sale without waiting for remittance', async () => {
+  await cancel().expect(200);
+  await TicketSale.updateOne({}, { fundsCustody: 'vendor', paymentMethod: 'pos_payment' });
   const { body: { data } } = await submit(input()).expect(200);
-  expect(YeboPayClient.prototype.sendWithdrawal).not.toHaveBeenCalled();
-  expect(await TicketRefundRequest.findById(data.id)).toMatchObject({ refundActive: true, processingError: expect.stringMatching(/funds/) });
+  expect(data).toMatchObject({ status: 'paid', payoutAmount: 8050 });
+  expect(YeboPayClient.prototype.sendWithdrawal).toHaveBeenCalledTimes(1);
 });
 
 it('keeps concurrent reservations and staff access isolated in the existing payout collection', async () => {

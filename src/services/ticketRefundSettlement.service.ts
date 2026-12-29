@@ -15,7 +15,7 @@ type RefundRow = InstanceType<typeof TicketRefundRequest>;
 export type RefundAccounting = Awaited<ReturnType<typeof TicketService.recordRefund>>[];
 
 export async function quoteTicketRefund(eventId: string, buyer: IBuyer, session: ClientSession | null,
-  reservation?: RefundRow, checkFunding = false) {
+  reservation?: RefundRow) {
   const event = await Event.findOne({ _id: eventId, status: 'cancelled' }).session(session);
   if (!event) throw new HttpError(409, 'Refunds open when the event is cancelled');
   const active = reservation ? [] : await TicketRefundRequest.distinct('tickets.ticketId', {
@@ -32,8 +32,6 @@ export async function quoteTicketRefund(eventId: string, buyer: IBuyer, session:
     throw new HttpError(409, 'These tickets have different or missing currencies. Contact Carrot support for help.');
   const sales = await TicketSale.find({ _id: { $in: found.map(t => t.saleId) } }).session(session);
   const byId = new Map(sales.map(sale => [String(sale._id), sale]));
-  if (checkFunding && await EventPayout.exists({ eventId, status: 'paid' }).session(session))
-    throw new HttpError(409, 'Organizer already paid. Reconcile the event funds before refunding.');
   const remaining = new Map(sales.map(sale => [String(sale._id), {
     cents: toCents(sale.totalAmount) - toCents(sale.refundedAmount ?? 0),
     count: sale.quantity - (sale.refundedQuantity ?? 0),
@@ -46,9 +44,7 @@ export async function quoteTicketRefund(eventId: string, buyer: IBuyer, session:
     available.cents -= toCents(ticket.price);
     if (--available.count < 0 || available.cents < 0)
       throw new HttpError(409, 'The grouped refund exceeds the remaining sale balance.');
-    if (checkFunding && sale.fundsCustody !== 'carrot' &&
-        !(sale.fundsCustody === 'reseller' && sale.resellerRemitted === true))
-      throw new HttpError(409, 'Carrot has not received these sale funds. Reconcile before paying the refund.');
+    // The buyer is owed the recorded price even if the seller still holds the cash.
     return { ticketId: ticket.ticketId, ticketType: ticket.ticketType, amount: toCents(ticket.price) };
   });
   const amount = tickets.reduce((sum, t) => sum + t.amount, 0);
@@ -58,12 +54,14 @@ export async function quoteTicketRefund(eventId: string, buyer: IBuyer, session:
 
 // Recovery always looks up an accepted transfer first. New sends must
 // revalidate the exact reserved group, even when new tickets arrived later.
-export async function verifyReservedRefund(row: RefundRow, session: ClientSession | null, checkFunding = false) {
+export async function verifyReservedRefund(row: RefundRow, session: ClientSession | null, beforeAutomaticPayment = false) {
   if (!row.buyerId || !row.tickets?.length || row.feeAmount !== 0)
     throw new HttpError(409, 'Missing or invalid ticket reservation');
   const buyer = await Buyer.findById(row.buyerId).session(session);
   if (!buyer) throw new HttpError(409, 'Refund purchaser is unavailable');
-  const data = await quoteTicketRefund(String(row.eventId), buyer, session, row, checkFunding);
+  const data = await quoteTicketRefund(String(row.eventId), buyer, session, row);
+  if (beforeAutomaticPayment && await EventPayout.exists({ eventId: row.eventId, status: 'paid' }).session(session))
+    throw new HttpError(409, 'Organizer already paid. Reconcile the event funds before refunding.');
   const prices = new Map(data.tickets.map(t => [t.ticketId, t.amount]));
   if (row.currency !== data.currency || row.amount !== data.amount || row.payoutAmount !== data.amount ||
       row.tickets.length !== prices.size || row.tickets.some(t => prices.get(t.ticketId) !== t.amount))
