@@ -277,6 +277,7 @@ async function notifyStoryLiked(
 
 export interface StoryViewerDto {
   type: 'buyer' | 'organizer';
+  accountRole?: 'user' | 'entertainer';
   id: string;
   name: string | null;
   username: string | null;
@@ -305,7 +306,7 @@ export async function listViewers(storyId: string, actor: SocialActor): Promise<
   const buyerIds = rows.filter((r) => r.actorType === 'buyer').map((r) => String(r.buyerId));
   const vendorIds = rows.filter((r) => r.actorType === 'vendor').map((r) => String(r.buyerId));
   const [buyers, vendors] = await Promise.all([
-    buyerIds.length ? Buyer.find({ _id: { $in: buyerIds } }).select('name username avatarUrl') : [],
+    buyerIds.length ? Buyer.find({ _id: { $in: buyerIds } }).select('name username avatarUrl accountRole') : [],
     vendorIds.length ? Vendor.find({ _id: { $in: vendorIds } }).select('businessName logoUrl') : [],
   ]);
   const bMap = new Map(buyers.map((b: any) => [String(b._id), b]));
@@ -327,6 +328,7 @@ export async function listViewers(storyId: string, actor: SocialActor): Promise<
     const b = bMap.get(id);
     return {
       type: 'buyer' as const,
+      accountRole: b?.accountRole,
       id,
       name: b?.name ?? null,
       username: b?.username ?? null,
@@ -338,6 +340,7 @@ export async function listViewers(storyId: string, actor: SocialActor): Promise<
 
 export interface StoryLikerDto {
   type: 'buyer' | 'organizer';
+  accountRole?: 'user' | 'entertainer';
   id: string;
   name: string | null;
   username: string | null;
@@ -364,7 +367,7 @@ export async function listLikers(storyId: string, actor: SocialActor): Promise<S
   const buyerIds = rows.filter((r) => r.actorType === 'buyer').map((r) => String(r.buyerId));
   const vendorIds = rows.filter((r) => r.actorType === 'vendor').map((r) => String(r.buyerId));
   const [buyers, vendors] = await Promise.all([
-    buyerIds.length ? Buyer.find({ _id: { $in: buyerIds } }).select('name username avatarUrl') : [],
+    buyerIds.length ? Buyer.find({ _id: { $in: buyerIds } }).select('name username avatarUrl accountRole') : [],
     vendorIds.length ? Vendor.find({ _id: { $in: vendorIds } }).select('businessName logoUrl') : [],
   ]);
   const bMap = new Map(buyers.map((b: any) => [String(b._id), b]));
@@ -386,6 +389,7 @@ export async function listLikers(storyId: string, actor: SocialActor): Promise<S
     const b = bMap.get(id);
     return {
       type: 'buyer' as const,
+      accountRole: b?.accountRole,
       id,
       name: b?.name ?? null,
       username: b?.username ?? null,
