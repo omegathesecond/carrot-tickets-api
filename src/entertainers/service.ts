@@ -128,20 +128,24 @@ export async function profile(b: IBuyer, actor: SocialActor | null, manage = fal
   };
 }
 
-function postCards(posts: import('@models/update.model').IUpdate[]) {
+function postCards(posts: import('@models/update.model').IUpdate[], includeText = false) {
   return posts.map((post) => {
     const dto = UpdateController.dto(post);
     return { ...dto, media: dto.media.filter((item: any) => item.status === 'ready').map((item: any) => {
       const plain = typeof item.toObject === 'function' ? item.toObject() : item;
       return { status: plain.status, ...(plain.image && { image: plain.image }), ...(plain.video && { video: plain.video }) };
     }) };
-  }).filter((post) => post.media.length > 0);
+  }).filter((post) => includeText || post.media.length > 0);
 }
 export async function library(id: string, before?: string) {
-  const posts = await Update.find({ ...media(id), ...(before && { _id: { $lt: before } }) })
+  const posts = await Update.find({
+    authorType: 'buyer', authorId: id, status: 'active', 'activitySource.id': { $exists: false },
+    $or: [{ 'media.status': 'ready' }, { 'media.0': { $exists: false } }],
+    ...(before && { _id: { $lt: before } }),
+  })
     .sort({ _id: -1 })
     .limit(25);
-  return { items: postCards(posts.slice(0, 24)), next: posts.length > 24 ? String(posts[23]!._id) : null };
+  return { items: postCards(posts.slice(0, 24), true), next: posts.length > 24 ? String(posts[23]!._id) : null };
 }
 export async function saveDetails(id: string, input: unknown) {
   const { name, city, bio, country, areas, links, experience, categories } = parse(details, input);

@@ -206,6 +206,16 @@ it('keeps incomplete profiles private and exposes only selected posts and real a
   expect(result.phone).toBeUndefined();
   expect(result.bookings).toBeUndefined();
 });
+it('lists the owner’s text and ready media posts without other authors or unfinished media', async () => {
+  const ownText = await Update.collection.insertOne({ authorType: 'buyer', authorId: (await Buyer.findById(id).orFail())._id, kind: 'image', caption: 'My text post', media: [], status: 'active', createdAt: new Date(), updatedAt: new Date() });
+  const otherBuyer = await Buyer.findOne({ email: 'other@example.test' }).orFail();
+  await Update.collection.insertOne({ authorType: 'buyer', authorId: otherBuyer._id, kind: 'image', caption: 'Someone else', media: [], status: 'active', createdAt: new Date(), updatedAt: new Date() });
+  await Update.collection.insertOne({ authorType: 'buyer', authorId: (await Buyer.findById(id).orFail())._id, kind: 'image', caption: 'Uploading', media: [{ status: 'pending', rawKey: 'private' }], status: 'active', createdAt: new Date(), updatedAt: new Date() });
+  const result = await request(app).get(base + '/me/library').set('Authorization', auth).expect(200);
+  expect(result.body.data.items.some((post: any) => post.id === String(ownText.insertedId) && post.caption === 'My text post' && post.media.length === 0)).toBe(true);
+  expect(result.body.data.items.some((post: any) => post.caption === 'Someone else' || post.caption === 'Uploading')).toBe(false);
+  expect(result.body.data.items.some((post: any) => post.kind === 'video' && post.media.length > 0)).toBe(true);
+});
 it('enforces availability, booking ownership, single acceptance and completed booking reviews', async () => {
   await setPhoto();
   const book = (token: string, date: string) =>
