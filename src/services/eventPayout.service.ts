@@ -102,6 +102,9 @@ export class EventPayoutService {
     admin = false,
     session?: ClientSession,
   ) {
+    // Serialize payout decisions with event cancellation.
+    if (session) await Event.updateOne({ _id: oid(eventId), ...(!admin ? { vendorId: oid(vendorId) } : {}) },
+      { $inc: { __v: 1 } }, { session });
     const event = await Event.findOne({
       _id: oid(eventId),
       ...(!admin ? { vendorId: oid(vendorId) } : {}),
@@ -139,7 +142,8 @@ export class EventPayoutService {
     const breakdown = payoutBreakdown(sales, paid);
     const active = requests.some((r) => r.active);
     const ended = new Date(event.endTime).getTime() < Date.now();
-    const reason = !ended
+    const cancelled = event.status === 'cancelled';
+    const reason = cancelled ? 'This event was cancelled. Funds are reserved for ticket refunds.' : !ended
       ? 'Payouts open after the event ends'
       : legacy
         ? 'Sales are covered by an existing payout period; contact Carrot'
@@ -154,6 +158,7 @@ export class EventPayoutService {
       eventDate: event.eventDate,
       currency: event.currency,
       vendorId: owner,
+      cancelled,
       eligible: !reason,
       ended,
       legacyCovered: !!legacy,
@@ -304,6 +309,7 @@ export class EventPayoutService {
           );
           if (
             current.breakdown.availableBalance < request.amount ||
+            current.cancelled ||
             current.legacyCovered ||
             !current.ended
           ) {

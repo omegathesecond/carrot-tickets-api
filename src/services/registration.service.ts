@@ -1,5 +1,5 @@
 import { registrationColumns } from '@services/registrationExport';
-import { buyerTicketOr } from '@utils/ticketHolder.util';
+import { purchaserScope } from '@utils/ticketHolder.util';
 import { Event } from '@models/event.model';
 import { Ticket } from '@models/ticket.model';
 import { TicketStatus, TicketPdfStatus } from '@interfaces/ticket.interface';
@@ -45,7 +45,7 @@ export class RegistrationService {
     }) {
         if (!buyer._id)
             throw new HttpError(401, 'Please sign in to complete registration');
-        return { $or: [{ buyerId: buyer._id }, { buyerId: { $exists: false }, $or: buyerTicketOr(buyer) }] };
+        return purchaserScope(buyer);
     }
     static async ticket(ticketId: string, buyer: {
         _id?: unknown;

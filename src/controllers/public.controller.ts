@@ -825,6 +825,7 @@ export class PublicController {
       // Transform for public display
       const publicEvent = {
         ...toPublicEventCard(event, { organizer }),
+        cancellationReason: event.cancellationReason,
         isMultiDay: event.isMultiDay,
         cashless: event.cashless,
         tagWithdrawalsEnabled: event.tagWithdrawalsEnabled === true,

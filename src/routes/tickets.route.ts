@@ -411,6 +411,13 @@ router.put(
   TicketsController.unpublishEvent
 );
 
+router.put(
+  '/events/:eventId/cancel',
+  requireTicketsOwner,
+  requireSuperAdminOrPermission(TicketsPermission.PUBLISH_EVENT),
+  TicketsController.cancelEvent
+);
+
 // Organizer withdraws a submission awaiting approval, back to draft. Distinct
 // from /unpublish: scoped to pending_approval only, never overridable by an
 // admin, and blocked (with an explanatory message) once tickets have sold.
@@ -592,12 +599,6 @@ router.get(
   '/sales/:saleId',
   requireTicketsPermission(TicketsPermission.VIEW_SALES),
   TicketsController.getSale
-);
-
-router.post(
-  '/sales/:ticketId/refund',
-  requireTicketsPermission(TicketsPermission.REFUND_TICKET),
-  TicketsController.refundTicket
 );
 
 /**
