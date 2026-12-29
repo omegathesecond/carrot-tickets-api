@@ -137,6 +137,10 @@ export class ScanService {
         };
       }
 
+      if ((event as any)?.status === 'cancelled') {
+        return { valid: false, ticket, event, ticketType, message: 'Event has been cancelled' };
+      }
+
       if (ticket.status === TicketStatus.REFUNDED) {
         return { valid: false, ticket, event, ticketType, message: 'Ticket has been refunded' };
       }
@@ -294,6 +298,13 @@ export class ScanService {
       }
 
       // Check if ticket is cancelled/refunded
+      if ((ticket.eventId as any)?.status === 'cancelled') {
+        if (session) { await session.abortTransaction(); session.endSession(); }
+        const scan = await this.createScanRecord({ ticketId: ticket._id, eventId: ticket.eventId,
+          vendorId: scanVendorId, scannedBy, scannedByType, isValid: false, scanResult: 'cancelled', notes });
+        return { valid: false, ticket, scan, message: 'Event has been cancelled' };
+      }
+
       if (ticket.status === TicketStatus.REFUNDED) {
         if (session) { await session.abortTransaction(); session.endSession(); }
 
@@ -443,6 +454,7 @@ export class ScanService {
       throw new Error('This ticket is for a different event');
     }
 
+    if (await Event.exists({ _id: ticket.eventId, status: 'cancelled' })) throw new Error('Event has been cancelled');
     if (!ScanService.BAND_ELIGIBLE.has(ticket.status)) {
       throw new Error(`Ticket is ${ticket.status}, cannot bind a band`);
     }
@@ -517,6 +529,7 @@ export class ScanService {
       throw new Error('This ticket is for a different event');
     }
 
+    if (await Event.exists({ _id: ticket.eventId, status: 'cancelled' })) throw new Error('Event has been cancelled');
     if (!ScanService.BAND_ELIGIBLE.has(ticket.status)) {
       throw new Error(`Ticket is ${ticket.status}, cannot bind a band`);
     }

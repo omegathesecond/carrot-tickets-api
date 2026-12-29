@@ -2,6 +2,7 @@ import { HttpError } from '@utils/httpError.util';
 import {prepareRegistrations} from '@services/registrationValidation';
 import { type RegistrationInput, type TicketRegistration } from '../registration/form';
 import { Ticket } from '@models/ticket.model';
+import { TicketRefundRequest } from '@models/tagWithdrawalRequest.model';
 import { TicketSale } from '@models/ticketSale.model';
 import { Event } from '@models/event.model';
 import { ITicket, ITicketSale, TicketStatus, PaymentMethod, PaymentStatus, SalesChannel, TicketPdfStatus } from '@interfaces/ticket.interface';
@@ -1173,6 +1174,84 @@ export class TicketService {
     }
   }
 
+  static assertRefundableSale(ticket: ITicket, sale: ITicketSale | null) {
+    if (ticket.status !== TicketStatus.SOLD || ticket.checkedInAt || !(ticket.price > 0) ||
+        !sale || sale.paymentStatus !== PaymentStatus.COMPLETED || !sale.ticketIds.some(id => id.equals(ticket._id)) ||
+        !sale.eventId.equals(ticket.eventId) || !sale.vendorId.equals(ticket.vendorId) ||
+        sale.currency !== ticket.currency || (sale.refundedQuantity ?? 0) >= sale.quantity ||
+        toCents((sale.refundedAmount ?? 0) + ticket.price) > toCents(sale.totalAmount))
+      throw new HttpError(409, 'Only unused paid tickets with a completed sale can be refunded');
+  }
+
+  /** Apply the existing sale and event accounting inside the caller's transaction. */
+  static async recordRefund(ticketId: string, vendorId: string, session: mongoose.ClientSession | null,
+    cancellation?: { eventId: string; amount: number; currency: string }) {
+    // Find ticket
+    const ticket = await Ticket.findOne({
+      ticketId,
+      vendorId
+    }).session(session || null);
+
+    if (!ticket) {
+      throw new Error('Ticket not found');
+    }
+
+    // Check if ticket can be refunded
+    if (ticket.status === TicketStatus.REFUNDED) {
+      throw new Error('Ticket is already refunded');
+    }
+
+    if (ticket.status === TicketStatus.CHECKED_IN) {
+      throw new Error('Cannot refund checked-in ticket');
+    }
+
+    if (ticket.status !== TicketStatus.SOLD) {
+      throw new Error('Only sold tickets can be refunded');
+    }
+
+    // Get sale info
+    const sale = await TicketSale.findById(ticket.saleId).session(session || null);
+    if (!sale) {
+      throw new Error('Sale record not found');
+    }
+
+    const event = await Event.findById(ticket.eventId).session(session);
+    if (cancellation) {
+      if (!session || event?.status !== EventStatus.CANCELLED || String(event._id) !== cancellation.eventId ||
+          toCents(ticket.price) !== cancellation.amount || ticket.currency !== cancellation.currency)
+        throw new HttpError(409, 'Ticket or cancellation changed. Reconcile before confirming payment.');
+      this.assertRefundableSale(ticket, sale);
+    } else if (event?.status === EventStatus.CANCELLED) {
+      throw new HttpError(409, 'Use the ticket refund queue for cancelled events');
+    }
+
+    // Update ticket status
+    ticket.status = TicketStatus.REFUNDED;
+    await ticket.save(session ? { session } : undefined);
+
+    // Record the refund on the sale. The sale stays COMPLETED — the money
+    // was collected — and analytics read totalAmount − refundedAmount /
+    // quantity − refundedQuantity, so this is what makes revenue, cash and
+    // tickets-sold figures drop with the ticket.
+    sale.refundedQuantity = (sale.refundedQuantity ?? 0) + 1;
+    sale.refundedAmount = round2((sale.refundedAmount ?? 0) + ticket.price);
+    await sale.save(session ? { session } : undefined);
+
+    // Update event stats
+    if (event) {
+      const ticketTypeObj = event.ticketTypes.find(tt => tt.name === ticket.ticketType);
+      if (ticketTypeObj) {
+        ticketTypeObj.sold -= 1;
+        ticketTypeObj.available = ticketTypeObj.quantity - ticketTypeObj.sold;
+      }
+      event.totalTicketsSold -= 1;
+      event.totalRevenue = round2(event.totalRevenue - ticket.price);
+      await event.save(session ? { session } : undefined);
+    }
+
+    return { ticket, sale };
+  }
+
   /**
    * Refund ticket
    */
@@ -1184,60 +1263,7 @@ export class TicketService {
     const session = await this.startSessionSafely();
 
     try {
-      // Find ticket
-      const ticket = await Ticket.findOne({
-        ticketId,
-        vendorId
-      }).session(session || null);
-
-      if (!ticket) {
-        throw new Error('Ticket not found');
-      }
-
-      // Check if ticket can be refunded
-      if (ticket.status === TicketStatus.REFUNDED) {
-        throw new Error('Ticket is already refunded');
-      }
-
-      if (ticket.status === TicketStatus.CHECKED_IN) {
-        throw new Error('Cannot refund checked-in ticket');
-      }
-
-      if (ticket.status !== TicketStatus.SOLD) {
-        throw new Error('Only sold tickets can be refunded');
-      }
-
-      // Get sale info
-      const sale = await TicketSale.findById(ticket.saleId).session(session || null);
-      if (!sale) {
-        throw new Error('Sale record not found');
-      }
-
-      // Update ticket status
-      ticket.status = TicketStatus.REFUNDED;
-      await ticket.save(session ? { session } : undefined);
-
-      // Record the refund on the sale. The sale stays COMPLETED — the money
-      // was collected — and analytics read totalAmount − refundedAmount /
-      // quantity − refundedQuantity, so this is what makes revenue, cash and
-      // tickets-sold figures drop with the ticket.
-      sale.refundedQuantity = (sale.refundedQuantity ?? 0) + 1;
-      sale.refundedAmount = (sale.refundedAmount ?? 0) + ticket.price;
-      await sale.save(session ? { session } : undefined);
-
-      // Update event stats
-      const event = await Event.findById(ticket.eventId).session(session || null);
-      if (event) {
-        const ticketTypeObj = event.ticketTypes.find(tt => tt.name === ticket.ticketType);
-        if (ticketTypeObj) {
-          ticketTypeObj.sold -= 1;
-          ticketTypeObj.available = ticketTypeObj.quantity - ticketTypeObj.sold;
-        }
-        event.totalTicketsSold -= 1;
-        event.totalRevenue -= ticket.price;
-        await event.save(session ? { session } : undefined);
-      }
-
+      const { ticket, sale } = await this.recordRefund(ticketId, vendorId, session);
       if (session) {
         await session.commitTransaction();
       }
@@ -1648,7 +1674,7 @@ export class TicketService {
       // matches the same way tickets are written at purchase.
       const normalized = normalizePhone(phone);
       const tickets = await Ticket.find({ customerPhone: normalized })
-        .populate('eventId', 'name venue eventDate startTime endTime posterUrl')
+        .populate('eventId', 'name venue eventDate startTime endTime posterUrl status cancellationReason currency')
         .sort({ createdAt: -1 })
         .lean();
       return tickets;
@@ -1675,15 +1701,29 @@ export class TicketService {
   ): Promise<ITicket[]> {
     try {
       const tickets = await Ticket.find({ $or: buyerTicketOr(buyer) })
-        .populate('eventId', 'name venue eventDate startTime endTime posterUrl')
+        .populate('eventId', 'name venue eventDate startTime endTime posterUrl status cancellationReason currency')
         .sort({ createdAt: -1 })
         .lean();
+      // One indexed read for all cancelled events in the account. Keep
+      // destinations, tracking secrets and processor details out of My Tickets.
+      const cancelled = tickets.filter(t => (t.eventId as any)?.status === EventStatus.CANCELLED);
+      const claims = cancelled.length && buyer._id ? await TicketRefundRequest.find({
+        buyerId: buyer._id, 'tickets.ticketId': { $in: cancelled.map(t => t.ticketId) },
+      }).select('tickets amount currency status rejectionReason paymentReference').sort({ createdAt: 1 }).lean() : [];
+      const latest = new Map(claims.flatMap(({ _id, tickets, amount, currency, status, rejectionReason, paymentReference }) =>
+        tickets.map(t => [t.ticketId, { id: String(_id), amount, currency, status, rejectionReason, paymentReference }] as const)));
       // A delivery contact may view the ticket, but an account-owned ticket's
       // private registration belongs only to its authenticated purchaser.
       return tickets.map(ticket => {
         if (ticket.registration && ticket.buyerId && String(ticket.buyerId) !== String(buyer._id)) {
           const { registration, ...deliveryTicket } = ticket;
-          return deliveryTicket;
+          return { ...deliveryTicket, canRequestRefund: false };
+        }
+        if ((ticket.eventId as any)?.status === EventStatus.CANCELLED) {
+          const purchaser = !ticket.buyerId || String(ticket.buyerId) === String(buyer._id);
+          return { ...ticket, refund: latest.get(ticket.ticketId), canRequestRefund: purchaser &&
+            ticket.status === TicketStatus.SOLD && ticket.price > 0 && !ticket.checkedInAt &&
+            (!latest.has(ticket.ticketId) || latest.get(ticket.ticketId)?.status === 'rejected') };
         }
         return ticket;
       });

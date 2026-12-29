@@ -21,6 +21,7 @@ import { SalesStatementController } from '@controllers/salesStatement.controller
 import { TicketPdfController } from '@controllers/ticketPdf.controller';
 import {
   authenticateTickets,
+  requireTicketsOwner,
   requireTicketsPermission,
   requireSuperAdmin,
   requireSuperAdminOrPermission,
@@ -397,6 +398,13 @@ router.put(
   '/events/:eventId/unpublish',
   requireTicketsPermission(TicketsPermission.PUBLISH_EVENT),
   TicketsController.unpublishEvent
+);
+
+router.put(
+  '/events/:eventId/cancel',
+  requireTicketsOwner,
+  requireSuperAdminOrPermission(TicketsPermission.PUBLISH_EVENT),
+  TicketsController.cancelEvent
 );
 
 // Organizer withdraws a submission awaiting approval, back to draft. Distinct

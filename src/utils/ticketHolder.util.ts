@@ -50,6 +50,15 @@ export function buyerTicketOr(buyer: { _id?: unknown; phone?: string; email?: st
   return or;
 }
 
+/**
+ * Narrower scope for actions on a purchase. A delivery contact cannot edit
+ * registration or request money for someone else's account-owned ticket.
+ */
+export function purchaserScope(buyer: { _id?: unknown; phone?: string; email?: string }) {
+  if (!buyer._id) throw new Error('A purchaser account is required');
+  return { $or: [{ buyerId: buyer._id }, { buyerId: { $exists: false }, $or: buyerTicketOr(buyer) }] };
+}
+
 /** Buyer-aware live-ticket-holder check (SOLD or CHECKED_IN), matching by id/phone/email. */
 export async function isTicketHolderForBuyer(
   eventId: string,
