@@ -162,13 +162,17 @@ describe('after-event disbursement API client', () => {
     http = jest.spyOn(global, 'fetch');
   });
   afterEach(() => { process.env = { ...env }; jest.restoreAllMocks(); });
-  it('sends the agreed net amount, own-account requirement and stable reference as a standard API request', async () => {
+  it.each([
+    ['after_event_withdrawal', 'carrot-tag-withdrawal:withdrawal-1'],
+    ['cancelled_event_refund', 'carrot-ticket-refund:withdrawal-1'],
+  ] as const)('sends the correct metadata, amount, channel and stable reference for %s', async (purpose, reference) => {
     http.mockResolvedValue(response(201, { success: true, data: result }));
-    await new YeboPayClient().sendWithdrawal({ withdrawalId: 'withdrawal-1', eventId: 'event-1', amount: 120.95, msisdn: '+26878422613', reference: 'carrot-tag-withdrawal:withdrawal-1' });
+    await new YeboPayClient().sendWithdrawal({ purpose, withdrawalId: 'withdrawal-1', eventId: 'event-1', amount: 120.95, msisdn: '+26878422613', reference });
     const [url, options] = http.mock.calls[0]!;
     expect(url).toBe('https://api.yebopay.app/v1/disbursements');
-    expect(options.headers).toMatchObject({ 'Idempotency-Key': 'carrot-tag-withdrawal:withdrawal-1', 'x-api-key': LIVE_KEY });
+    expect(options.headers).toMatchObject({ 'Idempotency-Key': reference, 'x-api-key': LIVE_KEY });
     const body = JSON.parse(options.body);
+    expect(body.metadata).toEqual({ source: 'carrot_tickets', purpose, withdrawal_id: 'withdrawal-1', event_id: 'event-1' });
     expect(body).toMatchObject({ amount: 120.95, currency: 'SZL', own_channel_only: true, operator_callback_url: 'https://api.carrottickets.com/api/momo/disbursements/callback' });
     expect(body).not.toHaveProperty('feeAmount');
     expect(body).not.toHaveProperty('walletBalance');
@@ -181,7 +185,7 @@ describe('after-event disbursement API client', () => {
   });
   it('refuses a live payout if a sandbox key is bound', async () => {
     process.env['YEBOPAY_API_KEY'] = TEST_KEY;
-    await expect(new YeboPayClient().sendWithdrawal({ withdrawalId: 'w', eventId: 'e', amount: 1, msisdn: '+26878422613', reference: 'r' })).rejects.toThrow('not configured');
+    await expect(new YeboPayClient().sendWithdrawal({ purpose: 'after_event_withdrawal', withdrawalId: 'w', eventId: 'e', amount: 1, msisdn: '+26878422613', reference: 'r' })).rejects.toThrow('not configured');
     expect(http).not.toHaveBeenCalled();
   });
   it('refuses missing fee credit before reserving a balance', async () => {

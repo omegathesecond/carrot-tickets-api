@@ -6,14 +6,12 @@ import { EventTag } from '@models/eventTag.model';
 import { Wallet, withdrawalAllowed, withdrawalBlockedMessage } from '@models/wallet.model';
 import { TagWithdrawalRequest, TicketRefundRequest, TagWithdrawalStatus } from '@models/tagWithdrawalRequest.model';
 import { completeTagWithdrawal, releaseTagWithdrawal } from './tagWithdrawalSettlement.service';
-import { TagWithdrawalPayoutService, isAutomaticMtnWithdrawal } from './tagWithdrawalPayout.service';
+import { TagWithdrawalPayoutService, initialPayoutState } from './tagWithdrawalPayout.service';
 import { assertValidBandUid } from '@utils/bandUid.util';
 import { HttpError } from '@utils/httpError.util';
 import { encryptOperatorPin, decryptOperatorPin } from '@utils/operatorPinEncryption.util';
 import { validateTagWithdrawalInput, TagWithdrawalDetails } from '@utils/tagWithdrawalDetails.util';
-
-import { TicketService } from './ticket.service';
-import { ShareEarnService } from './shareEarn.service';
+import { completeTicketRefund, reversePaidReferrals, RefundAccounting } from './ticketRefundSettlement.service';
 
 export const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 export const oid = (value: string) => {
@@ -27,17 +25,19 @@ function uid(value: string) {
 
 /** Public responses never contain destinations, contact details, ciphertext or staff identities. */
 export function publicTagWithdrawal(row: any) {
+  const noun = row.tickets?.length ? 'refund' : 'withdrawal';
   return { id: String(row._id), eventName: row.eventName, bandUid: row.bandUid, tickets: row.tickets,
     amount: row.amount, feeAmount: row.feeAmount, payoutAmount: row.payoutAmount, currency: row.currency, method: row.method,
     status: row.manualHandoffAt && row.status === 'pending' ? 'processing' : row.status,
     createdAt: row.createdAt, paidAt: row.paidAt, paymentReference: row.paymentReference,
-    rejectionReason: row.automation && row.status === 'rejected'
-      ? 'We couldn’t complete this withdrawal. Please contact Carrot support using your tracking link.' : row.rejectionReason,
+    rejectionReason: row.automation && !row.manualHandoffAt && row.status === 'rejected'
+      ? `We couldn’t complete this ${noun}. Please contact Carrot support using your tracking link.` : row.rejectionReason,
     automation: row.automation,
     statusMessage: row.status === 'processing' && row.processingError
-      ? 'This is taking a little longer. We’re checking your withdrawal. You don’t need to submit it again.'
+      ? `This is taking a little longer. We’re checking your ${noun}. You don’t need to submit it again.`
       : row.manualHandoffAt && row.status !== 'paid' && row.status !== 'rejected'
-      ? 'Your withdrawal is being processed. We’ll update this page when it’s complete.'
+      ? row.tickets?.length ? 'The automatic payment failed. Our team is processing your refund. You don’t need to submit it again.'
+        : 'Your withdrawal is being processed. We’ll update this page when it’s complete.'
       : undefined };
 }
 
@@ -91,7 +91,7 @@ export class TagWithdrawalService {
     if (existing) return existing;
     if (await TagWithdrawalRequest.exists({ eventId, bandUid }))
       throw new HttpError(409, 'A withdrawal has already been requested for this tag. Use your tracking link or contact Carrot support.');
-    const automatic = isAutomaticMtnWithdrawal(value);
+    const state = initialPayoutState(value, actor);
     const requestId = new mongoose.Types.ObjectId();
     const destination = payoutDetails(value, requestId, 'tag-withdrawal');
     // init() retains startup failures even after the connection recovers.
@@ -119,9 +119,7 @@ export class TagWithdrawalService {
         if (quote.payoutAmount !== value.expectedPayoutAmount) throw new HttpError(409, 'Withdrawal fee changed. Check your tag again before requesting');
         await TagWithdrawalRequest.create([{ _id: requestId, walletId: wallet._id, eventId, eventName: event.name,
           bandUid, amount: wallet.balance, feeAmount: quote.feeAmount, payoutAmount: quote.payoutAmount, currency: wallet.currency, ...destination,
-          trackingHash, inputHash, status: automatic ? 'processing' : 'pending', active: true,
-          ...(automatic ? { automation: 'yebopay_mtn', nextCheckAt: new Date(), processingBy: 'yebopay' } : {}),
-          history: [{ status: automatic ? 'processing' : 'pending', at: new Date(), by: actor }] }], { session });
+          trackingHash, inputHash, ...state }], { session });
       });
     } catch (error: any) {
       if (error.code === 11000 || error instanceof HttpError && error.statusCode === 409) {
@@ -133,7 +131,7 @@ export class TagWithdrawalService {
     } finally { await session.endSession(); }
     // The durable row is committed before any external transfer. A crash or a
     // lost HTTP response is recovered by the sweep with the SAME reference.
-    if (automatic) await TagWithdrawalPayoutService.process(String(requestId));
+    if (state.automation) await TagWithdrawalPayoutService.process(String(requestId));
     return publicTagWithdrawal(await TagWithdrawalRequest.findById(requestId));
   }
 
@@ -165,13 +163,15 @@ export class TagWithdrawalService {
     if (status === 'rejected' && (!reason || reason.length > 1000)) throw new HttpError(400, 'Enter a rejection reason');
     const session = await mongoose.startSession();
     try {
-      const applied: Awaited<ReturnType<typeof TicketService.recordRefund>>[] = [];
+      const applied: RefundAccounting = [];
       await session.withTransaction(async () => {
         applied.length = 0;
         const row = await model.findById(oid(id)).session(session);
         if (!row) throw new HttpError(404, 'Withdrawal request not found');
         const event = await Event.findOne({ _id: row.eventId, ...(vendorId !== null ? { vendorId: oid(vendorId) } : {}) }).session(session);
         if (!event) throw new HttpError(404, 'Withdrawal request not found');
+        if (model === TicketRefundRequest && event.status !== 'cancelled')
+          throw new HttpError(409, 'Ticket refunds are only available for cancelled events');
         if (!row.canonical) throw new HttpError(409, 'This duplicate request was merged into the original withdrawal. Open the original request.');
         if (row.automation && !row.manualHandoffAt) throw new HttpError(409, 'This withdrawal is managed by YeboPay. Check the transfer status before taking any action.');
         // Replaying the same payment reference is safe; conflicting decisions are not.
@@ -183,14 +183,7 @@ export class TagWithdrawalService {
           : !['pending', 'processing'].includes(row.status) || row.status === 'processing' && row.processingBy !== actor)
           throw new HttpError(409, 'This request changed or is assigned to another person; refresh it');
         if (model === TicketRefundRequest && status === 'paid') {
-          if (!row.tickets?.length || row.tickets.reduce((sum, t) => sum + t.amount, 0) !== row.payoutAmount)
-            throw new HttpError(409, 'Refund total differs from the selected tickets');
-          for (const ticket of row.tickets) {
-            applied.push(await TicketService.recordRefund(ticket.ticketId, String(event.vendorId), session,
-              { eventId: String(row.eventId), amount: ticket.amount, currency: row.currency }));
-          }
-          row.paymentReference = reference;
-          row.paidAt = new Date();
+          await completeTicketRefund(row, reference!, session, applied);
         } else if (model === TicketRefundRequest && status === 'rejected') {
           row.rejectionReason = reason;
         } else if (status === 'paid') {
@@ -203,7 +196,7 @@ export class TagWithdrawalService {
         row.history.push({ status, at: new Date(), by: actor, ...(status === 'rejected' ? { note: reason! } : {}) });
         await row.save({ session });
       });
-      for (const { sale, ticket } of applied) await ShareEarnService.reverseReferralForRefund(sale, ticket);
+      await reversePaidReferrals(applied);
     } finally { await session.endSession(); }
     return model.findById(oid(id));
   }

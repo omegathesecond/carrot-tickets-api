@@ -31,7 +31,6 @@ import {
   cashlessRequestSchema,
   eventQuerySchema,
   sellTicketSchema,
-  refundTicketSchema,
   ticketSalesQuerySchema,
   ticketSalesExportQuerySchema,
   validateTicketSchema,
@@ -1150,34 +1149,6 @@ export class TicketsController {
     } catch (error: any) {
       console.error('Get sale error:', error);
       ApiResponseUtil.error(res, error.message || 'Failed to fetch sale', 404);
-    }
-  }
-
-  /**
-   * Sales: Refund ticket
-   */
-  static async refundTicket(req: Request, res: Response): Promise<any> {
-    try {
-      const ticketsUser = (req as any).ticketsUser;
-      const { ticketId } = req.params;
-
-      // Validate input
-      const { error, value } = refundTicketSchema.validate(req.body);
-      if (error) {
-        ApiResponseUtil.error(res, error.details[0]?.message || 'Validation error', 400);
-        return;
-      }
-
-      const ticket = await TicketService.refundTicket(
-        ticketId as string,
-        ticketsUser.vendorId as string,
-        value.reason
-      );
-
-      ApiResponseUtil.success(res, ticket, 'Ticket refunded successfully');
-    } catch (error: any) {
-      console.error('Refund ticket error:', error);
-      ApiResponseUtil.error(res, error.message || 'Failed to refund ticket');
     }
   }
 

@@ -1221,8 +1221,13 @@ export class TicketService {
           toCents(ticket.price) !== cancellation.amount || ticket.currency !== cancellation.currency)
         throw new HttpError(409, 'Ticket or cancellation changed. Reconcile before confirming payment.');
       this.assertRefundableSale(ticket, sale);
-    } else if (event?.status === EventStatus.CANCELLED) {
-      throw new HttpError(409, 'Use the ticket refund queue for cancelled events');
+    } else {
+      // Historical refund fixtures are only used by analytics tests and
+      // the isolated growth-wallet seed. Live refunds always need a reservation.
+      const fixture = process.env['NODE_ENV'] === 'test' ||
+        (process.env['NODE_ENV'] === 'development' && mongoose.connection.name === 'carrot-tickets-dev');
+      if (!fixture || event?.status === EventStatus.CANCELLED)
+        throw new HttpError(409, 'Use the ticket refund queue for cancelled events');
     }
 
     // Update ticket status
@@ -1252,9 +1257,7 @@ export class TicketService {
     return { ticket, sale };
   }
 
-  /**
-   * Refund ticket
-   */
+  /** Seed historical accounting fixtures. Never used by a payout or HTTP handler. */
   static async refundTicket(
     ticketId: string,
     vendorId: string,

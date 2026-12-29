@@ -590,12 +590,6 @@ router.get(
   TicketsController.getSale
 );
 
-router.post(
-  '/sales/:ticketId/refund',
-  requireTicketsPermission(TicketsPermission.REFUND_TICKET),
-  TicketsController.refundTicket
-);
-
 /**
  * Entry Scanning Routes
  */

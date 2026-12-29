@@ -531,15 +531,6 @@ export const sellTicketSchema = Joi.object({
   })
 }).or('items', 'ticketTypeId');
 
-export const refundTicketSchema = Joi.object({
-  reason: Joi.string()
-    .optional()
-    .max(500)
-    .messages({
-      'string.max': 'Reason cannot exceed 500 characters'
-    })
-});
-
 /**
  * Query for GET /tickets/export/sales.
  *

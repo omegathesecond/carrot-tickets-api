@@ -51,6 +51,8 @@ function payoutSchema(refund: boolean) {
   }, { timestamps: true });
   schema.index({ status: 1, createdAt: -1 });
   schema.index({ eventId: 1, createdAt: -1 });
+  schema.index({ automation: 1, active: 1, nextCheckAt: 1 });
+  schema.index({ disbursementId: 1 }, { unique: true, partialFilterExpression: { disbursementId: { $type: 'string' } } });
   return schema;
 }
 
@@ -64,6 +66,4 @@ const schema = payoutSchema(false);
 schema.index({ walletId: 1 }, { unique: true, partialFilterExpression: { active: true } });
 schema.index({ walletId: 1 }, { name: 'one_tag_withdrawal_per_wallet', unique: true, partialFilterExpression: { canonical: true } });
 schema.index({ walletId: 1, clientTxnId: 1 }, { unique: true });
-schema.index({ automation: 1, active: 1, nextCheckAt: 1 });
-schema.index({ disbursementId: 1 }, { unique: true, partialFilterExpression: { disbursementId: { $type: 'string' } } });
 export const TagWithdrawalRequest = model('TagWithdrawalRequest', schema);
