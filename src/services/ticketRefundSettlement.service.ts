@@ -19,7 +19,7 @@ export async function quoteTicketRefund(eventId: string, buyer: IBuyer, session:
   const event = await Event.findOne({ _id: eventId, status: 'cancelled' }).session(session);
   if (!event) throw new HttpError(409, 'Refunds open when the event is cancelled');
   const active = reservation ? [] : await TicketRefundRequest.distinct('tickets.ticketId', {
-    eventId: event._id, active: true, buyerId: buyer._id,
+    eventId: event._id, refundActive: true, buyerId: buyer._id,
   }).session(session);
   const found = await Ticket.find({
     eventId: event._id, vendorId: event.vendorId, ...purchaserScope(buyer),

@@ -17,7 +17,9 @@ export class TicketRefundService {
 
   static async request(input: unknown, buyer: IBuyer) {
     const value = validateTagWithdrawalInput(input, 'ticketIds');
-    const clientTxnId = value.clientTxnId;
+    // Wallet requests already enforce uniqueness on (walletId, clientTxnId).
+    // Namespace the key by buyer for wallet-less payouts.
+    const clientTxnId = hash(String(buyer._id) + ':' + value.clientTxnId);
     const trackingHash = hash(value.trackingToken);
     const inputHash = hash(JSON.stringify({ ...value, buyerId: String(buyer._id) }));
     const replay = async () => {
@@ -30,7 +32,7 @@ export class TicketRefundService {
     if (existing) return existing;
     const id = new mongoose.Types.ObjectId();
     const state = initialPayoutState(value, String(buyer._id));
-    const destination = payoutDetails(value, id, 'ticket-refund');
+    const destination = payoutDetails({ ...value, clientTxnId }, id, 'ticket-refund');
     await TicketRefundRequest.createIndexes();
     const session = await mongoose.startSession();
     try {

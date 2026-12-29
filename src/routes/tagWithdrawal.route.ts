@@ -6,7 +6,7 @@ import { authenticateTickets, requireTicketsOwner, requireSuperAdminOrPermission
 import { TagWithdrawalService } from '@services/tagWithdrawal.service';
 import { resolvePlanParticipant } from '@utils/planParticipant.util';
 import { TicketRefundService } from '@services/ticketRefund.service';
-import { TagWithdrawalRequest, TicketRefundRequest, TAG_WITHDRAWAL_STATUSES } from '@models/tagWithdrawalRequest.model';
+import { TagWithdrawalRequest, TicketRefundRequest, reviewScope, TAG_WITHDRAWAL_STATUSES } from '@models/tagWithdrawalRequest.model';
 import { SecurityRateLimitService, SecurityRateLimitError } from '@services/securityRateLimit.service';
 import { ApiResponseUtil } from '@utils/apiResponse.util';
 import { HttpError } from '@utils/httpError.util';
@@ -116,7 +116,7 @@ function registerReviewRoutes(router: Router, model: typeof TagWithdrawalRequest
       page: Joi.number().integer().min(1).default(1),
     }).unknown(false).validate(req.query);
     if (error) throw new HttpError(400, 'Invalid withdrawal filters');
-    const query: any = { ...await eventScope(req, value.eventId), canonical: true };
+    const query: any = { ...await eventScope(req, value.eventId), ...reviewScope(model) };
     if (value.status) query.status = value.status;
     if (value.search) {
       const text = escapeSearch(value.search);
@@ -135,7 +135,7 @@ function registerReviewRoutes(router: Router, model: typeof TagWithdrawalRequest
     // Return only events with withdrawal requests visible to this caller.
     // Search/group/limit happen in MongoDB; no client-side event scan is needed.
     const events = await model.aggregate([
-      { $match: { ...scope, canonical: true, ...(value.search ? { eventName: { $regex: escapeSearch(value.search), $options: 'i' } } : {}) } },
+      { $match: { ...scope, ...reviewScope(model), ...(value.search ? { eventName: { $regex: escapeSearch(value.search), $options: 'i' } } : {}) } },
       { $group: { _id: '$eventId', name: { $first: '$eventName' } } },
       { $sort: { name: 1, _id: 1 } },
       { $limit: 20 },

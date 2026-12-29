@@ -2,7 +2,7 @@ import express from 'express';
 import request from 'supertest';
 import mongoose from 'mongoose';
 import { randomBytes, randomUUID } from 'crypto';
-import { publicTicketRefundRoutes, adminTicketRefundRoutes } from '../tagWithdrawal.route';
+import { publicTicketRefundRoutes, adminTicketRefundRoutes, adminTagWithdrawalRoutes } from '../tagWithdrawal.route';
 import tickets from '../tickets.route';
 import { connectLedgerTestDb, clearTestDb, disconnectTestDb } from '../../__tests__/helpers/mongo';
 import { seedVendorSessionToken, signBuyerSessionToken } from '../../__tests__/helpers/auth';
@@ -23,6 +23,7 @@ const app = express();
 app.use(express.json());
 app.use('/public', publicTicketRefundRoutes);
 app.use('/admin', adminTicketRefundRoutes);
+app.use('/tags', adminTagWithdrawalRoutes);
 app.use('/tickets', tickets);
 const vendorId = String(new mongoose.Types.ObjectId());
 const phone = '+26878422613';
@@ -199,7 +200,7 @@ it('groups multiple tickets into one payment and prevents any overlapping claim'
   await decide(data.id, 'paid', payment).expect(409);
   expect(await Ticket.countDocuments({ status: 'refunded' })).toBe(0);
   expect(await Event.findById(eventId)).toMatchObject({ totalRevenue: 130.5, totalTicketsSold: 2 });
-  expect(await TicketRefundRequest.findById(data.id)).toMatchObject({ status: 'processing', active: true });
+  expect(await TicketRefundRequest.findById(data.id)).toMatchObject({ status: 'processing', refundActive: true });
   await Ticket.updateOne({ ticketId: changed.ticketId }, { price: changed.amount / 100 });
   await decide(data.id, 'paid', payment).expect(200);
   await decide(data.id, 'paid', payment).expect(200);
@@ -250,7 +251,7 @@ it('recovers a lost send response by reference on the sweep without a second pay
   jest.mocked(YeboPayClient.prototype.findDisbursement).mockResolvedValue(remote);
   await TicketRefundRequest.updateOne({ _id: data.id }, { nextCheckAt: new Date(0) });
   await TagWithdrawalPayoutService.sweep();
-  expect(await TicketRefundRequest.findById(data.id)).toMatchObject({ status: 'paid', active: false });
+  expect(await TicketRefundRequest.findById(data.id)).toMatchObject({ status: 'paid', refundActive: false });
   expect(send).toHaveBeenCalledTimes(1);
 });
 
@@ -265,7 +266,7 @@ it('uses the signed notification to check pending MoMo and never trusts a tag re
   const get = jest.mocked(YeboPayClient.prototype.getDisbursement);
   get.mockResolvedValueOnce({ ...remote, metadata: { ...remote.metadata, purpose: 'after_event_withdrawal' } });
   await TagWithdrawalPayoutService.reconcileNotification(remote);
-  expect(await TicketRefundRequest.findById(data.id)).toMatchObject({ status: 'processing', active: true });
+  expect(await TicketRefundRequest.findById(data.id)).toMatchObject({ status: 'processing', refundActive: true });
   get.mockResolvedValue(remote);
   await TagWithdrawalPayoutService.reconcileNotification(remote);
   await TagWithdrawalPayoutService.reconcileNotification(remote);
@@ -280,7 +281,7 @@ it('only hands off a definite MTN decline and keeps the tickets reserved', async
   const success = send.getMockImplementation()!;
   send.mockImplementationOnce(async p => ({ ...await success(p), status: 'FAILED', failure_code: 'PAYEE_NOT_FOUND' }));
   const { body: { data } } = await submit(input()).expect(200);
-  expect(await TicketRefundRequest.findById(data.id)).toMatchObject({ status: 'pending', active: true, manualHandoffAt: expect.any(Date) });
+  expect(await TicketRefundRequest.findById(data.id)).toMatchObject({ status: 'pending', refundActive: true, manualHandoffAt: expect.any(Date) });
   await submit(input()).expect(409);
   await decide(data.id, 'processing').expect(200);
   await decide(data.id, 'paid', { paymentReference: 'manual-payment', paymentCompleted: true }).expect(200);
@@ -295,7 +296,7 @@ it('checks cancellation again immediately before transfer', async () => {
   });
   const { body: { data } } = await submit(input()).expect(200);
   expect(YeboPayClient.prototype.sendWithdrawal).not.toHaveBeenCalled();
-  expect(await TicketRefundRequest.findById(data.id)).toMatchObject({ status: 'processing', active: true });
+  expect(await TicketRefundRequest.findById(data.id)).toMatchObject({ status: 'processing', refundActive: true });
   await decide(data.id, 'processing').expect(409);
   expect(await Ticket.findOne({ ticketId })).toMatchObject({ status: 'sold' });
 });
@@ -305,5 +306,37 @@ it('does not disburse unremitted seller cash from Carrot’s account', async () 
   await TicketSale.updateOne({}, { fundsCustody: 'vendor', paymentMethod: 'cash' });
   const { body: { data } } = await submit(input()).expect(200);
   expect(YeboPayClient.prototype.sendWithdrawal).not.toHaveBeenCalled();
-  expect(await TicketRefundRequest.findById(data.id)).toMatchObject({ active: true, processingError: expect.stringMatching(/funds/) });
+  expect(await TicketRefundRequest.findById(data.id)).toMatchObject({ refundActive: true, processingError: expect.stringMatching(/funds/) });
+});
+
+it('keeps concurrent reservations and staff access isolated in the existing payout collection', async () => {
+  expect(TicketRefundRequest.collection.name).toBe(TagWithdrawalRequest.collection.name);
+  const tag = await TagWithdrawalRequest.create({
+    walletId: new mongoose.Types.ObjectId(), bandUid: 'abcdef01', eventId, eventName: 'Test',
+    amount: 900, payoutAmount: 900, currency: 'SZL', country: 'SZ', method: 'mobile_money',
+    detailsEncrypted: 'opaque', destinationSummary: 'test', clientTxnId: randomUUID(), inputHash: 'a', trackingHash: 'b',
+  });
+  await cancel().expect(200);
+  const { body: { data } } = await submit(manualInput()).expect(200);
+  const row = await TicketRefundRequest.collection.findOne({ _id: new mongoose.Types.ObjectId(data.id) });
+  expect(row).toMatchObject({ refundActive: true });
+  for (const key of ['active', 'canonical', 'walletId']) expect(row).not.toHaveProperty(key);
+  expect(await TicketRefundRequest.findById(tag._id)).toBeNull();
+  expect(await TagWithdrawalRequest.findById(data.id)).toBeNull();
+  await request(app).get('/tags/' + data.id).set(auth(owner)).expect(404);
+  await request(app).get('/admin/' + tag._id).set(auth(owner)).expect(404);
+  await request(app).post('/tags/' + data.id + '/status').set(auth(owner)).send({ status: 'processing' }).expect(404);
+  await decide(String(tag._id), 'processing').expect(404);
+  for (const [path, id] of [['/admin', data.id], ['/tags', String(tag._id)]]) {
+    const list = await request(app).get(path!).set(auth(owner)).expect(200);
+    expect(list.body.data.total).toBe(1);
+    expect(list.body.data.items[0]._id).toBe(id);
+  }
+  const copy = { ...row, _id: new mongoose.Types.ObjectId(), clientTxnId: randomUUID() };
+  await expect(TicketRefundRequest.collection.insertOne(copy)).rejects.toMatchObject({ code: 11000 });
+  await TicketRefundRequest.collection.insertOne({ ...copy, tickets: [{ ticketId: 'ABCD2345', ticketType: 'General', amount: 8050 }] });
+  expect(await TicketRefundRequest.countDocuments()).toBe(2);
+  expect(await TagWithdrawalRequest.countDocuments()).toBe(1);
+  expect(await TagWithdrawalRequest.aggregate([{ $count: 'total' }])).toEqual([{ total: 1 }]);
+  expect(await TicketRefundRequest.aggregate([{ $count: 'total' }])).toEqual([{ total: 2 }]);
 });

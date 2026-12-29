@@ -172,7 +172,7 @@ export class TagWithdrawalService {
         if (!event) throw new HttpError(404, 'Withdrawal request not found');
         if (model === TicketRefundRequest && event.status !== 'cancelled')
           throw new HttpError(409, 'Ticket refunds are only available for cancelled events');
-        if (!row.canonical) throw new HttpError(409, 'This duplicate request was merged into the original withdrawal. Open the original request.');
+        if (model === TagWithdrawalRequest && !row.canonical) throw new HttpError(409, 'This duplicate request was merged into the original withdrawal. Open the original request.');
         if (row.automation && !row.manualHandoffAt) throw new HttpError(409, 'This withdrawal is managed by YeboPay. Check the transfer status before taking any action.');
         // Replaying the same payment reference is safe; conflicting decisions are not.
         if (row.status === 'paid' && status === 'paid' && row.paymentReference === reference) return;
@@ -192,7 +192,7 @@ export class TagWithdrawalService {
           await releaseTagWithdrawal(row, reason!, session);
         } else { row.processingBy = actor; }
         row.status = status;
-        row.active = status === 'pending' || status === 'processing';
+        if (model === TagWithdrawalRequest) row.active = status === 'pending' || status === 'processing';
         row.history.push({ status, at: new Date(), by: actor, ...(status === 'rejected' ? { note: reason! } : {}) });
         await row.save({ session });
       });

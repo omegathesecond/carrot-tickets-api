@@ -17,7 +17,7 @@ export async function handoffToManual(row: any, reason: string, session: mongoos
       throw new HttpError(409, 'Reserved balance changed; reconcile before handing over payment');
   }
   row.status = 'pending';
-  row.active = true;
+  if (!refund) row.active = true;
   row.manualHandoffAt = new Date();
   row.manualHandoffReason = reason;
   row.processingBy = undefined;
