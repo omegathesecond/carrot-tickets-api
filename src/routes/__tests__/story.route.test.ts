@@ -14,6 +14,8 @@ jest.mock('@utils/updatesR2', () => ({
     rawKey: (ext: string) => `updates/raw/1-abc.${ext}`,
     presignPut: jest.fn().mockResolvedValue('https://r2.example/put?sig=1'),
     publicUrl: (k: string) => `https://cdn.carrottickets.com/${k}`,
+    getObjectBuffer: jest.fn().mockImplementation(() => require('sharp')({ create: { width: 2, height: 2, channels: 3, background: '#ff6600' } }).jpeg().toBuffer()),
+    putImmutableBuffer: jest.fn().mockResolvedValue(undefined),
   },
 }));
 jest.mock('@services/transcode.client', () => ({ triggerTranscode: jest.fn().mockResolvedValue(undefined), reconcileStuckUpdates: jest.fn() }));
@@ -120,7 +122,8 @@ describe('Stories API', () => {
         .expect(200);
 
       expect(res.body.data.media.status).toBe('ready');
-      expect(res.body.data.media.image.url).toBe('https://cdn.carrottickets.com/updates/raw/1-abc.jpg');
+      expect(res.body.data.media.image.url).toMatch(/^https:\/\/cdn\.carrottickets\.com\//);
+      expect(res.body.data.media.image.high).toBeDefined();
       void buyer;
     });
 
@@ -344,7 +347,7 @@ describe('Stories API', () => {
     it('lists who liked the story, newest first, for the author only', async () => {
       const owner = await Buyer.create({ phone: PHONE, password: 'secret1', avatarUrl: 'https://cdn.carrottickets.com/test/avatar.jpg', name: 'Owner' });
       const first = await Buyer.create({ phone: '+26878400402', password: 'secret1', avatarUrl: 'https://cdn.carrottickets.com/test/avatar.jpg', name: 'First Liker', username: 'firstl' });
-      const second = await Buyer.create({ phone: '+26878400403', password: 'secret1', avatarUrl: 'https://cdn.carrottickets.com/test/avatar.jpg', name: 'Second Liker', username: 'secondl' });
+      const second = await Buyer.create({ phone: '+26878400403', password: 'secret1', avatarUrl: 'https://cdn.carrottickets.com/test/avatar.jpg', name: 'Second Liker', accountRole: 'entertainer', performer: { country: 'Eswatini', categories: ['DJ'] } });
       const story = await seedReadyStory(String(owner._id));
 
       await request(app).post(`/api/social/stories/${story.id}/like`).set('Authorization', `Bearer ${await signBrowsingSessionToken('+26878400402')}`).expect(200);
@@ -357,7 +360,7 @@ describe('Stories API', () => {
 
       expect(res.body.data.count).toBe(2);
       expect(res.body.data.likers.map((v: any) => v.name)).toEqual(['Second Liker', 'First Liker']);
-      expect(res.body.data.likers[0]).toMatchObject({ type: 'buyer', username: 'secondl', id: String(second._id) });
+      expect(res.body.data.likers[0]).toMatchObject({ type: 'buyer', accountRole: 'entertainer', username: null, id: String(second._id) });
       expect(res.body.data.likers[0].likedAt).toBeTruthy();
       void first;
     });
@@ -390,7 +393,7 @@ describe('Stories API', () => {
     it('lists who saw the story, newest first, for the author', async () => {
       const owner = await Buyer.create({ phone: PHONE, password: 'secret1', avatarUrl: 'https://cdn.carrottickets.com/test/avatar.jpg', name: 'Owner' });
       const first = await Buyer.create({ phone: '+26878400202', password: 'secret1', avatarUrl: 'https://cdn.carrottickets.com/test/avatar.jpg', name: 'First Watcher', username: 'firstw' });
-      const second = await Buyer.create({ phone: '+26878400303', password: 'secret1', avatarUrl: 'https://cdn.carrottickets.com/test/avatar.jpg', name: 'Second Watcher', username: 'secondw' });
+      const second = await Buyer.create({ phone: '+26878400303', password: 'secret1', avatarUrl: 'https://cdn.carrottickets.com/test/avatar.jpg', name: 'Second Watcher', accountRole: 'entertainer', performer: { country: 'Eswatini', categories: ['DJ'] } });
       const story = await seedReadyStory(String(owner._id));
       await FollowService.follow(first, 'buyer', String(owner._id));
       await FollowService.follow(second, 'buyer', String(owner._id));
@@ -405,7 +408,7 @@ describe('Stories API', () => {
 
       expect(res.body.data.count).toBe(2);
       expect(res.body.data.viewers.map((v: any) => v.name)).toEqual(['Second Watcher', 'First Watcher']);
-      expect(res.body.data.viewers[0]).toMatchObject({ type: 'buyer', username: 'secondw', id: String(second._id) });
+      expect(res.body.data.viewers[0]).toMatchObject({ type: 'buyer', accountRole: 'entertainer', username: null, id: String(second._id) });
       expect(res.body.data.viewers[0].seenAt).toBeTruthy();
     });
 
