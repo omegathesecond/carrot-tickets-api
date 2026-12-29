@@ -67,4 +67,31 @@ describe('suggested accounts', () => {
     expect(presence.body.data.online).toEqual([String(visible._id)]);
   });
 
+  it('returns only visible followed accounts that follow each suggested target', async () => {
+    const me = await Buyer.create({ phone: '+26878422613', password: 'secret1', username: 'viewer' });
+    const friend = await Buyer.create({ phone: '+26878000001', password: 'secret1', name: 'Nomsa', username: 'nomsa', avatarUrl: 'photo' });
+    const hidden = await Buyer.create({ phone: '+26878000002', password: 'secret1', username: 'hidden', avatarUrl: 'photo' });
+    const target = await Buyer.create({ phone: '+26878000003', password: 'secret1', username: 'target', avatarUrl: 'photo' });
+    const vendor = await Vendor.create({ businessName: 'Venue', slug: 'venue', password: 'secret1', isActive: true, verificationStatus: 'verified', operatorType: 'events', businessType: 'venue', logoUrl: 'logo' });
+    await Follow.create([friend, hidden].flatMap(f => [
+      { followerType: 'buyer', followerId: me._id, targetType: 'buyer', targetId: f._id },
+      { followerType: 'buyer', followerId: f._id, targetType: 'buyer', targetId: target._id },
+      { followerType: 'buyer', followerId: f._id, targetType: 'organizer', targetId: vendor._id },
+    ]));
+    const provider = await Vendor.create({ businessName: 'Provider', slug: 'provider', password: 'secret1', isActive: true, verificationStatus: 'verified', operatorType: 'services', serviceCategories: ['furniture_decor'], logoUrl: 'logo' });
+    await Follow.create([{ followerType: 'buyer', followerId: me._id, targetType: 'organizer', targetId: provider._id }, { followerType: 'vendor', followerId: provider._id, targetType: 'buyer', targetId: target._id }]);
+    await Block.create({ blockerId: hidden._id, blockedId: me._id });
+    const token = await signBuyerSessionToken('+26878422613');
+    for (const [category, id] of [['users', target._id], ['venues', vendor._id]] as const) {
+      const res = await request(app).get(`/api/social/suggestions/accounts?category=${category}&seed=42`).set('Authorization', `Bearer ${token}`).expect(200);
+      expect(res.body.data.people.find((p: any) => p.id === String(id)).mutualConnections).toContainEqual(expect.objectContaining({ id: String(friend._id), name: 'Nomsa' }));
+    }
+    const withProvider = await request(app).get('/api/social/suggestions/accounts?category=users&seed=42').set('Authorization', `Bearer ${token}`).expect(200);
+    expect(withProvider.body.data.people.find((p: any) => p.id === String(target._id)).mutualConnections).toContainEqual(expect.objectContaining({ id: String(provider._id), type: 'organizer', operatorType: 'services' }));
+    await Block.create({ blockerId: me._id, blockedId: provider._id });
+    await Block.create({ blockerId: target._id, blockedId: friend._id });
+    const res = await request(app).get('/api/social/suggestions/accounts?category=users&seed=42').set('Authorization', `Bearer ${token}`).expect(200);
+    expect(res.body.data.people.find((p: any) => p.id === String(target._id)).mutualConnections).toEqual([]);
+  });
+
 });
