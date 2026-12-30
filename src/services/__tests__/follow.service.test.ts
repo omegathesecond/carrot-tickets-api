@@ -30,6 +30,19 @@ describe('FollowService', () => {
     });
   };
 
+  it('returns entertainer roles in both follower and following lists without a username', async () => {
+    const artist = await Buyer.create({ phone: '+26878000003', password: 'secret1', name: 'Artist', accountRole: 'entertainer', performer: { country: 'Eswatini' } });
+    const fan = await seedBuyer('+26878000004');
+    await Follow.create({ followerType: 'buyer', followerId: artist._id, targetType: 'buyer', targetId: fan._id });
+    await Follow.create({ followerType: 'buyer', followerId: fan._id, targetType: 'buyer', targetId: artist._id });
+    for (const rows of [
+      await FollowService.listFollowers('buyer', String(fan._id), null),
+      await FollowService.listFollowing('buyer', String(fan._id), null),
+    ]) {
+      expect(rows).toEqual([expect.objectContaining({ id: String(artist._id), type: 'buyer', accountRole: 'entertainer', username: null })]);
+    }
+  });
+
   it('follow/unfollow a buyer is idempotent and counted', async () => {
     const a = await seedBuyer('+26878000001');
     const b = await seedBuyer('+26878000002');

@@ -18,6 +18,7 @@ import { AccountActivityService } from '@services/accountActivity.service';
 export interface FollowPersonRow {
   id: string;
   type: 'buyer' | 'organizer';
+  accountRole?: 'user' | 'entertainer';
   username: string | null;
   name: string | null;
   avatarUrl: string | null;
@@ -254,6 +255,7 @@ export class FollowService {
         rows.push({
           id: entry.id,
           type: 'buyer',
+          accountRole: b.accountRole,
           username: b.username ?? null,
           name: b.name ?? null,
           avatarUrl: b.avatarUrl ?? null,
