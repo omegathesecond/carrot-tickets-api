@@ -125,6 +125,7 @@ export interface YeboPayDisbursement {
   metadata: Record<string, unknown>;
 }
 
+export type PayoutPurpose = 'after_event_withdrawal' | 'cancelled_event_refund';
 export const WITHDRAWAL_CHANNEL = 'SZ.MTN_MOMO';
 
 export interface YeboPayWebhookVerifyInput {
@@ -317,15 +318,15 @@ export class YeboPayClient {
     return result;
   }
 
-  async sendWithdrawal(input: { withdrawalId: string; eventId: string; amount: number; msisdn: string; reference: string }): Promise<YeboPayDisbursement> {
+  async sendWithdrawal(input: { purpose: PayoutPurpose; withdrawalId: string; eventId: string; amount: number; msisdn: string; reference: string }): Promise<YeboPayDisbursement> {
     if (process.env['YEBOPAY_WITHDRAWALS_ENABLED'] !== 'true' || !this.apiKey || this.isTestMode())
       throw new Error('Live automatic withdrawals are not configured');
     const result = await this.disbursementRequest('', {
       method: 'POST', headers: { 'Idempotency-Key': input.reference },
       body: JSON.stringify({ channel: WITHDRAWAL_CHANNEL, own_channel_only: true, msisdn: input.msisdn, amount: input.amount, currency: 'SZL',
         operator_callback_url: this.operatorCallbackUrl(),
-        description: 'Carrot Tickets after-event withdrawal',
-        metadata: { source: 'carrot_tickets', purpose: 'after_event_withdrawal', withdrawal_id: input.withdrawalId, event_id: input.eventId } }),
+        description: input.purpose === 'cancelled_event_refund' ? 'Carrot Tickets cancelled event refund' : 'Carrot Tickets after-event withdrawal',
+        metadata: { source: 'carrot_tickets', purpose: input.purpose, withdrawal_id: input.withdrawalId, event_id: input.eventId } }),
     });
     if (!result) throw new Error('YeboPay did not return the withdrawal');
     return result;

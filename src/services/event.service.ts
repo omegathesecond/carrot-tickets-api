@@ -656,7 +656,8 @@ export class EventService {
       }
 
       // Delete event
-      await Event.deleteOne({ _id: eventId });
+      const deleted = await Event.deleteOne({ _id: eventId, status: { $ne: EventStatus.CANCELLED } });
+      if (!deleted.deletedCount) throw new Error('Cancelled events must be kept for refund records');
     } catch (error: any) {
       console.error('Delete event error:', error);
       throw new Error(error.message || 'Failed to delete event');
@@ -795,11 +796,13 @@ export class EventService {
         throw new Error('Cannot unpublish event with sold tickets');
       }
 
-      event.status = EventStatus.DRAFT;
-      event.publishedAt = undefined;
-
-      await event.save();
-      return event;
+      const updated = await Event.findOneAndUpdate(
+        { ...query, status: event.status, ...(!isSuperAdmin ? { totalTicketsSold: 0 } : {}) },
+        { $set: { status: EventStatus.DRAFT }, $unset: { publishedAt: 1 }, $inc: { __v: 1 } },
+        { new: true }
+      );
+      if (!updated) throw new Error('Event changed. Refresh before unpublishing.');
+      return updated;
     } catch (error: any) {
       console.error('Unpublish event error:', error);
       throw new Error(error.message || 'Failed to unpublish event');
@@ -856,36 +859,16 @@ export class EventService {
   /**
    * Cancel event
    */
-  static async cancelEvent(
-    eventId: string,
-    vendorId: string,
-    reason?: string
-  ): Promise<IEvent> {
-    try {
-      const event = await Event.findOne({ _id: eventId, vendorId });
-
-      if (!event) {
-        throw new Error('Event not found');
-      }
-
-      if (event.status === EventStatus.CANCELLED) {
-        throw new Error('Event is already cancelled');
-      }
-
-      if (event.status === EventStatus.COMPLETED) {
-        throw new Error('Cannot cancel completed event');
-      }
-
-      event.status = EventStatus.CANCELLED;
-      event.cancelledAt = new Date();
-      if (reason) event.cancellationReason = reason;
-
-      await event.save();
-      return event;
-    } catch (error: any) {
-      console.error('Cancel event error:', error);
-      throw new Error(error.message || 'Failed to cancel event');
-    }
+  static async cancelEvent(eventId: string, vendorId: string, reason: string, isSuperAdmin = false): Promise<IEvent> {
+    const scope = { _id: eventId, ...(!isSuperAdmin ? { vendorId } : {}) };
+    const event = await Event.findOneAndUpdate(
+      { ...scope, status: { $in: [EventStatus.PUBLISHED, EventStatus.ONGOING] } },
+      { $set: { status: EventStatus.CANCELLED, cancelledAt: new Date(), cancellationReason: reason }, $inc: { __v: 1 } },
+      { new: true, runValidators: true },
+    );
+    if (event) return event;
+    if (!await Event.exists(scope)) throw new HttpError(404, 'Event not found');
+    throw new HttpError(409, 'Only published or ongoing events can be cancelled');
   }
 
   /**
@@ -907,10 +890,10 @@ export class EventService {
         throw new Error('Cannot complete cancelled event');
       }
 
-      event.status = EventStatus.COMPLETED;
-
-      await event.save();
-      return event;
+      const updated = await Event.findOneAndUpdate({ _id: eventId, vendorId, status: event.status },
+        { $set: { status: EventStatus.COMPLETED }, $inc: { __v: 1 } }, { new: true });
+      if (!updated) throw new Error('Event changed. Refresh before completing.');
+      return updated;
     } catch (error: any) {
       console.error('Complete event error:', error);
       throw new Error(error.message || 'Failed to complete event');

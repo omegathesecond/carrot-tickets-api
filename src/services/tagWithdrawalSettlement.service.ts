@@ -3,16 +3,21 @@ import { Wallet, withdrawalAllowed } from '@models/wallet.model';
 import { Event } from '@models/event.model';
 import { WalletService } from '@services/wallet.service';
 import { FloatTag } from '@interfaces/ledger.interface';
+import { verifyReservedRefund } from './ticketRefundSettlement.service';
 import { HttpError } from '@utils/httpError.util';
 
 /** Only called after a definite decline, or before the first send began. */
-export async function handoffTagWithdrawalToManual(row: any, reason: string, session: mongoose.ClientSession) {
-  if (!await Event.exists({ _id: row.eventId, cashless: true, endTime: { $lt: new Date() } }).session(session))
-    throw new HttpError(409, 'Event changed; reconcile before handing over payment');
-  if (!await Wallet.exists({ ...withdrawalAllowed, _id: row.walletId, eventId: row.eventId, status: 'frozen', balance: row.amount, currency: row.currency }).session(session))
-    throw new HttpError(409, 'Reserved balance changed; reconcile before handing over payment');
+export async function handoffToManual(row: any, reason: string, session: mongoose.ClientSession, refund: boolean) {
+  if (refund) {
+    await verifyReservedRefund(row, session);
+  } else {
+    if (!await Event.exists({ _id: row.eventId, cashless: true, endTime: { $lt: new Date() } }).session(session))
+      throw new HttpError(409, 'Event changed; reconcile before handing over payment');
+    if (!await Wallet.exists({ ...withdrawalAllowed, _id: row.walletId, eventId: row.eventId, status: 'frozen', balance: row.amount, currency: row.currency }).session(session))
+      throw new HttpError(409, 'Reserved balance changed; reconcile before handing over payment');
+  }
   row.status = 'pending';
-  row.active = true;
+  if (!refund) row.active = true;
   row.manualHandoffAt = new Date();
   row.manualHandoffReason = reason;
   row.processingBy = undefined;

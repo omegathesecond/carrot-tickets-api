@@ -31,7 +31,6 @@ import {
   cashlessRequestSchema,
   eventQuerySchema,
   sellTicketSchema,
-  refundTicketSchema,
   ticketSalesQuerySchema,
   ticketSalesExportQuerySchema,
   validateTicketSchema,
@@ -706,6 +705,24 @@ export class TicketsController {
     }
   }
 
+  static async cancelEvent(req: Request, res: Response): Promise<any> {
+    const { error, value } = Joi.object({
+      reason: Joi.string().trim().min(1).max(500).required(),
+    }).required().unknown(false).validate(req.body);
+    const id = String(req.params['eventId']);
+    if (error || !/^[a-f0-9]{24}$/i.test(id))
+      return ApiResponseUtil.error(res, 'Enter a valid event and cancellation reason (up to 500 characters)', 400);
+    try {
+      const user = (req as any).ticketsUser;
+      if (user.authenticatedVia === 'service' || !user.vendorId)
+        return ApiResponseUtil.forbidden(res, 'Sign in with the event owner account to cancel an event');
+      const event = await EventService.cancelEvent(id, user.vendorId, value.reason, !!user.isSuperAdmin);
+      return ApiResponseUtil.success(res, event, 'Event cancelled');
+    } catch (error) {
+      return failWithHttpError(res, error, 'Failed to cancel event');
+    }
+  }
+
   /**
    * Events: Withdraw a submission awaiting approval (organizer-only)
    */
@@ -1028,6 +1045,8 @@ export class TicketsController {
         return ApiResponseUtil.error(res, 'This ticket has already been scanned and cannot be reassigned', 409);
       }
 
+      if (await Event.exists({ _id: ticket.eventId, status: EventStatus.CANCELLED }))
+        return ApiResponseUtil.error(res, 'Tickets for cancelled events cannot be reassigned', 409);
       if (ticket.registration?.submittedAt && value.name !== undefined && value.name !== ticket.customerName) {
         return ApiResponseUtil.error(res, 'This attendee has completed registration. Their registered name cannot be reassigned.', 409);
       }
@@ -1130,34 +1149,6 @@ export class TicketsController {
     } catch (error: any) {
       console.error('Get sale error:', error);
       ApiResponseUtil.error(res, error.message || 'Failed to fetch sale', 404);
-    }
-  }
-
-  /**
-   * Sales: Refund ticket
-   */
-  static async refundTicket(req: Request, res: Response): Promise<any> {
-    try {
-      const ticketsUser = (req as any).ticketsUser;
-      const { ticketId } = req.params;
-
-      // Validate input
-      const { error, value } = refundTicketSchema.validate(req.body);
-      if (error) {
-        ApiResponseUtil.error(res, error.details[0]?.message || 'Validation error', 400);
-        return;
-      }
-
-      const ticket = await TicketService.refundTicket(
-        ticketId as string,
-        ticketsUser.vendorId as string,
-        value.reason
-      );
-
-      ApiResponseUtil.success(res, ticket, 'Ticket refunded successfully');
-    } catch (error: any) {
-      console.error('Refund ticket error:', error);
-      ApiResponseUtil.error(res, error.message || 'Failed to refund ticket');
     }
   }
 

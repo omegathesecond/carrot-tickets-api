@@ -1,10 +1,10 @@
 import mongoose from 'mongoose';
-import { TagWithdrawalRequest } from '@models/tagWithdrawalRequest.model';
+import { TagWithdrawalRequest, walletScope } from '@models/tagWithdrawalRequest.model';
 
 /** Preserve historical evidence while giving each wallet one payable request. */
 export async function migrateTagWithdrawalDedup() {
   const collection = TagWithdrawalRequest.collection;
-  const groups = await collection.aggregate<{ _id: mongoose.Types.ObjectId }>([{ $group: { _id: '$walletId' } }]).toArray();
+  const groups = await collection.aggregate<{ _id: mongoose.Types.ObjectId }>([{ $match: walletScope }, { $group: { _id: '$walletId' } }]).toArray();
   let archived = 0;
   for (const group of groups) {
     const session = await mongoose.startSession();

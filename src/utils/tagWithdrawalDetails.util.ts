@@ -12,12 +12,15 @@ export interface TagWithdrawalDetails {
   provider?: 'MTN MoMo' | 'Eswatini Mobile';
 }
 
-export function validateTagWithdrawalInput(input: unknown) {
+const ticketIdsSchema = Joi.array().items(Joi.string().trim().max(64)).min(1).unique();
+
+export function validateTagWithdrawalInput(input: unknown, identifier: 'ticketIds' | 'bandUid' = 'bandUid') {
+  const amount = Joi.number().integer().min(1).max(identifier === 'ticketIds' ? Number.MAX_SAFE_INTEGER : 10_000_000).required();
   const result = Joi.object({
-    bandUid: Joi.string().trim().max(64).required(),
+    [identifier]: identifier === 'ticketIds' ? ticketIdsSchema.required() : Joi.string().trim().max(64).required(),
     eventId: Joi.string().hex().length(24).required(),
-    expectedPayoutAmount: Joi.number().integer().min(1).max(10_000_000).required(),
-    expectedAmount: Joi.number().integer().min(1).max(10_000_000).required(),
+    expectedPayoutAmount: amount,
+    expectedAmount: amount,
     country: Joi.string().valid('SZ', 'ZA').required(),
     method: Joi.string().valid('mobile_money', 'bank_transfer').required(),
     fullName: Joi.string().trim().min(2).max(120).required(),
@@ -28,8 +31,8 @@ export function validateTagWithdrawalInput(input: unknown) {
     provider: Joi.string().valid('MTN MoMo', 'Eswatini Mobile'),
     clientTxnId: Joi.string().guid({ version: 'uuidv4' }).required(),
     trackingToken: Joi.string().pattern(/^[A-Za-z0-9_-]{32,100}$/).required(),
-  }).unknown(false).validate(input);
-  if (result.error) throw new HttpError(400, 'Enter the tag, event, amount, contact and valid payout details');
+  }).required().unknown(false).validate(input);
+  if (result.error) throw new HttpError(400, identifier === 'ticketIds' ? 'Check your contact and payout details' : 'Enter the tag, event, amount, contact and valid payout details');
   const value = result.value;
   const phone = normalizePhone(value.contactPhone);
   if (!value.contactPhone.startsWith('+') || !/^\+\d{10,15}$/.test(phone)) throw new HttpError(400, 'Enter a valid contact phone number with country code');
