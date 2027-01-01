@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit';
+import { carrotIcon } from '@utils/pdfBrand';
 
 /** Layout only: CSV and PDF receive the very same rows and totals. */
 export class SalesStatementPdfService {
@@ -27,7 +28,8 @@ export class SalesStatementPdfService {
         const colWidths = widths.map(w => w * scale);
         let y = 36;
         const title = () => {
-          doc.font('Helvetica-Bold').fontSize(11).fillColor('#FF6B35').text('CARROT TICKETS', 36, 30, { width });
+          doc.image(carrotIcon, 36, 25, { width: 18 });
+          doc.font('Helvetica-Bold').fontSize(11).fillColor('#FF6B35').text('CARROT TICKETS', 60, 30, { width: width - 24 });
           doc.fontSize(20).fillColor('#111111').text(pageTitle, 36, 51, { width });
           y = 81;
         };

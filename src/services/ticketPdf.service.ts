@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit';
+import { carrotIcon } from '@utils/pdfBrand';
 import QRCode from 'qrcode';
 import mongoose from 'mongoose';
 import { Ticket } from '@models/ticket.model';
@@ -182,8 +183,9 @@ export class TicketPdfService {
       .fill(doc.linearGradient(cardX, cardY, cardX + cardW, cardY).stop(0, brand).stop(1, brandDark) as any);
     doc.restore();
 
+    doc.image(carrotIcon, cardX + pad, cardY + 9, { width: 17 });
     doc.fillColor('white').fontSize(9).font('Helvetica-Bold')
-      .text('CARROT TICKETS', cardX + pad, cardY + 14, { characterSpacing: 1 });
+      .text('CARROT TICKETS', cardX + pad + 22, cardY + 14, { characterSpacing: 1 });
     doc.fontSize(17).font('Helvetica-Bold')
       .text(eventName, cardX + pad, cardY + 30, { width: cardW - pad * 2 });
 

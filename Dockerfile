@@ -31,6 +31,7 @@ RUN npm ci --omit=dev
 
 # Copy built app from builder
 COPY --from=builder /app/dist ./dist
+COPY assets ./assets
 
 # Create non-root user
 RUN addgroup -g 1001 -S nodejs && \
