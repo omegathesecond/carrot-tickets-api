@@ -119,7 +119,7 @@ export class CommunityController {
       const memberships = await Membership.find(query)
         .sort({ _id: -1 })
         .limit(limit)
-        .populate('buyerId', 'username name avatarUrl')
+        .populate('buyerId', 'username name avatarUrl accountRole')
         .populate('vendorId', 'businessName logoUrl');
       // Rows carry a `type` so the client can route to /o/:id (organizer) vs
       // /u/:username|:id (buyer) — the same buyer|organizer discriminator the

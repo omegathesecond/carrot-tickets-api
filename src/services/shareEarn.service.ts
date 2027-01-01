@@ -954,10 +954,10 @@ export class ShareEarnService {
     if (!campaign || !campaign.showLeaderboard) return null;
     const rows = await ShareEarnPromoter.find({ campaignId: campaign._id, optOutLeaderboard: false, confirmedSalesCount: { $gt: 0 } })
       .sort({ confirmedSalesCount: -1 }).limit(50)
-      .populate('buyerId', 'name username avatarUrl');
+      .populate('buyerId', 'name username avatarUrl accountRole');
     return rows.map((p: any, idx) => ({
       rank: idx + 1,
-      buyer: p.buyerId ? { name: p.buyerId.name, username: p.buyerId.username, avatarUrl: p.buyerId.avatarUrl } : null,
+      buyer: p.buyerId ? { id: String(p.buyerId._id), accountRole: p.buyerId.accountRole, name: p.buyerId.name, username: p.buyerId.username, avatarUrl: p.buyerId.avatarUrl } : null,
       confirmedSalesCount: p.confirmedSalesCount,
       nextMilestone: nextMilestone(campaign, p),
     }));

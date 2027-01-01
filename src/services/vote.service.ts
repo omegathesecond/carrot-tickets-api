@@ -265,13 +265,13 @@ async function tallyOptions(
 
 async function hydrateBuyerRefs(ids: string[]): Promise<Map<string, any>> {
   if (ids.length === 0) return new Map();
-  const buyers = await Buyer.find({ _id: { $in: [...new Set(ids)] } }).select('name username avatarUrl').lean();
+  const buyers = await Buyer.find({ _id: { $in: [...new Set(ids)] } }).select('name username avatarUrl accountRole').lean();
   return new Map(buyers.map((b: any) => [String(b._id), b]));
 }
 
 function buyerRef(map: Map<string, any>, id: string) {
   const b = map.get(id);
-  return { id, name: b?.name ?? null, username: b?.username ?? null, avatarUrl: b?.avatarUrl ?? null };
+  return { id, accountRole: b?.accountRole, name: b?.name ?? null, username: b?.username ?? null, avatarUrl: b?.avatarUrl ?? null };
 }
 
 /** Ids to keep out of any buyer-facing list of who-selected-what: blocked in

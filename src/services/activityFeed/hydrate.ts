@@ -46,7 +46,7 @@ export async function hydrate(candidates: ActivityCandidate[]): Promise<Activity
   const validPostIds = onlyValidIds(postIds);
 
   const [buyers, vendors, events, posts] = await Promise.all([
-    validBuyerIds.length ? Buyer.find({ _id: { $in: validBuyerIds } }).select('name username avatarUrl socialSuspendedAt').lean() : [],
+    validBuyerIds.length ? Buyer.find({ _id: { $in: validBuyerIds } }).select('name username avatarUrl accountRole socialSuspendedAt').lean() : [],
     validVendorIds.length ? Vendor.find({ _id: { $in: validVendorIds } }).select('businessName slug logoUrl').lean() : [],
     validEventIds.length ? Event.find({ _id: { $in: validEventIds } }).select('name posterUrl').lean() : [],
     validPostIds.length ? Update.find({ _id: { $in: validPostIds } }).select('media').lean() : [],
@@ -66,7 +66,7 @@ export async function hydrate(candidates: ActivityCandidate[]): Promise<Activity
         name: b.name ?? null,
         username: b.username ?? null,
         avatarUrl: b.avatarUrl ?? null,
-        href: b.username ? `/u/${b.username}` : `/u/${ref.id}`,
+        href: b.accountRole === 'entertainer' ? `/entertainers/${ref.id}` : b.username ? `/u/${b.username}` : `/u/${ref.id}`,
       };
     }
     const v = vendorById.get(ref.id);
@@ -109,7 +109,7 @@ export async function hydrate(candidates: ActivityCandidate[]): Promise<Activity
         return {
           kind: 'buyer', id: ref.id, name: b.name ?? b.username ?? null,
           imageUrl: b.avatarUrl ?? null,
-          href: b.username ? `/u/${b.username}` : `/u/${ref.id}`,
+          href: b.accountRole === 'entertainer' ? `/entertainers/${ref.id}` : b.username ? `/u/${b.username}` : `/u/${ref.id}`,
         };
       }
       case 'organizer': {

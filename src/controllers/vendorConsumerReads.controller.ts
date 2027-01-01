@@ -104,6 +104,7 @@ export class VendorConsumerReadsController {
       const rows = await NearbyService.nearbyPeople(actor, lat, lng, radiusKm);
       const people = rows.map((r) => ({
         id: r.id,
+        accountRole: r.accountRole,
         name: r.name,
         username: r.username,
         avatarUrl: r.avatarUrl,

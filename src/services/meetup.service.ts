@@ -13,7 +13,7 @@ export interface MeetupRow {
   // Relative to the viewer: 'incoming' = they requested you (you can accept/deny),
   // 'outgoing' = you requested them (you can cancel while pending).
   direction: 'incoming' | 'outgoing';
-  user: { id: string; name: string | null; username: string | null; avatarUrl: string | null };
+  user: { id: string; accountRole?: 'user' | 'entertainer'; name: string | null; username: string | null; avatarUrl: string | null };
 }
 
 const displayName = (b: IBuyer): string => b.username ?? b.name ?? 'Someone';
@@ -131,7 +131,7 @@ export class MeetupService {
       .limit(50);
     if (rows.length === 0) return [];
     const otherIds = rows.map((r) => (String(r.targetId) === me ? String(r.requesterId) : String(r.targetId)));
-    const buyers = await Buyer.find({ _id: { $in: otherIds } }).select('name username avatarUrl');
+    const buyers = await Buyer.find({ _id: { $in: otherIds } }).select('name username avatarUrl accountRole');
     const byId = new Map(buyers.map((b: any) => [String(b._id), b]));
     const out: MeetupRow[] = [];
     for (const r of rows) {
@@ -144,7 +144,7 @@ export class MeetupService {
         status: r.status,
         createdAt: r.createdAt,
         direction: incoming ? 'incoming' : 'outgoing',
-        user: { id: String(b._id), name: b.name ?? null, username: b.username ?? null, avatarUrl: b.avatarUrl ?? null },
+        user: { id: String(b._id), accountRole: b.accountRole, name: b.name ?? null, username: b.username ?? null, avatarUrl: b.avatarUrl ?? null },
       });
     }
     return out;

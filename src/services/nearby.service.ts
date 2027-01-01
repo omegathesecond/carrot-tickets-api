@@ -14,6 +14,7 @@ const NEARBY_LIMIT = 30;
  *  presentation-only `city`/`currentEvent` placeholders and rounds distance). */
 export interface NearbyCandidate {
   id: string;
+  accountRole: 'user' | 'entertainer';
   name: string | null;
   username: string | null;
   avatarUrl: string | null;
@@ -71,7 +72,7 @@ export class NearbyService {
         },
       },
       { $limit: NEARBY_LIMIT },
-      { $project: { name: 1, username: 1, avatarUrl: 1, bio: 1, distanceMeters: 1 } },
+      { $project: { name: 1, username: 1, accountRole: 1, avatarUrl: 1, bio: 1, distanceMeters: 1 } },
     ]);
 
     if (rows.length === 0) return [];
@@ -95,6 +96,7 @@ export class NearbyService {
 
     return rows.map((r: any, i: number) => ({
       id: String(r._id),
+      accountRole: r.accountRole,
       name: r.name ?? null,
       username: r.username ?? null,
       avatarUrl: r.avatarUrl ?? null,

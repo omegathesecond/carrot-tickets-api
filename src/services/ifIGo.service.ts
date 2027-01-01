@@ -370,7 +370,7 @@ export async function getIfIGoStory(storyId: string, viewer: IBuyer | null): Pro
     }
   }
 
-  const creator = await Buyer.findById(poll.creatorId).select('name username avatarUrl');
+  const creator = await Buyer.findById(poll.creatorId).select('name username avatarUrl accountRole');
   const dto = await toPublicDto(poll, event, creator, viewer, expired);
   return { available: true, poll: dto };
 }
@@ -494,6 +494,7 @@ export async function deleteIfIGoStory(creator: IBuyer, storyId: string): Promis
 
 export interface RespondentDto {
   id: string;
+  accountRole?: 'user' | 'entertainer';
   name: string | null;
   username: string | null;
   avatarUrl: string | null;
@@ -514,12 +515,13 @@ export async function listRespondents(creator: IBuyer, storyId: string): Promise
 
   const rows = await IfIGoResponse.find({ ifIGoStoryId: poll._id }).sort({ createdAt: -1 });
   if (rows.length === 0) return [];
-  const buyers = await Buyer.find({ _id: { $in: rows.map((r) => r.respondentId) } }).select('name username avatarUrl');
+  const buyers = await Buyer.find({ _id: { $in: rows.map((r) => r.respondentId) } }).select('name username avatarUrl accountRole');
   const bMap = new Map(buyers.map((b: any) => [String(b._id), b]));
   return rows.map((r) => {
     const b = bMap.get(String(r.respondentId));
     return {
       id: String(r.respondentId),
+      accountRole: b?.accountRole,
       name: b?.name ?? null,
       username: b?.username ?? null,
       avatarUrl: b?.avatarUrl ?? null,

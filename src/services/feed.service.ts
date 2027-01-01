@@ -370,7 +370,7 @@ export async function getFeed(opts: FeedOpts): Promise<{ items: FeedSlide[]; nex
       const id = String(u.activitySource.targetId);
       if (u.activitySource.targetType === 'buyer') {
         const target = buyerMap.get(id);
-        return target ? { name: target.name ?? target.username ?? 'User', imageUrl: target.avatarUrl ?? null, href: `/u/${target.username ?? id}` } : null;
+        return target ? { name: target.name ?? target.username ?? 'User', imageUrl: target.avatarUrl ?? null, href: target.accountRole === 'entertainer' ? `/entertainers/${id}` : `/u/${target.username ?? id}` } : null;
       }
       const target = vendorMap.get(id);
       return target ? { name: target.businessName, imageUrl: target.logoUrl ?? null, href: `/o/${id}` } : null;

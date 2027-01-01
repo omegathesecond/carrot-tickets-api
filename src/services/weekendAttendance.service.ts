@@ -22,7 +22,7 @@ export async function weekendAttendance(now = new Date()) {
   const buyerIds = [...memberships.map(m => m.buyerId), ...tickets.map(t => t.buyerId)].filter(Boolean);
   const phones = tickets.map(t => t.customerPhone).filter((p): p is string => Boolean(p)).map(normalizePhone);
   const emails = tickets.map(t => t.customerEmail?.toLowerCase()).filter((e): e is string => Boolean(e));
-  const buyers = await Buyer.find({ $or: [{ _id: { $in: buyerIds } }, { phone: { $in: phones } }, { email: { $in: emails } }] }).select('name username avatarUrl phone email').lean();
+  const buyers = await Buyer.find({ $or: [{ _id: { $in: buyerIds } }, { phone: { $in: phones } }, { email: { $in: emails } }] }).select('name username avatarUrl accountRole phone email').lean();
   const byId = new Map(buyers.map(b => [String(b._id), b]));
   const byPhone = new Map(buyers.filter(b => b.phone).map(b => [normalizePhone(b.phone!), b]));
   const byEmail = new Map(buyers.filter(b => b.email).map(b => [b.email!.toLowerCase(), b]));
@@ -59,7 +59,7 @@ export async function weekendAttendance(now = new Date()) {
     const people = [...identities].flatMap(identity => {
       const buyerKey = [...identity].find(key => key.startsWith('buyer:') && byId.has(key.slice(6)));
       const b = buyerKey ? byId.get(buyerKey.slice(6)) : undefined;
-      return b ? [{ id: String(b._id), name: b.name ?? null, username: b.username ?? null, avatarUrl: b.avatarUrl ?? null }] : [];
+      return b ? [{ id: String(b._id), accountRole: b.accountRole, name: b.name ?? null, username: b.username ?? null, avatarUrl: b.avatarUrl ?? null }] : [];
     });
     return identities.size ? [{ id: String(event._id), name: event.name, eventDate: event.eventDate, posterUrl: event.posterUrl ?? null, count: identities.size, attendees: people }] : [];
   });

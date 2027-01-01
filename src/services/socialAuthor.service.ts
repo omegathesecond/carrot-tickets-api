@@ -19,6 +19,7 @@ import type { SocialActor, SocialActorType } from '@utils/socialActor.util';
 
 interface BuyerAuthorDTO {
   type: 'buyer';
+  accountRole?: 'user' | 'entertainer';
   id: string;
   name: string | null;
   username: string | null;
@@ -56,7 +57,7 @@ export async function loadAuthorMaps(items: AuthoredItem[]): Promise<AuthorMaps>
 
   const [vendors, buyers] = await Promise.all([
     vendorIds.length ? Vendor.find({ _id: { $in: vendorIds } }).select('businessName logoUrl') : Promise.resolve([]),
-    buyerIds.length ? Buyer.find({ _id: { $in: buyerIds } }).select('name username avatarUrl') : Promise.resolve([]),
+    buyerIds.length ? Buyer.find({ _id: { $in: buyerIds } }).select('name username avatarUrl accountRole') : Promise.resolve([]),
   ]);
 
   return {
@@ -71,7 +72,7 @@ export function authorDto(authorType: SocialActorType, authorId: unknown, maps: 
     return { type: 'organizer', id: String(authorId), name: v?.businessName ?? 'Organizer', avatarUrl: v?.logoUrl ?? null };
   }
   const b = maps.buyers.get(String(authorId));
-  return { type: 'buyer', id: String(authorId), name: b?.name ?? null, username: b?.username ?? null, avatarUrl: b?.avatarUrl ?? null };
+  return { type: 'buyer', accountRole: b?.accountRole, id: String(authorId), name: b?.name ?? null, username: b?.username ?? null, avatarUrl: b?.avatarUrl ?? null };
 }
 
 /**

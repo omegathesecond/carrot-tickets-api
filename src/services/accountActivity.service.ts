@@ -173,7 +173,7 @@ export class AccountActivityService {
     const updateIds = [...new Set(page.filter((r) => r._id.kind === 'post_view' && r._id.targetId).map((r) => String(r._id.targetId)))];
 
     const [buyers, vendors, stories, updates, unreadCount] = await Promise.all([
-      buyerIds.length ? Buyer.find({ _id: { $in: buyerIds } }).select('name username avatarUrl') : [],
+      buyerIds.length ? Buyer.find({ _id: { $in: buyerIds } }).select('name username avatarUrl accountRole') : [],
       vendorIds.length ? Vendor.find({ _id: { $in: vendorIds } }).select('businessName slug logoUrl') : [],
       storyIds.length ? Story.find({ _id: { $in: storyIds } }).select('media') : [],
       updateIds.length ? Update.find({ _id: { $in: updateIds } }).select('media caption status') : [],
@@ -194,7 +194,7 @@ export class AccountActivityService {
           actor = {
             type: 'buyer', id: actorId,
             name: b.name ?? null, username: b.username ?? null, avatarUrl: b.avatarUrl ?? null,
-            href: b.username ? `/u/${b.username}` : `/u/${actorId}`,
+            href: b.accountRole === 'entertainer' ? `/entertainers/${actorId}` : b.username ? `/u/${b.username}` : `/u/${actorId}`,
           };
         } else {
           const v = vendorMap.get(actorId);

@@ -29,7 +29,7 @@ export interface MessageView {
   body: string;
   deleted: boolean;
   replyTo: string | null;
-  sender: { id: string; username: string | null; name: string | null; avatarUrl: string | null } | null;
+  sender: { id: string; accountRole?: 'user' | 'entertainer'; username: string | null; name: string | null; avatarUrl: string | null } | null;
   senderType: 'buyer' | 'organizer';
   createdAt: Date;
   editedAt: Date | null;
@@ -141,7 +141,7 @@ export class MessageService {
     const docs = await Message.find(query)
       .sort(sort)
       .limit(limit)
-      .populate('senderId', 'username name avatarUrl')
+      .populate('senderId', 'username name avatarUrl accountRole')
       .populate('senderVendorId', 'businessName logoUrl');
     return docs.map((doc) => MessageService.toView(doc));
   }
@@ -261,7 +261,7 @@ export class MessageService {
       replyTo: input.replyTo || undefined,
       mentions: mentionIds,
     });
-    await message.populate('senderId', 'username name avatarUrl');
+    await message.populate('senderId', 'username name avatarUrl accountRole');
     await message.populate('senderVendorId', 'businessName logoUrl');
     const view = MessageService.toView(message);
     MessageService.broadcastRoom(channelRoom(String(channel._id)), 'message:new', view);
@@ -348,7 +348,7 @@ export class MessageService {
     thread.readState.set(actor.id, new Date());
     await thread.save();
 
-    await message.populate('senderId', 'username name avatarUrl');
+    await message.populate('senderId', 'username name avatarUrl accountRole');
     await message.populate('senderVendorId', 'businessName logoUrl');
     const view = MessageService.toView(message);
     MessageService.broadcastRoom(dmRoom(String(thread._id)), 'message:new', view);
@@ -479,7 +479,7 @@ export class MessageService {
     const docs = await Message.find({ channelId, pinnedAt: { $ne: null } })
       .sort({ pinnedAt: -1 })
       .limit(10)
-      .populate('senderId', 'username name avatarUrl')
+      .populate('senderId', 'username name avatarUrl accountRole')
       .populate('senderVendorId', 'businessName logoUrl');
     return docs.map((doc) => MessageService.toView(doc));
   }
@@ -509,6 +509,7 @@ export class MessageService {
       } else if (doc.senderId && typeof doc.senderId === 'object' && doc.senderId._id) {
         sender = {
           id: String(doc.senderId._id),
+          accountRole: doc.senderId.accountRole,
           username: doc.senderId.username ?? null,
           name: doc.senderId.name ?? null,
           avatarUrl: doc.senderId.avatarUrl ?? null,

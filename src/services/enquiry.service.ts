@@ -52,7 +52,7 @@ export class EnquiryService {
     const limit = Math.min(Math.max(opts.limit ?? 25, 1), 50);
     const q: Record<string, unknown> = { businessId: vendorId };
     if (opts.before) q['_id'] = { $lt: opts.before };
-    return Enquiry.find(q).sort({ _id: -1 }).limit(limit).populate('customerId', 'name username avatarUrl phone email');
+    return Enquiry.find(q).sort({ _id: -1 }).limit(limit).populate('customerId', 'name username avatarUrl accountRole phone email');
   }
 
   static async setStatus(vendorId: string, enquiryId: string, status: EnquiryStatus): Promise<IEnquiry> {

@@ -209,7 +209,7 @@ export class UpdateService {
     const vendorIds = updates.filter((u) => u.authorType === 'vendor').map((u) => String(u.authorId));
     const buyerIds = updates.filter((u) => u.authorType === 'buyer').map((u) => String(u.authorId));
     const vendors = vendorIds.length ? await Vendor.find({ _id: { $in: vendorIds } }).select('businessName logoUrl slug') : [];
-    const buyers = buyerIds.length ? await Buyer.find({ _id: { $in: buyerIds } }).select('name username avatarUrl') : [];
+    const buyers = buyerIds.length ? await Buyer.find({ _id: { $in: buyerIds } }).select('name username avatarUrl accountRole') : [];
     const vMap = new Map(vendors.map((v: any) => [String(v._id), v]));
     const bMap = new Map(buyers.map((b: any) => [String(b._id), b]));
     const reactions = actor ? await getViewerReactions(updates.map((u) => String(u._id)), actor) : {};
@@ -217,7 +217,7 @@ export class UpdateService {
     return updates.map((u) => {
       const author = u.authorType === 'vendor'
         ? { type: 'organizer', id: String(u.authorId), name: vMap.get(String(u.authorId))?.businessName ?? 'Organizer', avatarUrl: vMap.get(String(u.authorId))?.logoUrl ?? null, slug: vMap.get(String(u.authorId))?.slug ?? null }
-        : { type: 'buyer', id: String(u.authorId), name: bMap.get(String(u.authorId))?.name ?? null, username: bMap.get(String(u.authorId))?.username ?? null, avatarUrl: bMap.get(String(u.authorId))?.avatarUrl ?? null };
+        : { type: 'buyer', accountRole: bMap.get(String(u.authorId))?.accountRole, id: String(u.authorId), name: bMap.get(String(u.authorId))?.name ?? null, username: bMap.get(String(u.authorId))?.username ?? null, avatarUrl: bMap.get(String(u.authorId))?.avatarUrl ?? null };
       return {
         type: 'update', id: String(u._id), sortAt: u.createdAt.toISOString(),
         kind: u.kind, category: u.category ?? 'general', caption: u.caption, location: u.location ?? null,
