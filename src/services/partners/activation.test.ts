@@ -12,6 +12,13 @@ const respond = (...results: unknown[]) =>
   results.forEach((result) =>
     fetchMock.mockResolvedValueOnce(Response.json({ success: true, result })),
   );
+const absent = () =>
+  fetchMock.mockResolvedValueOnce(
+    Response.json(
+      { success: false, errors: [{ code: 8000021 }] },
+      { status: 404 },
+    ),
+  );
 beforeEach(() => {
   Object.assign(process.env, {
     PARTNER_HOST: subdomain,
@@ -23,7 +30,9 @@ beforeEach(() => {
 });
 afterAll(() => fetchMock.mockRestore());
 test('creates only the matching dev host and reports pending HTTPS', async () => {
-  respond(config, [], { name }, { name }, { name, status: 'pending' });
+  respond(config, []);
+  absent();
+  respond({ name }, { name }, { name, status: 'pending' });
   expect(await activate('example')).toEqual({ name, active: false });
   expect(
     fetchMock.mock.calls
@@ -51,7 +60,9 @@ test('does not replace other DNS records or accept failed requests', async () =>
 });
 test('custom host must pass fresh proof and never triggers DNS changes', async () => {
   const host = 'tickets.example.org';
-  respond(config, { name: host }, { name: host, status: 'active' });
+  respond(config);
+  absent();
+  respond({ name: host }, { name: host, status: 'active' });
   expect(await activate('example', { host, challenge: 'key' })).toEqual({
     name: host,
     active: true,
@@ -60,4 +71,21 @@ test('custom host must pass fresh proof and never triggers DNS changes', async (
   expect(
     fetchMock.mock.calls.every((c) => String(c[0]).includes('/pages/')),
   ).toBe(true);
+});
+
+test('pending host omitted by the project summary is not registered twice', async () => {
+  respond(config, [{ type: 'CNAME', proxied: true, content: subdomain }], {
+    name,
+    status: 'pending',
+  });
+  expect(await activate('example')).toEqual({ name, active: false });
+  expect(fetchMock.mock.calls.every((c) => c[1]?.method === 'GET')).toBe(true);
+});
+test('unexpected lookup failure cannot trigger a create', async () => {
+  respond(config, []);
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ success: false, errors: [{ code: 42 }] }, { status: 404 }),
+  );
+  await expect(activate('example')).rejects.toMatchObject({ statusCode: 502 });
+  expect(fetchMock.mock.calls.every((c) => c[1]?.method === 'GET')).toBe(true);
 });

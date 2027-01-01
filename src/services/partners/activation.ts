@@ -11,11 +11,20 @@ const records = 'zones/671d22108d4d17b21b96128f0f27108e/dns_records';
 type Project = {
   subdomain: string;
   production_branch: string;
-  domains: string[];
 };
 type RecordInfo = { type: string; content: string; proxied: boolean };
 type Domain = { name: string; status: string };
-async function cloudflare<T>(path: string, payload?: object): Promise<T> {
+async function cloudflare<T>(path: string, payload?: object): Promise<T>;
+async function cloudflare<T>(
+  path: string,
+  payload: undefined,
+  lookup: true,
+): Promise<T | null>;
+async function cloudflare<T>(
+  path: string,
+  payload?: object,
+  lookup = false,
+): Promise<T | null> {
   const token = process.env.PARTNER_HOSTING_TOKEN;
   if (!token) throw new HttpError(503, 'Domain activation is not configured.');
   try {
@@ -37,6 +46,12 @@ async function cloudflare<T>(path: string, payload?: object): Promise<T> {
       success: boolean;
       errors?: { code: number }[];
     };
+    if (
+      lookup &&
+      response.status === 404 &&
+      body.errors?.some((e) => e.code === 8000021)
+    )
+      return null;
     if (!response.ok || !body.success || !body.result) {
       console.error(
         'Partner hosting provider',
@@ -82,8 +97,11 @@ export async function activate(
       409,
       'This address has conflicting DNS records. Contact Carrot support.',
     );
-  if (!config.domains.includes(name))
-    await cloudflare(pages + '/domains', { name });
+  // The project summary omits pending custom domains. Only a confirmed
+  // not-found from the domain endpoint means a registration is needed.
+  const path = pages + '/domains/' + name;
+  const registered = await cloudflare<Domain>(path, undefined, true);
+  if (!registered) await cloudflare(pages + '/domains', { name });
   if (!custom && !existing.length)
     await cloudflare(records, {
       name,
@@ -92,7 +110,7 @@ export async function activate(
       proxied: true,
       ttl: 1,
     });
-  const domain = await cloudflare<Domain>(pages + '/domains/' + name);
+  const domain = registered ?? (await cloudflare<Domain>(path));
   if (
     domain.name !== name ||
     !['active', 'pending', 'initializing', 'pending_deployment'].includes(
