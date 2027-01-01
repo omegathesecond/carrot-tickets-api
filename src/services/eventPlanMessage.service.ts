@@ -44,7 +44,7 @@ export class EventPlanMessageService {
   private static async hydrate(rows: IEventPlanMessage[]): Promise<any[]> {
     if (rows.length === 0) return [];
     const senderIds = [...new Set(rows.map((r) => String(r.senderId)))];
-    const senders = await Buyer.find({ _id: { $in: senderIds } }).select('name username avatarUrl');
+    const senders = await Buyer.find({ _id: { $in: senderIds } }).select('name username avatarUrl accountRole');
     const senderById = new Map(senders.map((b: any) => [String(b._id), b]));
 
     const reactions = await EventPlanMessageReaction.find({ messageId: { $in: rows.map((r) => r._id) } });
@@ -69,7 +69,7 @@ export class EventPlanMessageService {
         }),
         replyTo: r.replyTo ? String(r.replyTo) : null,
         sender: sender
-          ? { id: String(sender._id), name: sender.name ?? null, username: sender.username ?? null, avatarUrl: sender.avatarUrl ?? null }
+          ? { id: String(sender._id), accountRole: sender.accountRole, name: sender.name ?? null, username: sender.username ?? null, avatarUrl: sender.avatarUrl ?? null }
           : null,
         reactions: EventPlanMessageService.groupReactions(reactionsByMessage.get(String(r._id)) ?? []),
         editedAt: r.editedAt ?? null,

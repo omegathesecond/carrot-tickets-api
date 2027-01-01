@@ -9,6 +9,7 @@ import { Vendor } from '@models/vendor.model';
  *  (buyer → /u, organizer → /o). Null when no actor can be resolved (system
  *  reminders, or legacy payloads that never carried an actor id). */
 export interface NotificationActor {
+  accountRole?: 'user' | 'entertainer';
   type: 'buyer' | 'organizer';
   id: string;
   name: string;
@@ -96,7 +97,7 @@ export class NotificationService {
     const buyerIds = [...new Set(refs.filter((r) => r?.kind === 'buyer').map((r) => r!.id))];
     const vendorIds = [...new Set(refs.filter((r) => r?.kind === 'vendor').map((r) => r!.id))];
     const [buyers, vendors] = await Promise.all([
-      buyerIds.length ? Buyer.find({ _id: { $in: buyerIds } }).select('name username avatarUrl') : [],
+      buyerIds.length ? Buyer.find({ _id: { $in: buyerIds } }).select('name username avatarUrl accountRole') : [],
       vendorIds.length ? Vendor.find({ _id: { $in: vendorIds } }).select('businessName logoUrl') : [],
     ]);
     const buyerById = new Map(buyers.map((b) => [String(b._id), b]));
@@ -107,7 +108,7 @@ export class NotificationService {
       if (ref.kind === 'buyer') {
         const b = buyerById.get(ref.id);
         if (!b) return null;
-        return { type: 'buyer', id: ref.id, name: b.name ?? b.username ?? 'Someone', avatarUrl: b.avatarUrl ?? null, username: b.username ?? null };
+        return { type: 'buyer', accountRole: b.accountRole, id: ref.id, name: b.name ?? b.username ?? 'Someone', avatarUrl: b.avatarUrl ?? null, username: b.username ?? null };
       }
       const v = vendorById.get(ref.id);
       if (!v) return null;

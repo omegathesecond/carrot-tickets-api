@@ -1,7 +1,8 @@
 import mongoose from 'mongoose';
 import { connectTestDb, clearTestDb, disconnectTestDb } from '../../__tests__/helpers/mongo';
-import { createStory, deleteStory, finalizeStory, listForViewer, listLikers, markSeen, toggleLike } from '@services/story.service';
+import { createStory, deleteStory, finalizeStory, listForViewer, listOnlineForViewer, listLikers, markSeen, toggleLike } from '@services/story.service';
 import { Story } from '@models/story.model';
+import { BuyerPresence } from '@models/buyerPresence.model';
 import { StorySeen } from '@models/storySeen.model';
 import { Notification } from '@models/notification.model';
 import { Buyer, IBuyer } from '@models/buyer.model';
@@ -27,6 +28,7 @@ jest.mock('@services/push.service', () => ({
 }));
 jest.mock('@utils/buyerOnline.util', () => ({
   isBuyerOnline: jest.fn().mockResolvedValue(false),
+  PRESENCE_STALE_MS: 120_000,
 }));
 
 describe('story.service', () => {
@@ -35,6 +37,13 @@ describe('story.service', () => {
   afterAll(disconnectTestDb);
 
   const buyerId = () => new mongoose.Types.ObjectId().toString();
+
+  it('includes the account role for a username-less entertainer in the online Home rail', async () => {
+    const viewer = await Buyer.create({ phone: '+26878000250', password: 'secret1' });
+    const artist = await Buyer.create({ phone: '+26878000251', password: 'secret1', accountRole: 'entertainer', performer: { country: 'Eswatini', categories: ['DJ'] } });
+    await BuyerPresence.create({ buyerId: artist._id, socketId: 'artist-socket', instanceId: 'test', lastSeenAt: new Date() });
+    expect(await listOnlineForViewer({ type: 'buyer', id: String(viewer._id) })).toEqual([expect.objectContaining({ id: String(artist._id), accountRole: 'entertainer', username: null })]);
+  });
 
   describe('createStory / finalizeStory', () => {
     it('createStory persists a processing story with a 48h expiry and returns a presigned URL', async () => {

@@ -86,7 +86,7 @@ export function suggestionCompositeScore(input: {
 }
 
 export function suggestedPerson(b: IBuyer, mutualCount = 0) {
-  return { id: String(b._id), name: b.name ?? null, username: b.username ?? null,
+  return { id: String(b._id), accountRole: b.accountRole, name: b.name ?? null, username: b.username ?? null,
     avatarUrl: b.avatarUrl ?? null, bio: b.bio ?? null, city: b.city ?? null,
     mutualCount, isFollowing: false };
 }
@@ -95,7 +95,7 @@ async function categoryFilter(actor: SocialActor | null, category: OnboardingCat
   const buyer = category === 'users';
   const filter: Record<string, any> = buyer ? {
     ...(actor?.type === 'buyer' ? { _id: { $ne: actor.id } } : {}),
-    socialSuspendedAt: null, username: { $exists: true, $ne: null },
+    socialSuspendedAt: null, $or: [{ username: { $exists: true, $ne: null } }, { accountRole: 'entertainer' }],
     ...(requirePhoto ? GENUINE_AVATAR_FILTER : {}),
   } : {
     isActive: true, verificationStatus: VISIBLE_BUSINESS_FILTER.verificationStatus, isSuperAdmin: { $ne: true },
@@ -163,8 +163,8 @@ export class SuggestionsService {
     const onlineSet = new Set(online);
     const mapped = new Map(rows.map((row: any) => {
       const id = String(row._id);
-      return [id, { id, type: buyer ? 'buyer' : 'organizer', name: buyer ? row.name : row.businessName,
-        username: buyer ? row.username : row.slug, avatarUrl: buyer ? row.avatarUrl : row.logoUrl,
+      return [id, { id, type: buyer ? 'buyer' : 'organizer', accountRole: buyer ? row.accountRole : undefined, name: buyer ? row.name : row.businessName,
+        username: buyer ? (row.username ?? null) : (row.slug ?? null), avatarUrl: buyer ? row.avatarUrl : row.logoUrl,
         location: buyer ? row.city : row.address?.city, isFollowing: followed.has(id),
         mutualConnections: mutuals.get(id) ?? [], online: onlineSet.has(id), isNew: !!row.createdAt && Date.now() - new Date(row.createdAt).getTime() < 7 * 86400000 }];
     }));

@@ -69,7 +69,7 @@ export class ReviewService {
     const docs = await Review.find(query)
       .sort({ _id: -1 })
       .limit(limit)
-      .populate('buyerId', 'username name avatarUrl').populate('reviewerVendorId', 'businessName logoUrl slug');
+      .populate('buyerId', 'username name avatarUrl accountRole').populate('reviewerVendorId', 'businessName logoUrl slug');
     return docs.map((doc) => ReviewService.toView(doc));
   }
 
@@ -147,13 +147,13 @@ export class ReviewService {
     const docs = await Review.find(query)
       .sort({ _id: -1 })
       .limit(limit)
-      .populate('buyerId', 'username name avatarUrl').populate('reviewerVendorId', 'businessName logoUrl slug');
+      .populate('buyerId', 'username name avatarUrl accountRole').populate('reviewerVendorId', 'businessName logoUrl slug');
     return docs.map((doc) => ReviewService.toView(doc));
   }
 
   /** View a single review by id (populated reviewer). */
   static async getView(reviewId: string): Promise<ReviewView> {
-    const doc = await Review.findById(reviewId).populate('buyerId', 'username name avatarUrl').populate('reviewerVendorId', 'businessName logoUrl slug');
+    const doc = await Review.findById(reviewId).populate('buyerId', 'username name avatarUrl accountRole').populate('reviewerVendorId', 'businessName logoUrl slug');
     if (!doc) throw new HttpError(404, 'Review not found');
     return ReviewService.toView(doc);
   }
@@ -194,7 +194,7 @@ export class ReviewService {
       { _id: reviewId, organizerReply: { $exists: false } },
       { $set: { organizerReply: { text, repliedAt: new Date() } } },
       { new: true, runValidators: true }
-    ).populate('buyerId', 'username name avatarUrl').populate('reviewerVendorId', 'businessName logoUrl slug');
+    ).populate('buyerId', 'username name avatarUrl accountRole').populate('reviewerVendorId', 'businessName logoUrl slug');
     if (!updated) throw new HttpError(409, 'You have already replied to this review');
     return ReviewService.toView(updated);
   }

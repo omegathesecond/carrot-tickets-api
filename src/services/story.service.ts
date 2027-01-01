@@ -601,8 +601,8 @@ export async function listOnlineForViewer(actor: SocialActor) {
   ]);
   const excluded = new Set([...blocked, ...blockers, ...(actor.type === 'buyer' ? [actor.id] : [])]);
   const visible = ids.filter((id) => !excluded.has(String(id)));
-  const buyers = await Buyer.find({ _id: { $in: visible } }).select('name username avatarUrl').lean();
-  return buyers.map((buyer) => ({ type: 'buyer' as const, id: String(buyer._id), name: buyer.name ?? null, username: buyer.username ?? null, avatarUrl: buyer.avatarUrl ?? null, hasUploadedProfilePhoto: hasUploadedProfilePhoto('buyer', String(buyer._id), buyer.avatarUrl) }));
+  const buyers = await Buyer.find({ _id: { $in: visible } }).select('name username avatarUrl accountRole').lean();
+  return buyers.map((buyer) => ({ type: 'buyer' as const, accountRole: buyer.accountRole, id: String(buyer._id), name: buyer.name ?? null, username: buyer.username ?? null, avatarUrl: buyer.avatarUrl ?? null, hasUploadedProfilePhoto: hasUploadedProfilePhoto('buyer', String(buyer._id), buyer.avatarUrl) }));
 }
 
 /** Today’s visible buyers, or yesterday’s if none joined today (UTC). */
@@ -621,6 +621,6 @@ export async function listNewForViewer(actor: SocialActor) {
   }
   return Promise.all(buyers.map(async (buyer) => {
     await ensureUsername(buyer);
-    return { type: 'buyer' as const, id: String(buyer._id), name: buyer.name ?? null, username: buyer.username ?? null, avatarUrl: buyer.avatarUrl ?? null, hasUploadedProfilePhoto: hasUploadedProfilePhoto('buyer', String(buyer._id), buyer.avatarUrl) };
+    return { type: 'buyer' as const, accountRole: buyer.accountRole, id: String(buyer._id), name: buyer.name ?? null, username: buyer.username ?? null, avatarUrl: buyer.avatarUrl ?? null, hasUploadedProfilePhoto: hasUploadedProfilePhoto('buyer', String(buyer._id), buyer.avatarUrl) };
   }));
 }

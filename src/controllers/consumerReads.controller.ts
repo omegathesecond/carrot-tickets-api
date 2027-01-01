@@ -183,6 +183,7 @@ export class ConsumerReadsController {
         const m = statusMap.get(r.id);
         return {
           id: r.id,
+          accountRole: r.accountRole,
           name: r.name,
           username: r.username,
           avatarUrl: r.avatarUrl,

@@ -36,6 +36,7 @@ export interface WhatsHotEventSummary {
 
 export interface WhatsHotAuthor {
   type: 'organizer' | 'buyer';
+  accountRole?: 'user' | 'entertainer';
   id: string;
   name: string | null;
   username?: string | null;
@@ -120,7 +121,7 @@ async function hydrate(updates: any[], now: Date): Promise<WhatsHotCard[]> {
 
   const [vendors, buyers, events] = await Promise.all([
     Vendor.find({ _id: { $in: vendorIds } }).select('businessName slug logoUrl').lean(),
-    Buyer.find({ _id: { $in: buyerIds } }).select('username name avatarUrl').lean(),
+    Buyer.find({ _id: { $in: buyerIds } }).select('username name avatarUrl accountRole').lean(),
     eventIds.length ? Event.find({ _id: { $in: eventIds } }).select('name eventDate venue posterUrl ticketing').lean() : Promise.resolve([] as any[]),
   ]);
   const vendorMap = new Map(vendors.map((v: any) => [String(v._id), v]));
@@ -139,6 +140,7 @@ async function hydrate(updates: any[], now: Date): Promise<WhatsHotCard[]> {
           }
         : {
             type: 'buyer',
+            accountRole: buyerMap.get(String(u.authorId))?.accountRole,
             id: String(u.authorId),
             name: buyerMap.get(String(u.authorId))?.name ?? null,
             username: buyerMap.get(String(u.authorId))?.username ?? null,

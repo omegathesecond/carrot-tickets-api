@@ -34,6 +34,17 @@ describe('onboarding people pagination', () => {
     expect(new Set(ids).size).toBe(225);
     expect(ids).not.toContain(String(me._id));
   });
+  it('includes a username-less entertainer with their role in suggested people', async () => {
+    const viewer = await Buyer.create({ phone: '+26878422613', password: 'secret1', username: 'viewer', avatarUrl: 'photo' });
+    const artist = await Buyer.create({ phone: '+26878000222', password: 'secret1', name: 'Artist', accountRole: 'entertainer', performer: { country: 'Eswatini', categories: ['DJ'] }, avatarUrl: 'artist.jpg' });
+    await Buyer.create({ phone: '+26878000223', password: 'secret1', name: 'Ordinary without handle', avatarUrl: 'person.jpg' });
+    const actor = { type: 'buyer' as const, id: String(viewer._id) };
+    const { SuggestionsService } = await import('@services/suggestions.service');
+    const onboarding = await SuggestionsService.onboardingPeople(actor, { category: 'users', seed: 1 });
+    expect(onboarding.people).toEqual([expect.objectContaining({ id: String(artist._id), accountRole: 'entertainer', username: null })]);
+    const directory = await SuggestionsService.suggestedAccounts(actor, { category: 'users', seed: 1 });
+    expect(directory.people).toEqual([expect.objectContaining({ id: String(artist._id), accountRole: 'entertainer', username: null })]);
+  });
   it('filters all four categories, excludes self/follows, and combines progress', async () => {
     const me = await Buyer.create({ phone: '+26878422613', password: 'secret1', username: 'viewer', avatarUrl: 'photo' });
     const user = await Buyer.create({ phone: '+26878000001', password: 'secret1', username: 'other', avatarUrl: 'photo' });

@@ -4,6 +4,7 @@ import type { UpdateAuthorType } from '@interfaces/update.interface';
 
 export interface UpdateAuthor {
   type: 'organizer' | 'buyer';
+  accountRole?: 'user' | 'entertainer';
   id: string;
   name: string | null;
   avatarUrl: string | null;
@@ -30,9 +31,10 @@ export async function resolveUpdateAuthor(
       slug: (v as any)?.slug,
     };
   }
-  const b = await Buyer.findById(authorId).select('username name avatarUrl').lean();
+  const b = await Buyer.findById(authorId).select('username name avatarUrl accountRole').lean();
   return {
     type: 'buyer',
+    accountRole: b?.accountRole,
     id: String(authorId),
     name: (b as any)?.name ?? null,
     username: (b as any)?.username ?? null,

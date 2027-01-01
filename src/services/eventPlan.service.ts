@@ -26,10 +26,11 @@ export type PlanViewerReactions = { liked: boolean; saved: boolean };
 
 const displayName = (b: IBuyer | null | undefined): string => b?.username ?? b?.name ?? 'Someone';
 
-type BuyerSummary = { id: string; name: string | null; username: string | null; avatarUrl: string | null };
+type BuyerSummary = { accountRole?: 'user' | 'entertainer'; id: string; name: string | null; username: string | null; avatarUrl: string | null };
 
 const buyerSummary = (b: any): BuyerSummary => ({
   id: String(b._id),
+  accountRole: b.accountRole,
   name: b.name ?? null,
   username: b.username ?? null,
   avatarUrl: b.avatarUrl ?? null,
@@ -230,7 +231,7 @@ export class EventPlanService {
   ): Promise<any[]> {
     if (plans.length === 0) return [];
     const adminIds = [...new Set(plans.map((p) => String(p.adminId)))];
-    const admins = await Buyer.find({ _id: { $in: adminIds } }).select('name username avatarUrl');
+    const admins = await Buyer.find({ _id: { $in: adminIds } }).select('name username avatarUrl accountRole');
     const adminById = new Map(admins.map((b: any) => [String(b._id), b]));
 
     const planIds = plans.map((p) => p._id);
@@ -300,7 +301,7 @@ export class EventPlanService {
     const isAdmin = EventPlanService.isAdmin(plan, viewerId);
 
     const [admin, event, memberCount, reactionsByPlan] = await Promise.all([
-      Buyer.findById(plan.adminId).select('name username avatarUrl'),
+      Buyer.findById(plan.adminId).select('name username avatarUrl accountRole'),
       plan.eventId ? Event.findById(plan.eventId).select('name eventDate startTime venue status posterUrl') : Promise.resolve(null),
       EventPlanMember.countDocuments({ planId, status: 'accepted' }),
       EventPlanService.viewerReactionsByPlan([plan._id], viewerId ? { type: 'buyer', id: viewerId } : null),
@@ -312,7 +313,7 @@ export class EventPlanService {
     const canSeeMembers = plan.visibility === 'public' ? true : canParticipate;
     if (canSeeMembers) {
       const rows = await EventPlanMember.find({ planId, status: 'accepted' }).sort({ joinedAt: 1 });
-      const buyers = await Buyer.find({ _id: { $in: rows.map((r) => r.buyerId) } }).select('name username avatarUrl');
+      const buyers = await Buyer.find({ _id: { $in: rows.map((r) => r.buyerId) } }).select('name username avatarUrl accountRole');
       const byId = new Map(buyers.map((b: any) => [String(b._id), b]));
       members = rows
         .map((r) => {
@@ -392,7 +393,7 @@ export class EventPlanService {
     await EventPlanService.assertAdmin(plan, admin);
 
     const rows = await EventPlanMember.find({ planId, status: { $in: ['invited', 'requested'] } }).sort({ _id: -1 });
-    const buyers = await Buyer.find({ _id: { $in: rows.map((r) => r.buyerId) } }).select('name username avatarUrl');
+    const buyers = await Buyer.find({ _id: { $in: rows.map((r) => r.buyerId) } }).select('name username avatarUrl accountRole');
     const byId = new Map(buyers.map((b: any) => [String(b._id), b]));
 
     const toRow = (r: IEventPlanMember) => ({ memberId: String(r._id), ...buyerSummary(byId.get(String(r.buyerId)) ?? { _id: r.buyerId }) });
@@ -453,7 +454,7 @@ export class EventPlanService {
 
     const [events, admins, counts, memberRows, viewerRows, reactionsByPlan] = await Promise.all([
       Event.find({ _id: { $in: eventIds } }).select('name eventDate venue posterUrl'),
-      Buyer.find({ _id: { $in: adminIds } }).select('name username avatarUrl'),
+      Buyer.find({ _id: { $in: adminIds } }).select('name username avatarUrl accountRole'),
       EventPlanMember.aggregate([
         { $match: { planId: { $in: planIds }, status: 'accepted' } },
         { $group: { _id: '$planId', count: { $sum: 1 } } },

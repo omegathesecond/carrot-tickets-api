@@ -175,7 +175,7 @@ async function toPlanDto(doc: IWeekendStatus): Promise<WeekendPlanDto> {
     doc.eventId ? loadEventSummary(doc.eventId) : Promise.resolve(null),
     doc.selectedViewerIds.length
       ? Buyer.find({ _id: { $in: doc.selectedViewerIds } })
-          .select('name username avatarUrl')
+          .select('name username avatarUrl accountRole')
           .then((rows) => rows.map((r: any) => toBuyerSummary(r)))
       : Promise.resolve([] as BuyerSummary[]),
   ]);
@@ -756,7 +756,7 @@ export class WeekendService {
     const buyerIds = [...new Set(candidates.map((c) => String(c.buyerId)))];
     const eventIds = [...new Set(candidates.filter((c) => c.eventId).map((c) => String(c.eventId)))];
     const [buyers, events] = await Promise.all([
-      Buyer.find({ _id: { $in: buyerIds } }).select('name username avatarUrl'),
+      Buyer.find({ _id: { $in: buyerIds } }).select('name username avatarUrl accountRole'),
       eventIds.length ? Event.find({ _id: { $in: eventIds } }).select('name eventDate endTime venue posterUrl') : Promise.resolve([] as any[]),
     ]);
     const buyerById = new Map(buyers.map((b: any) => [String(b._id), b]));
@@ -1022,7 +1022,7 @@ export class WeekendService {
     const otherIds = [...new Set(rows.map((r) => (String(r.recipientId) === me ? String(r.senderId) : String(r.recipientId))))];
     const eventIds = [...new Set(rows.filter((r) => r.eventId).map((r) => String(r.eventId)))];
     const [buyers, events] = await Promise.all([
-      Buyer.find({ _id: { $in: otherIds } }).select('name username avatarUrl'),
+      Buyer.find({ _id: { $in: otherIds } }).select('name username avatarUrl accountRole'),
       eventIds.length ? Event.find({ _id: { $in: eventIds } }).select('name eventDate endTime venue posterUrl') : Promise.resolve([] as any[]),
     ]);
     const buyerById = new Map(buyers.map((b: any) => [String(b._id), b]));
