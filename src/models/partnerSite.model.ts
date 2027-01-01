@@ -1,4 +1,4 @@
-import mongoose, { Schema, Types } from 'mongoose';
+import type { Types } from 'mongoose';
 
 export const templates = [
   'poster',
@@ -63,23 +63,9 @@ export interface Partner {
   clicks: number;
   eventClicks?: Record<string, number>;
 }
-const schema = new Schema<Partner>(
-  {
-    vendorId: { type: Schema.Types.ObjectId, required: true, unique: true },
-    slug: { type: String, required: true, unique: true },
-    // Both documents are whole snapshots validated before an atomic replace.
-    draft: { type: Schema.Types.Mixed, required: true },
-    live: Schema.Types.Mixed,
-    revision: { type: Number, required: true },
-    publishedRevision: Number,
-    publishedAt: Date,
-    domain: String,
-    challenge: String,
-    verifiedHost: { type: String, unique: true, sparse: true },
-    views: { type: Number, default: 0 },
-    clicks: { type: Number, default: 0 },
-    eventClicks: Schema.Types.Mixed,
-  },
-  { timestamps: true },
-);
-export const PartnerSite = mongoose.model<Partner>('PartnerSite', schema);
+// One site per organiser is guaranteed by the vendor document ID. A sparse
+// index leaves organisers without a site or verified custom host unaffected.
+export const partnerIndexes = [
+  'partnerSite.slug',
+  'partnerSite.verifiedHost',
+] as const;

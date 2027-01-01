@@ -1,9 +1,12 @@
+import { partnerIndexes } from './partnerSite.model';
 import mongoose, { Schema } from 'mongoose';
 import bcrypt from 'bcrypt';
 import { IVendor, VerificationStatus, OperatorType } from '@interfaces/vendor.interface';
 import { STARTING_PRICE_UNITS } from '@/constants/serviceCategories';
 
 const vendorSchema = new Schema<IVendor>({
+  // Private snapshots are written atomically only through the partner service.
+  partnerSite: { type: Schema.Types.Mixed, select: false, immutable: true },
   // Authentication - Email OR Phone (both optional but at least one required)
   email: {
     type: String,
@@ -199,13 +202,13 @@ const vendorSchema = new Schema<IVendor>({
   timestamps: true,
   toJSON: {
     transform: function(_doc, ret) {
-      const { password, __v, ...rest } = ret;
+      const { password, partnerSite, __v, ...rest } = ret;
       return rest;
     }
   },
   toObject: {
     transform: function(_doc, ret) {
-      const { password, __v, ...rest } = ret;
+      const { password, partnerSite, __v, ...rest } = ret;
       return rest;
     }
   }
@@ -269,6 +272,7 @@ vendorSchema.methods.comparePassword = async function(this: IVendor, candidatePa
 // + index). Re-declaring them here produced a second "<field>_1" WITHOUT those
 // options, which MongoDB rejects — silently, since Mongoose builds indexes in
 // the background. Only compound indexes belong here.
+for (const path of partnerIndexes) vendorSchema.index({ [path]: 1 }, { unique: true, sparse: true });
 vendorSchema.index({ isActive: 1, isVerified: 1 });
 // NOTE: keshlessVendorId is intentionally NOT re-declared here — the field
 // (above) already declares its own sparse single-field index. Re-declaring it

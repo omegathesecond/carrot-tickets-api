@@ -15,6 +15,7 @@ export enum OperatorType {
 }
 
 export interface IVendor extends Document {
+  partnerSite?: Omit<import('@models/partnerSite.model').Partner, 'vendorId'>;
   authVersion: number;
   _id: Types.ObjectId;
 
