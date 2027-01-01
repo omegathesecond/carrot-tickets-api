@@ -1,3 +1,4 @@
+import { activate } from './activation';
 import Joi from 'joi';
 import { randomUUID } from 'node:crypto';
 import { PartnerSite, Partner } from '@models/partnerSite.model';
@@ -16,6 +17,8 @@ function editor(site: Partner | null) {
     site: site && {
       slug: site.slug,
       draft: site.draft,
+      live: site.live,
+      eventClicks: site.eventClicks,
       revision: site.revision,
       publishedAt: site.publishedAt,
       publishedRevision: site.publishedRevision,
@@ -125,6 +128,39 @@ export async function change(
   if (!updated) throw conflict();
   return editor(updated);
 }
+export async function availability(input: unknown) {
+  const slug = parse<string>(slugRule, input);
+  return { slug, available: !(await PartnerSite.exists({ slug })) };
+}
+async function eligible(vendorId: Partner['vendorId']) {
+  return Vendor.exists({
+    _id: vendorId,
+    isActive: true,
+    'apps.tickets.enabled': true,
+    verificationStatus: { $nin: ['suspended', 'rejected'] },
+  });
+}
+export async function connect(
+  vendorId: string,
+  revision: number,
+  kind: unknown,
+) {
+  const site = await current(vendorId, revision);
+  if (!site.live || !(await eligible(site.vendorId)))
+    throw new HttpError(
+      409,
+      'Publish an active site before connecting a domain.',
+    );
+  if (kind === 'platform') return activate(site.slug);
+  if (
+    kind !== 'custom' ||
+    !site.challenge ||
+    !site.domain ||
+    site.domain !== site.verifiedHost
+  )
+    throw new HttpError(400, 'Verify the saved domain first.');
+  return activate(site.slug, { host: site.domain, challenge: site.challenge });
+}
 export async function storefront(input: unknown, click?: string) {
   const { host, buyer } = hosting();
   const address = parse<{ host: string; slug?: string }>(
@@ -146,22 +182,15 @@ export async function storefront(input: unknown, click?: string) {
     live: { $exists: true },
   }).select('live slug vendorId revision');
   const missing = new HttpError(404, 'This site is unavailable.');
-  if (
-    !site?.live ||
-    !(await Vendor.exists({
-      _id: site.vendorId,
-      isActive: true,
-      'apps.tickets.enabled': true,
-      verificationStatus: { $nin: ['suspended', 'rejected'] },
-    }))
-  )
-    throw missing;
-  const events = await catalogue(site.live.eventIds);
+  if (!site?.live || !(await eligible(site.vendorId))) throw missing;
+  const events = (await catalogue(site.live.eventIds)).filter(
+    (e) => !site.live!.hideSoldOut || !e.soldOut,
+  );
   if (click && !events.some((e) => e.id === click)) throw missing;
   // Aggregate telemetry is independent of the ability to reach a ticket.
-  PartnerSite.updateOne(
+  await PartnerSite.updateOne(
     { _id: site._id, revision: site.revision },
-    { $inc: click ? { clicks: 1 } : { views: 1 } },
+    { $inc: click ? { clicks: 1, ['eventClicks.' + click]: 1 } : { views: 1 } },
   )
     .exec()
     .catch((error) => console.error('Partner counters failed', error));

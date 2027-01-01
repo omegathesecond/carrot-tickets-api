@@ -18,11 +18,13 @@ export async function catalogue(ids?: string[]) {
     .lean();
   const cards = rows.map((row) => {
     const card = buildEventCardFields(row);
+    const available = card.ticketTypes.filter((t) => !t.isSoldOut);
     return {
       id: String(row._id),
       name: row.name,
       venue: row.venue,
       start: row.startTime,
+      end: row.endTime,
       poster: card.posterUrl || card.thumbnailUrl,
       currency: card.currency,
       soldOut: card.isSoldOut,
@@ -30,8 +32,8 @@ export async function catalogue(ids?: string[]) {
       minimum:
         card.ticketing === 'external'
           ? card.priceMin
-          : card.ticketTypes.length
-            ? card.priceRange.min
+          : available.length
+            ? Math.min(...available.map((t) => t.price))
             : null,
     };
   });
@@ -55,7 +57,18 @@ export async function checkSelection(design: Design, publishing = false) {
     )
   )
     throw new HttpError(400, 'Only selected events can have a translation.');
-  if (ids.length && (await catalogue(ids)).length !== ids.length)
+  const events = ids.length ? await catalogue(ids) : [];
+  if (
+    publishing &&
+    design.hideSoldOut &&
+    events.length &&
+    events.every((e) => e.soldOut)
+  )
+    throw new HttpError(
+      400,
+      'All selected events are hidden. Add an available event or show sold-out events.',
+    );
+  if (events.length !== ids.length)
     throw new HttpError(
       409,
       'An event is no longer available. Refresh and remove it from your selection.',

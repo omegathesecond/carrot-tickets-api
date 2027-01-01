@@ -1,17 +1,48 @@
 import mongoose, { Schema, Types } from 'mongoose';
 
+export const templates = [
+  'poster',
+  'journal',
+  'agenda',
+  'spotlight',
+  'gallery',
+  'festival',
+  'playbill',
+  'boutique',
+  'stadium',
+  'midnight',
+  'coast',
+  'studio',
+] as const;
 export interface SiteCopy {
+  banner?: string;
+  faq?: { question: string; answer: string }[];
   language: string;
   headline: string;
   intro: string;
   notes: { eventId: string; text: string }[];
 }
+export const sections = ['hero', 'events', 'faq', 'contact'] as const;
 export interface Design {
+  sections?: (typeof sections)[number][];
+  font?: 'theme' | 'sans' | 'serif' | 'mono';
+  corners?: 'theme' | 'square' | 'soft' | 'round';
+  background?: 'theme' | 'light' | 'dark';
+  layout?: 'theme' | 'grid' | 'list';
+  showPrices?: boolean;
+  showSearch?: boolean;
+  showVenue?: boolean;
+  showCountry?: boolean;
+  showTimezone?: boolean;
   brand: string;
   logo: string;
   cover: string;
   accent: string;
-  template: 'poster' | 'journal' | 'agenda';
+  template: (typeof templates)[number];
+  hideSoldOut?: boolean;
+  whatsapp?: string;
+  instagram?: string;
+  email?: string;
   country: string;
   zone: string;
   eventIds: string[];
@@ -30,6 +61,7 @@ export interface Partner {
   verifiedHost?: string;
   views: number;
   clicks: number;
+  eventClicks?: Record<string, number>;
 }
 const schema = new Schema<Partner>(
   {
@@ -46,6 +78,7 @@ const schema = new Schema<Partner>(
     verifiedHost: { type: String, unique: true, sparse: true },
     views: { type: Number, default: 0 },
     clicks: { type: Number, default: 0 },
+    eventClicks: Schema.Types.Mixed,
   },
   { timestamps: true },
 );

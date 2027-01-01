@@ -9,6 +9,8 @@ import {
   save,
   storefront,
   workspace,
+  connect,
+  availability,
 } from '@services/partners/site.service';
 import { parse, revisionRule, saveRule } from '@services/partners/validation';
 
@@ -46,6 +48,14 @@ function owner(req: Request) {
   return id;
 }
 export const partnerController = {
+  availability: endpoint((req) => availability(req.query.slug)),
+  connect: endpoint((req) =>
+    connect(
+      owner(req),
+      parse<{ revision: number }>(revisionRule, req.body).revision,
+      req.params.kind,
+    ),
+  ),
   read: endpoint((req) => workspace(owner(req))),
   save: endpoint((req) => save(owner(req), parse(saveRule, req.body))),
   change: (action: Operation) =>

@@ -16,6 +16,7 @@ steps:
       - --platform=managed
       - --image=${_IMAGE}
       - --update-env-vars=GROWTH_REWARDS_ENABLED=${_GROWTH_REWARDS_ENABLED},PARTNER_HOST=carrot-partners-dev.pages.dev,PARTNER_SUBDOMAIN_PREFIX=dev-p-,PARTNER_BUYER_HOST=dev.carrottickets.com
+      - --update-secrets=PARTNER_HOSTING_TOKEN=CONTRACTS_CLOUDFLARE__API_TOKEN:1
       - --region=europe-west1
       - --quiet
 substitutions:

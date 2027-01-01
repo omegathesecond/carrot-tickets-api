@@ -1,10 +1,17 @@
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose, { Types } from 'mongoose';
-import { PartnerSite } from '@models/partnerSite.model';
+import { PartnerSite, templates } from '@models/partnerSite.model';
 import { Vendor } from '@models/vendor.model';
 import { Event } from '@models/event.model';
 import { parse, saveRule, Save } from './validation';
-import { change, save, storefront, workspace } from './site.service';
+import {
+  connect,
+  availability,
+  change,
+  save,
+  storefront,
+  workspace,
+} from './site.service';
 import { resolveTxt, resolveCname } from 'node:dns/promises';
 jest.mock('node:dns/promises', () => ({
   ...jest.requireActual('node:dns/promises'),
@@ -75,6 +82,22 @@ beforeEach(async () => {
 });
 test.each([
   { slug: 'api' },
+  ...[
+    { sections: [] },
+    { sections: ['hero'] },
+    { sections: ['events', 'events'] },
+    { font: 'url(evil)' },
+    { instagram: 'https://example.org' },
+    { email: 'hello' },
+    { whatsapp: '+26812345678' },
+    { template: 'unknown' },
+    { showPrices: 'false' },
+    {
+      translations: [
+        { ...design.translations[0], faq: [{ question: '', answer: 'a' }] },
+      ],
+    },
+  ].map((extra) => ({ draft: { ...design, ...extra } })),
   { domain: 'dev.carrottickets.com' },
   { vendorId: owner },
   { domain: '127.0.0.1' },
@@ -163,5 +186,68 @@ test('domain requires proof and is revoked on replacement', async () => {
   await save(owner, validate({ ...input, revision: 3 }));
   await expect(storefront({ host: domain })).rejects.toMatchObject({
     statusCode: 404,
+  });
+});
+test.each(templates)('accepts %s and ordered blocks', (template) => {
+  const draft = {
+    ...design,
+    template,
+    sections: ['events', 'hero'],
+    instagram: 'carrot.team',
+    whatsapp: '26870000000',
+    font: 'mono',
+    showSearch: true,
+  };
+  expect(validate({ ...input, draft }).draft).toEqual(draft);
+});
+test('only the owner of a published site may provision a reserved name', async () => {
+  expect((await availability('sunrise')).available).toBe(true);
+  await save(owner, validate(input));
+  expect((await availability('sunrise')).available).toBe(false);
+  await expect(connect(owner, 1, 'platform')).rejects.toMatchObject({
+    statusCode: 409,
+  });
+  await change(owner, 1, 'publish');
+  await expect(connect(rival, 2, 'platform')).rejects.toMatchObject({
+    statusCode: 409,
+  });
+  await expect(connect(owner, 2, 'custom')).rejects.toMatchObject({
+    statusCode: 400,
+  });
+  await expect(connect(owner, 2, 'platform')).rejects.toMatchObject({
+    statusCode: 503,
+  });
+});
+test('available prices, owner-only click stats and dynamic sold-out filtering', async () => {
+  const tiers = [
+    { price: 5, available: 0 },
+    { price: 35, available: 1 },
+  ];
+  await Event.collection.updateOne(
+    { _id: id },
+    { $set: { ticketTypes: tiers } },
+  );
+  await save(
+    owner,
+    validate({ ...input, draft: { ...design, hideSoldOut: true } }),
+  );
+  await change(owner, 1, 'publish');
+  const live = await storefront(address);
+  expect(live).toMatchObject({ events: [{ minimum: 35 }] });
+  expect(live).not.toHaveProperty('eventClicks');
+  await storefront(address, String(id));
+  expect((await workspace(owner)).site?.eventClicks).toMatchObject({
+    [String(id)]: 1,
+  });
+  await Event.collection.updateOne(
+    { _id: id },
+    { $set: { ticketTypes: tiers.slice(0, 1) } },
+  );
+  expect(await storefront(address)).toMatchObject({ events: [] });
+  await expect(storefront(address, String(id))).rejects.toMatchObject({
+    statusCode: 404,
+  });
+  await expect(change(owner, 2, 'publish')).rejects.toMatchObject({
+    statusCode: 400,
   });
 });

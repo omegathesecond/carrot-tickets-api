@@ -1,6 +1,6 @@
 import Joi from 'joi';
 import { HttpError } from '@utils/httpError.util';
-import { Design } from '@models/partnerSite.model';
+import { Design, templates, sections } from '@models/partnerSite.model';
 
 export const slugRule = Joi.string()
   .lowercase()
@@ -28,7 +28,7 @@ export const hostRule = Joi.string()
   .max(253)
   .pattern(/\.[a-z]{2,63}$/)
   .required();
-const customHost = hostRule.pattern(
+export const customHost = hostRule.pattern(
   /(^|\.)(carrottickets\.com|pages\.dev|workers\.dev|localhost|local|internal|test|invalid)$/,
   { invert: true },
 );
@@ -41,6 +41,15 @@ const copy = Joi.object({
     .valid('en', 'fr', 'pt', 'sw', 'ss', 'zu', 'es', 'ar')
     .required(),
   headline: text(100),
+  banner: text(140).optional(),
+  faq: Joi.array()
+    .items(
+      Joi.object({
+        question: text(120).empty('').required(),
+        answer: text(500).empty('').required(),
+      }),
+    )
+    .max(6),
   intro: text(420),
   notes: Joi.array()
     .items(Joi.object({ eventId: id, text: text(360) }))
@@ -52,7 +61,38 @@ const design = Joi.object({
   brand: Joi.string().trim().min(2).max(70).required(),
   logo: image,
   cover: image,
-  template: Joi.string().valid('poster', 'journal', 'agenda').required(),
+  template: Joi.string()
+    .valid(...templates)
+    .required(),
+  sections: Joi.array()
+    .items(Joi.string().valid(...sections))
+    .unique()
+    .has(Joi.valid('events'))
+    .min(1)
+    .max(sections.length),
+  font: Joi.string().valid('theme', 'sans', 'serif', 'mono'),
+  corners: Joi.string().valid('theme', 'square', 'soft', 'round'),
+  background: Joi.string().valid('theme', 'light', 'dark'),
+  layout: Joi.string().valid('theme', 'grid', 'list'),
+  showPrices: Joi.boolean().strict(),
+  showSearch: Joi.boolean().strict(),
+  showVenue: Joi.boolean().strict(),
+  showCountry: Joi.boolean().strict(),
+  showTimezone: Joi.boolean().strict(),
+  hideSoldOut: Joi.boolean().strict(),
+  whatsapp: Joi.string()
+    .trim()
+    .pattern(/^[1-9][0-9]{6,14}$/)
+    .allow(''),
+  instagram: Joi.string()
+    .trim()
+    .pattern(/^[a-zA-Z0-9_][a-zA-Z0-9_.]{0,29}$/)
+    .allow(''),
+  email: Joi.string()
+    .trim()
+    .email({ tlds: { allow: false } })
+    .max(254)
+    .allow(''),
   accent: Joi.string()
     .pattern(/^#[a-fA-F0-9]{6}$/)
     .required(),

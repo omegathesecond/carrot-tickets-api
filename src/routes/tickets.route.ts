@@ -93,6 +93,8 @@ router.post('/auth/handoff/exchange', TicketsController.socialHandoffExchange);
 const partnerRoutes = Router();
 partnerRoutes.use(authenticateTickets, requireTicketsOwner, requireTicketsPermission(TicketsPermission.EDIT_EVENT));
 partnerRoutes.get('/', partnerController.read);
+partnerRoutes.get('/availability',partnerController.availability);
+partnerRoutes.post('/connect/:kind',partnerController.connect);
 partnerRoutes.put('/', partnerController.save);
 partnerRoutes.post('/image', avatarUpload.single('image'), handleMulterError, validateFileUpload, partnerController.upload);
 for (const action of ['publish', 'pause', 'verify'] as const) {
