@@ -1,3 +1,4 @@
+import { partnerController } from '@controllers/partnerSite.controller';
 import { admitMultipartImages, finishMultipartImages } from '@middleware/media.middleware';
 import { GrowthReferralController } from '@controllers/growthReferral.controller';
 import { OrganizerViewerSessionController as ViewerSession } from '@controllers/organizerViewerSession.controller';
@@ -33,6 +34,8 @@ import { WeekendRecapController } from '@controllers/weekendRecap.controller';
 import { ShareEarnController } from '@controllers/shareEarn.controller';
 
 const router = Router();
+router.get('/partner-site', partnerController.public);
+router.get('/partner-site/go/:eventId', partnerController.click);
 router.get('/growth/invites/:code', GrowthReferralController.inspect);
 router.post('/growth/touches', authenticateBuyer, GrowthReferralController.capture);
 
