@@ -1,7 +1,8 @@
 import { activate } from './activation';
 import Joi from 'joi';
 import { randomUUID } from 'node:crypto';
-import { PartnerSite, Partner } from '@models/partnerSite.model';
+import { Types } from 'mongoose';
+import type { Partner } from '@models/partnerSite.model';
 import { Vendor } from '@models/vendor.model';
 import { HttpError } from '@utils/httpError.util';
 import { catalogue, checkSelection } from './catalogue';
@@ -9,9 +10,10 @@ import { hosting, platformHost, platformSlug, proveDomain } from './domains';
 import { Save, parse, slugRule, hostRule } from './validation';
 
 function editor(site: Partner | null) {
-  const { host, buyer, prefix } = hosting();
+  const { host, buyer, prefix, target } = hosting();
   return {
     host,
+    target,
     buyer,
     prefix,
     site: site && {
@@ -31,11 +33,54 @@ function editor(site: Partner | null) {
     },
   };
 }
+const ownerKey = (vendorId: string) => ({ _id: new Types.ObjectId(vendorId) });
+const projection = { partnerSite: 1 };
+async function readSite(
+  vendorId: string,
+  revision?: number,
+): Promise<Partner | null> {
+  const row = await Vendor.collection.findOne(
+    {
+      ...ownerKey(vendorId),
+      ...(revision === undefined ? {} : { 'partnerSite.revision': revision }),
+    },
+    { projection },
+  );
+  return row?.partnerSite ? { ...row.partnerSite, vendorId: row._id } : null;
+}
+// Only update the fields being edited. A draft save cannot undo concurrent
+// counters, change the owner's profile or expose the draft in a public lookup.
+async function writeSite(
+  vendorId: string,
+  revision: number,
+  fields: Partial<Omit<Partner, 'vendorId'>>,
+  remove: (keyof Partner)[] = [],
+) {
+  const changes = Object.fromEntries(
+    Object.entries(fields).map(([key, value]) => ['partnerSite.' + key, value]),
+  );
+  const unset = Object.fromEntries(
+    remove.map((key) => ['partnerSite.' + key, 1]),
+  );
+  const row = await Vendor.collection.findOneAndUpdate(
+    {
+      ...ownerKey(vendorId),
+      ...(revision
+        ? { 'partnerSite.revision': revision }
+        : { partnerSite: { $exists: false } }),
+    },
+    {
+      $set: changes,
+      $inc: { 'partnerSite.revision': 1 },
+      ...(remove.length ? { $unset: unset } : {}),
+    },
+    { projection, returnDocument: 'after', includeResultMetadata: false },
+  );
+  if (!row?.partnerSite) throw conflict();
+  return editor({ ...row.partnerSite, vendorId: row._id });
+}
 export async function workspace(vendorId: string) {
-  const [site, events] = await Promise.all([
-    PartnerSite.findOne({ vendorId }),
-    catalogue(),
-  ]);
+  const [site, events] = await Promise.all([readSite(vendorId), catalogue()]);
   return { ...editor(site), events };
 }
 const conflict = () =>
@@ -44,12 +89,13 @@ const conflict = () =>
     'This site changed in another window. Reload before editing.',
   );
 async function current(vendorId: string, revision: number) {
-  const site = await PartnerSite.findOne({ vendorId, revision });
+  const site = await readSite(vendorId, revision);
   if (!site) throw conflict();
   return site;
 }
 export async function save(vendorId: string, input: Save) {
   const { slug, revision, draft, domain } = input;
+  hosting();
   await checkSelection(draft);
   const old = revision ? await current(vendorId, revision) : null;
   if (old && old.slug !== slug)
@@ -59,34 +105,24 @@ export async function save(vendorId: string, input: Save) {
     changeDomain && domain
       ? { domain, challenge: 'carrot-' + randomUUID() }
       : {};
-  if (!old) {
-    return editor(
-      await PartnerSite.create({
-        vendorId,
-        slug,
-        draft,
-        revision: 1,
-        ...fields,
-      }),
-    );
-  }
-  const site = await PartnerSite.findOneAndUpdate(
-    { vendorId, revision },
-    {
-      $set: { draft, ...fields },
-      $inc: { revision: 1 },
-      ...(changeDomain
-        ? {
-            $unset: domain
-              ? { verifiedHost: 1 }
-              : { domain: 1, challenge: 1, verifiedHost: 1 },
-          }
-        : {}),
-    },
-    { new: true },
+  if (!old)
+    return writeSite(vendorId, 0, {
+      slug,
+      draft,
+      views: 0,
+      clicks: 0,
+      ...fields,
+    });
+  return writeSite(
+    vendorId,
+    revision,
+    { draft, ...fields },
+    !changeDomain
+      ? []
+      : domain
+        ? ['verifiedHost']
+        : ['domain', 'challenge', 'verifiedHost'],
   );
-  if (!site) throw conflict();
-  return editor(site);
 }
 export type Operation = 'publish' | 'pause' | 'verify';
 export async function change(
@@ -95,50 +131,47 @@ export async function change(
   action: Operation,
 ) {
   const site = await current(vendorId, revision);
-  if (action === 'publish') await checkSelection(site.draft, true);
-  if (action === 'verify') {
-    if (!site.domain || !site.challenge)
-      throw new HttpError(400, 'Save the domain before verifying it.');
-    await proveDomain(site.domain, site.challenge);
+  hosting();
+  if (action === 'publish') {
+    if (!(await eligible(site.vendorId)))
+      throw new HttpError(403, 'Your account cannot publish a site.');
+    await checkSelection(site.draft, true);
+    return writeSite(vendorId, revision, {
+      live: site.draft,
+      publishedAt: new Date(),
+      publishedRevision: revision + 1,
+    });
   }
-  const edit =
-    action === 'publish'
-      ? {
-          $set: {
-            live: site.draft,
-            publishedAt: new Date(),
-            publishedRevision: revision + 1,
-          },
-        }
-      : action === 'pause'
-        ? { $unset: { live: 1, publishedAt: 1, publishedRevision: 1 } }
-        : {
-            $set: {
-              verifiedHost: site.domain,
-              ...(site.publishedRevision === revision
-                ? { publishedRevision: revision + 1 }
-                : {}),
-            },
-          };
-  const updated = await PartnerSite.findOneAndUpdate(
-    { vendorId, revision },
-    { ...edit, $inc: { revision: 1 } },
-    { new: true },
-  );
-  if (!updated) throw conflict();
-  return editor(updated);
+  if (action === 'pause')
+    return writeSite(vendorId, revision, {}, [
+      'live',
+      'publishedAt',
+      'publishedRevision',
+    ]);
+  if (!site.domain || !site.challenge)
+    throw new HttpError(400, 'Save the domain before verifying it.');
+  await proveDomain(site.domain, site.challenge);
+  return writeSite(vendorId, revision, {
+    verifiedHost: site.domain,
+    ...(site.publishedRevision === revision
+      ? { publishedRevision: revision + 1 }
+      : {}),
+  });
 }
 export async function availability(input: unknown) {
   const slug = parse<string>(slugRule, input);
-  return { slug, available: !(await PartnerSite.exists({ slug })) };
+  return {
+    slug,
+    available: !(await Vendor.exists({ 'partnerSite.slug': slug })),
+  };
 }
+const eligibleOwner = {
+  isActive: true,
+  'apps.tickets.enabled': true,
+  verificationStatus: { $nin: ['suspended', 'rejected'] },
+};
 async function eligible(vendorId: Partner['vendorId']) {
-  return Vendor.exists({
-    _id: vendorId,
-    isActive: true,
-    'apps.tickets.enabled': true,
-    verificationStatus: { $nin: ['suspended', 'rejected'] },
-  });
+  return Vendor.exists({ _id: vendorId, ...eligibleOwner });
 }
 export async function connect(
   vendorId: string,
@@ -175,24 +208,36 @@ export async function storefront(input: unknown, click?: string) {
     throw new HttpError(400, 'A domain cannot override its site.');
   const lookup =
     slug !== null
-      ? { slug: parse<string>(slugRule, slug) }
-      : { verifiedHost: address.host };
-  const site = await PartnerSite.findOne({
-    ...lookup,
-    live: { $exists: true },
-  }).select('live slug vendorId revision');
+      ? { 'partnerSite.slug': parse<string>(slugRule, slug) }
+      : { 'partnerSite.verifiedHost': address.host };
+  const row = await Vendor.collection.findOne(
+    { ...eligibleOwner, ...lookup, 'partnerSite.live': { $exists: true } },
+    {
+      projection: {
+        'partnerSite.live': 1,
+        'partnerSite.slug': 1,
+        'partnerSite.revision': 1,
+      },
+    },
+  );
   const missing = new HttpError(404, 'This site is unavailable.');
-  if (!site?.live || !(await eligible(site.vendorId))) throw missing;
+  const site = row?.partnerSite as
+    Pick<Partner, 'live' | 'slug' | 'revision'> | undefined;
+  if (!row || !site?.live) throw missing;
   const events = (await catalogue(site.live.eventIds)).filter(
     (e) => !site.live!.hideSoldOut || !e.soldOut,
   );
   if (click && !events.some((e) => e.id === click)) throw missing;
   // Aggregate telemetry is independent of the ability to reach a ticket.
-  await PartnerSite.updateOne(
-    { _id: site._id, revision: site.revision },
-    { $inc: click ? { clicks: 1, ['eventClicks.' + click]: 1 } : { views: 1 } },
-  )
-    .exec()
+  await Vendor.collection
+    .updateOne(
+      { _id: row._id, 'partnerSite.revision': site.revision },
+      {
+        $inc: click
+          ? { 'partnerSite.clicks': 1, ['partnerSite.eventClicks.' + click]: 1 }
+          : { 'partnerSite.views': 1 },
+      },
+    )
     .catch((error) => console.error('Partner counters failed', error));
   if (click)
     return {

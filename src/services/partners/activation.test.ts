@@ -89,3 +89,35 @@ test('unexpected lookup failure cannot trigger a create', async () => {
   await expect(activate('example')).rejects.toMatchObject({ statusCode: 502 });
   expect(fetchMock.mock.calls.every((c) => c[1]?.method === 'GET')).toBe(true);
 });
+
+test('production can only provision p- names on the production project', async () => {
+  Object.assign(process.env, {
+    PARTNER_HOST: 'partners.carrottickets.com',
+    PARTNER_BUYER_HOST: 'carrottickets.com',
+    PARTNER_SUBDOMAIN_PREFIX: 'p-',
+  });
+  const prod = 'p-example.carrottickets.com',
+    target = 'carrot-partners.pages.dev';
+  respond({ subdomain: target, production_branch: 'main' }, []);
+  absent();
+  respond({ name: prod }, { name: prod }, { name: prod, status: 'pending' });
+  expect(await activate('example')).toEqual({ name: prod, active: false });
+  expect(
+    fetchMock.mock.calls
+      .map((c) => String(c[0]))
+      .every((url) => !url.includes('partners-dev')),
+  ).toBe(true);
+  expect(
+    fetchMock.mock.calls
+      .filter((c) => c[1]?.method === 'POST')
+      .map((c) => JSON.parse(String(c[1]?.body))),
+  ).toEqual([
+    { name: prod },
+    { name: prod, content: target, type: 'CNAME', proxied: true, ttl: 1 },
+  ]);
+});
+test('mixed environment is rejected before any provider request', async () => {
+  process.env.PARTNER_BUYER_HOST = 'carrottickets.com';
+  await expect(activate('example')).rejects.toMatchObject({ statusCode: 503 });
+  expect(fetchMock).not.toHaveBeenCalled();
+});

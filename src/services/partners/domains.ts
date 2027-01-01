@@ -7,7 +7,19 @@ export function hosting() {
   const buyer = process.env.PARTNER_BUYER_HOST;
   if (!host || !prefix || !buyer)
     throw new HttpError(503, 'Partner hosting is not configured.');
-  return { host, prefix, buyer };
+  const production = host === 'partners.carrottickets.com';
+  const project = production ? 'carrot-partners' : 'carrot-partners-dev';
+  const target = project + '.pages.dev';
+  const branch = production ? 'main' : 'dev';
+  if (
+    (production && (prefix !== 'p-' || buyer !== 'carrottickets.com')) ||
+    (!production &&
+      (host !== target ||
+        prefix !== 'dev-p-' ||
+        buyer !== 'dev.carrottickets.com'))
+  )
+    throw new HttpError(503, 'Unexpected partner hosting environment.');
+  return { host, prefix, buyer, project, target, branch };
 }
 export function platformHost(slug: string) {
   return hosting().prefix + slug + '.carrottickets.com';
@@ -19,7 +31,7 @@ export function platformSlug(host: string) {
     : null;
 }
 export async function proveDomain(domain: string, challenge: string) {
-  const expected = hosting().host;
+  const expected = hosting().target;
   try {
     const records = await resolveTxt('_carrot.' + domain);
     if (!records.some((parts) => parts.join('') === challenge))

@@ -47,16 +47,13 @@ export async function checkSelection(design: Design, publishing = false) {
     publishing &&
     (!ids.length || design.translations.some((t) => !t.headline))
   )
-    throw new HttpError(
-      400,
-      'Choose an upcoming event and add a headline for every language.',
-    );
+    throw new HttpError(400, 'Choose an upcoming event and add a headline.');
   if (
     design.translations.some((t) =>
       t.notes.some((note) => !ids.includes(note.eventId)),
     )
   )
-    throw new HttpError(400, 'Only selected events can have a translation.');
+    throw new HttpError(400, 'Only selected events can have notes.');
   const events = ids.length ? await catalogue(ids) : [];
   if (
     publishing &&
